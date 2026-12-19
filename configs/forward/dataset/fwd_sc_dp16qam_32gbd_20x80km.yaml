@@ -1,0 +1,10 @@
+# Teacher data of the forward study on the common channel (docs/forward/README.md §3).
+# Every span's input x_k and pre-EDFA output y_k from the precise SSFM; splits are
+# fixed per transmitted frame. Every key enters the dataset id.
+name: fwd_sc_dp16qam_32gbd_20x80km
+channel: sc_dp16qam_32gbd_20x80km
+root_seed: 20261220          # independent of the compensation datasets (20261219)
+splits:
+  train: {frames: 8, symbols: 16384, powers_dbm: [0.0, 3.0, 6.0]}
+  val:   {frames: 2, symbols: 16384, powers_dbm: [0.0, 3.0, 6.0]}
+  test:  {frames: 4, symbols: 65536, powers_dbm: [0.0, 3.0, 6.0]}

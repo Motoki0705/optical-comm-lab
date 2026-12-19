@@ -1,0 +1,109 @@
+"""Teacher data: span relations, frame-level splits, independence and hash checks."""
+
+import json
+import math
+
+import numpy as np
+import pytest
+
+from optical_comm.data.generation import frame_seed
+from optical_comm.forward.data import (
+    generate,
+    load_forward_dataset_config,
+    load_span_split,
+    power_dir,
+)
+from optical_comm.forward.link import ForwardLink
+from optical_comm.simulation.config import load_channel_config
+
+CFG = load_forward_dataset_config("tiny")
+CHANNEL = load_channel_config(CFG.channel)
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    root = tmp_path_factory.mktemp("datasets")
+    dataset_id = generate(CFG, root=root, device="cpu", log=lambda _: None)
+    return root, dataset_id
+
+
+def test_power_directory_names():
+    assert [power_dir(p) for p in (0.0, 3.0, -3.0, 1.5, 0.25)] == [
+        "p+0.0dBm", "p+3.0dBm", "p-3.0dBm", "p+1.5dBm", "p+0.25dBm",
+    ]  # fmt: skip
+
+
+def test_shapes_and_span_relation(tiny):
+    root, dataset_id = tiny
+    split = load_span_split(dataset_id, 4.0, "train", root=root)
+    n = 1024 * CHANNEL.signal.sps_sim
+    assert split.x.shape == split.y.shape == (2, 3, 2, n)
+    assert split.x_rx.shape == (2, 2, n) and split.tx_bits.shape == (2, 2, 1024, 4)
+    assert not split.x.flags.writeable
+    gain = math.sqrt(CHANNEL.span_gain)
+    link = ForwardLink.build(CHANNEL, 4.0, 1024, device="cpu")
+    for frame in range(2):
+        seed = frame_seed(CFG.root_seed, "train", 4.0, frame)
+        _, _, x0 = link.launch(seed)
+        assert np.allclose(split.x[frame, 0], x0.numpy(), rtol=1e-6, atol=0)  # complex64 storage
+        for k in range(3):
+            nxt = split.y[frame, k].astype(np.complex128) * gain + link.ase(seed, k).numpy()
+            target = split.x[frame, k + 1] if k < 2 else split.x_rx[frame]
+            scale = np.sqrt(np.mean(np.abs(target) ** 2))
+            assert np.max(np.abs(nxt - target)) < 1e-6 * scale
+
+
+def test_splits_are_independent(tiny):
+    root, dataset_id = tiny
+    manifest = json.loads((root / dataset_id / "manifest.json").read_text())
+    keys = [tuple(f["seed"]["spawn_key"]) for v in manifest["files"].values() for f in v["frames"]]
+    assert len(keys) == len(set(keys))
+    symbols = {}
+    for split, power in (("train", 0.0), ("train", 4.0), ("val", 4.0), ("test", 4.0)):
+        loaded = load_span_split(dataset_id, power, split, root=root, arrays=("tx_symbols",))
+        symbols[(split, power)] = loaded.tx_symbols
+    seen: dict[bytes, tuple] = {}
+    for key, tx in symbols.items():
+        for row in tx.reshape(-1, tx.shape[-1]):
+            for start in range(0, row.size - 32, 97):
+                chunk = row[start : start + 32].tobytes()
+                assert seen.setdefault(chunk, key) == key
+
+
+def test_counting_only_split_has_no_spans(tiny):
+    root, dataset_id = tiny
+    split = load_span_split(dataset_id, 4.0, "test", root=root, arrays=("x_rx", "tx_symbols"))
+    assert split.x.size == 0 and split.x_rx.shape == (1, 2, 2048 * 4)
+    with pytest.raises(KeyError):
+        load_span_split(dataset_id, 4.0, "test", root=root)
+
+
+def test_rerun_verifies_and_missing_file_reproduces_hashes(tiny):
+    root, dataset_id = tiny
+    path = root / dataset_id / "p+0.0dBm" / "val.h5"
+    before = json.loads((root / dataset_id / "manifest.json").read_text())
+    path.unlink()
+    assert generate(CFG, root=root, device="cpu", log=lambda _: None) == dataset_id
+    after = json.loads((root / dataset_id / "manifest.json").read_text())
+    key = "p+0.0dBm/val.h5"
+    assert after["files"][key]["arrays"] == before["files"][key]["arrays"]
+    check = after["files"][key]["simulate_frame_check"]
+    assert (
+        check["tx_bits_equal"] and check["rx_predsp_max_abs_diff"] < 1e-5 * check["rx_predsp_rms"]
+    )
+
+
+def test_tampered_file_is_rejected(tiny, tmp_path):
+    import shutil
+
+    import h5py
+
+    root, dataset_id = tiny
+    copy = tmp_path / "copy"
+    shutil.copytree(root / dataset_id, copy / dataset_id)
+    with h5py.File(copy / dataset_id / "p+4.0dBm" / "train.h5", "r+") as handle:
+        handle["y"][0, 0, 0, 0] += 1e-3
+    with pytest.raises(ValueError, match="hash"):
+        load_span_split(dataset_id, 4.0, "train", root=copy)
+    with pytest.raises(ValueError, match="no file"):
+        load_span_split(dataset_id, 3.0, "train", root=root)
