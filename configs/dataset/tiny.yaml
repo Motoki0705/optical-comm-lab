@@ -1,0 +1,9 @@
+# Tiny dataset for pipeline tests and smoke runs only (not a research condition).
+name: tiny
+channel: test_dp16qam_32gbd_3x80km
+launch_powers_dbm: [0.0, 3.0]
+frames: {train: 2, val: 1, test: 1}
+symbols_per_frame: 4096
+guard_symbols: 256                           # eval_mask = [256, 3840): 3584 = 7 * 512
+root_seed: 1234
+store_rx_predsp: [val, test]

@@ -1,0 +1,28 @@
+# Small channel for fast CPU tests only (not a research condition).
+name: test_dp16qam_32gbd_3x80km
+description: Test-only 3 x 80 km DP-16QAM link with the common-channel physics and a coarser step.
+signal:
+  modulation_order: 16
+  symbol_rate_gbaud: 32.0
+  rolloff: 0.1
+  rrc_span_symbols: null
+  wavelength_nm: 1550.0
+  sps_sim: 4
+  sps_store: 2
+  precompensation_fraction: 0.0
+  n_channels: 1
+  channel_spacing_ghz: 50.0
+fiber:
+  n_spans: 3
+  span_length_km: 80.0
+  alpha_db_per_km: 0.2
+  dispersion_ps_per_nm_km: 17.0
+  beta3_ps3_per_km: 0.0
+  gamma_per_w_km: 1.3
+amplifier:
+  noise_figure_db: 5.0
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.2
+  max_step_km: 4.0
+  precision: complex128

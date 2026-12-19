@@ -1,0 +1,8 @@
+# Common evaluation and speed-measurement settings (docs/evaluation/README.md).
+confidence: 0.95                # Clopper-Pearson level; zero errors use the one-sided bound
+predict_batch_positions: 4096
+benchmark_device: cuda
+benchmark_precision: fp32
+benchmark_batch_positions: 4096
+benchmark_warmup: 20
+benchmark_iters: 100

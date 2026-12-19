@@ -1,0 +1,25 @@
+# Common training protocol (docs/architecture/experiment-protocol.md); identical for all models.
+optimizer: adam
+lr: 1.0e-3                      # replaced by the learning-rate selection below
+weight_decay: 0.0
+betas: [0.9, 0.999]
+warmup_epochs: 1.0              # linear warm-up, then cosine decay over max_epochs
+min_lr_ratio: 0.0
+lr_schedule_epochs: null        # null -> max_epochs
+grad_clip: 1.0
+max_epochs: 100
+patience: 15                    # early stopping on validation MSE
+min_delta: 0.0
+max_wall_time_s: 1800.0         # 30 min per run; stop is flagged as time_limit
+batch_positions: 4096           # recovered positions per optimizer step (4096 / out windows)
+eval_batch_positions: null      # null -> batch_positions
+pad_mode: valid                 # windows stay inside rows (guard design); zero for OFDM rows
+remainder: error                # block tiling must divide the eval runs exactly
+seed: 0
+device: auto
+precision: fp32
+confidence: 0.95
+reload_rtol: 1.0e-4             # best.pt re-evaluation must reproduce the logged val MSE
+learned_tolerance: 1.0e-3       # learned = best val MSE ratio < 1 - tolerance (rounding guard)
+lr_candidates: [3.0e-3, 1.0e-3, 3.0e-4]
+lr_selection_epochs: 5

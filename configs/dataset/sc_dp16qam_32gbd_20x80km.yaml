@@ -1,0 +1,10 @@
+# Fixed dataset of the common comparison (common_comparison / ablation tracks).
+# Layout, seeding and eval_mask: docs/dataset/README.md. Every key enters dataset_id.
+name: sc_dp16qam_32gbd_20x80km
+channel: sc_dp16qam_32gbd_20x80km
+launch_powers_dbm: [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]  # dual-pol total
+frames: {train: 8, val: 2, test: 4}          # independent propagations per split and power
+symbols_per_frame: 65536
+guard_symbols: 1024                          # eval_mask = [1024, 64512): 63488 = 124 * 512
+root_seed: 20261219
+store_rx_predsp: [val, test]                 # pre-CDC field for DBP (selected on val, tested on test)

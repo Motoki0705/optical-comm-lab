@@ -1,0 +1,30 @@
+# Common single-channel testbed (frozen after qualification; see docs/physics/README.md).
+name: sc_dp16qam_32gbd_20x80km
+description: >-
+  Single-channel DP-16QAM, 32 GBd, RRC roll-off 0.1, 20 x 80 km SSMF with EDFAs
+  (NF 5 dB), no pre-compensation; Manakov SSFM with a 0.05 deg nonlinear-phase step rule.
+signal:
+  modulation_order: 16
+  symbol_rate_gbaud: 32.0
+  rolloff: 0.1
+  rrc_span_symbols: null        # exact (circular) frequency-domain RRC
+  wavelength_nm: 1550.0
+  sps_sim: 4
+  sps_store: 2
+  precompensation_fraction: 0.0
+  n_channels: 1
+  channel_spacing_ghz: 50.0     # unused for a single channel
+fiber:
+  n_spans: 20
+  span_length_km: 80.0
+  alpha_db_per_km: 0.2
+  dispersion_ps_per_nm_km: 17.0
+  beta3_ps3_per_km: 0.0
+  gamma_per_w_km: 1.3
+amplifier:
+  noise_figure_db: 5.0
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.05
+  max_step_km: 1.0
+  precision: complex128
