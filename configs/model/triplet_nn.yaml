@@ -1,0 +1,16 @@
+# Triplet-feature NN, common-track configuration (architecture of Zhang et al. 2019, receiver side).
+model: triplet_nn
+papers: [1]
+references:
+  - "Eqs. 2, 4 (triplet features and selection rule)"
+  - "Fig. 4 (2 Nt -> 2 -> 10 -> 2, Leaky ReLU, dropout 0.5)"
+assumptions:
+  - "Same architecture and features as configs/model/triplet_nn_zhang.yaml (L = 150, rho = 1.27, Nt = 1929, no pruning, ContextSpec(76, 1, 76)): the window already exceeds the common-track minimum of 64 symbols on each side."
+  - "COMMON TRACK EXCEPTION: polarization stays 'swap' (X triplets for X, same weights on the XY-swapped window for Y) because the triplet features are defined per polarization; output stays the distortion of the centre symbol (the common-track distortion mode)."
+config:
+  triplet_length: 150
+  rho: 1.27
+  hidden1: 2
+  hidden2: 10
+  leaky_slope: 0.01
+  dropout: 0.5

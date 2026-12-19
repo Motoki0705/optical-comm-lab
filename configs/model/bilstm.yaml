@@ -1,0 +1,20 @@
+# biLSTM, common-track configuration (architecture of Freire et al. Fig. 2).
+model: bilstm
+papers: [2]
+references:
+  - "Fig. 2 (biLSTM N_h = 226 -> flatten -> dense)"
+  - "Eq. 10 (multiplication count)"
+assumptions:
+  - "COMMON TRACK: ContextSpec(64, 1, 64), L_in = 129 (every learned model sees >= 64 symbols on each side). The flatten head grows to 129 x 452 = 58308 inputs."
+  - "COMMON TRACK: joint polarization (4 outputs) and distortion mode; the paper uses one-polarization symbol outputs (configs/model/bilstm_freire.yaml)."
+  - "One bidirectional LSTM layer with 226 units per direction, unchanged from the paper; PyTorch LSTM initialization, Xavier-uniform dense layer."
+  - "FEASIBILITY (measured 2026-12-19, RTX 5060 Ti shared with another job, fp32): one optimizer step with 4096 windows takes 0.20 s and peaks at 13.5 GiB (1024 windows: 0.045 s, 3.4 GiB). With 124 steps per epoch (8 train frames x 63488 positions) about 66 epochs fit the 30-minute cap. Proposed smallest change (not applied): gradient accumulation over 4 micro-batches of 1024 windows in the Trainer (same 4096-position update, about 3.4 GiB)."
+config:
+  left: 64
+  right: 64
+  hidden: 226
+  cell: "lstm"
+  bidirectional: true
+  head: "flatten"
+  output_mode: "distortion"
+  polarization: "joint"

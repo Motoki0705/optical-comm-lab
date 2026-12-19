@@ -1,0 +1,23 @@
+# GRU baseline of Shi et al. (NLEformer, Opt. Express 34(19) 35272, 2026), paper configuration.
+model: bilstm
+papers: [7]
+references:
+  - "Table 2 (GRU, 100 units, T = 23)"
+  - "Table 3 (GRU: 32002 parameters, about 1.445M FLOPs per recovered symbol)"
+  - "Fig. 1(b) (input T = 2k + 1 DP symbols, F = 4; output I/Q of the centre symbol of x or y)"
+assumptions:
+  - "Window T = 23: ContextSpec(11, 1, 11); one unidirectional GRU layer with 100 units (direction and layer count n/s; this reproduces Table 3)."
+  - "Head 'last' (state after the last window position, which has read the whole window) -> Linear(100 -> 2). A 'centre' head would ignore the 11 future symbols of a unidirectional GRU."
+  - "PyTorch GRU = Keras GRU with reset_after: 3 (100 (4 + 100) + 2 x 100) + 202 = 32002 parameters, equal to Table 3."
+  - "FLOPs per pass by our convention: 1.475M vs Table 3 about 1.445M (+2.1 %); MACs alone give 1.436M."
+  - "Output = one polarization; the other uses the same network on the XY-swapped window (polarization: swap). Symbol mode."
+  - "Paper training is replaced by docs/architecture/experiment-protocol.md (validation only)."
+config:
+  left: 11
+  right: 11
+  hidden: 100
+  cell: "gru"
+  bidirectional: false
+  head: "last"
+  output_mode: "symbol"
+  polarization: "swap"

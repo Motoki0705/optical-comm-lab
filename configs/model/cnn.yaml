@@ -1,0 +1,19 @@
+# CNN alone, common-track configuration (convolution stem of Freire et al. OFC 2022 / ref. [11]).
+model: cnn
+papers: [3]
+references:
+  - "Sec. 3 (CNN: 224 filters, kernel 10)"
+  - "Ref. [11] of the paper (Conv1D valid, stride 1, LeakyReLU(0.2))"
+assumptions:
+  - "The CNN alone is OUR comparison model (the paper evaluates the CNN+biLSTM only)."
+  - "COMMON TRACK: ContextSpec(64, 1, 64), L_in = 129 -> 120 convolution positions x 224 filters flattened into the dense layer."
+  - "COMMON TRACK: joint polarization (4 outputs) and distortion mode."
+  - "Convolution sizes unchanged from the paper: 224 filters, kernel 10, LeakyReLU(0.2); Xavier-uniform weights, zero biases."
+config:
+  left: 64
+  right: 64
+  filters: 224
+  kernel: 10
+  leaky_slope: 0.2
+  output_mode: "distortion"
+  polarization: "joint"

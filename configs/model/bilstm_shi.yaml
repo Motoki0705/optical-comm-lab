@@ -1,0 +1,23 @@
+# BiLSTM baseline of Shi et al. (NLEformer, Opt. Express 34(19) 35272, 2026), paper configuration.
+model: bilstm
+papers: [7]
+references:
+  - "Table 2 (BiLSTM, 100 units per direction, T = 23)"
+  - "Table 3 (BiLSTM: 84402 parameters, about 3.846M FLOPs per recovered symbol)"
+  - "Fig. 1(b) (input T = 2k + 1 DP symbols, F = 4; output I/Q of the centre symbol of x or y)"
+assumptions:
+  - "Window T = 23: ContextSpec(11, 1, 11); one bidirectional LSTM layer, 100 units per direction; the number of layers is n/s and 1 layer reproduces Table 3."
+  - "Head 'last' (forward state after the last step and backward state after the first, i.e. a Keras many-to-one layer) -> Linear(200 -> 2). The head is n/s; 'centre' gives the same count. Keras convention: 4 (100 (4 + 100) + 100) x 2 + 202 = 84402 = Table 3."
+  - "PyTorch LSTM keeps two bias vectors per gate: 85202 parameters, +800 (= 2 directions x 4 gates x 100 redundant b_hh) over Table 3."
+  - "FLOPs per pass by our convention (2 per MAC + elementwise ops): 3.925M vs Table 3 about 3.846M (+2.0 %); MACs alone give 3.828M."
+  - "Output = one polarization; the other uses the same network on the XY-swapped window (polarization: swap; the paper says 'x or y'). Symbol mode."
+  - "Paper training (AdamW lr 1e-3, batch 200, GMI loss, schedule monitored on the test split) is replaced by docs/architecture/experiment-protocol.md (validation only)."
+config:
+  left: 11
+  right: 11
+  hidden: 100
+  cell: "lstm"
+  bidirectional: true
+  head: "last"
+  output_mode: "symbol"
+  polarization: "swap"

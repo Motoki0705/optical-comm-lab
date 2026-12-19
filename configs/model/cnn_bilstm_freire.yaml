@@ -1,0 +1,22 @@
+# CNN+biLSTM, paper-3 configuration (Freire et al., arXiv:2202.12689v1, OFC 2022; architecture of ref. [11]).
+model: cnn_bilstm
+papers: [3]
+references:
+  - "Sec. 3 (CNN+biLSTM: 224 filters, kernel 10, 226 hidden units, '25 input taps')"
+  - "Ref. [11] of the paper (Conv1D valid, stride 1, LeakyReLU(0.2) -> biLSTM -> flatten -> dense 2; C = n_i n_f n_k (n_s - n_k + 1) + (n_s - n_k + 1) 2 n_h [4 n_f + 4 n_h + 3 + n_o])"
+assumptions:
+  - "Window: '25 input taps' read as N = 25, M = 51 (paper-2 convention of the same authors): ContextSpec(25, 1, 25). Conv1d(4 -> 224, kernel 10, valid) + LeakyReLU(0.2) -> biLSTM 226 per direction over 42 positions -> flatten (42 x 452) -> dense 2."
+  - "224 filters as in the paper text; ref. [11]'s best configuration uses 244 filters and n_s = 41 (unresolved mismatch, ledger section 3)."
+  - "Output = I/Q of the centre symbol of one polarization; the other polarization uses the same network on the XY-swapped window (polarization: swap). Symbol mode."
+  - "Not reproduced: pre-training on randomized synthetic links and transfer learning to measured data (CNN frozen, LSTM retrained) - no measured data (unverified, docs/architecture/experiment-protocol.md). The paper's metric is the MI lower bound; GMI is reported by the common evaluator."
+  - "PyTorch LSTM keeps two bias vectors per gate (+1808 parameters vs Keras); PyTorch LSTM initialization, Xavier-uniform convolution and dense layers. Paper training (Adam lr 1e-3, batch 1000) is replaced by docs/architecture/experiment-protocol.md."
+  - "op_count is per window = one DP position = 2 network passes; the ref. [11] formula is one pass (34642440)."
+config:
+  left: 25
+  right: 25
+  filters: 224
+  kernel: 10
+  leaky_slope: 0.2
+  hidden: 226
+  output_mode: "symbol"
+  polarization: "swap"

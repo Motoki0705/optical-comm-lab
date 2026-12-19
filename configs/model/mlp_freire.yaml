@@ -1,0 +1,22 @@
+# Direct-window MLP, paper-2 configuration (Freire et al., arXiv:2109.14942v3).
+model: mlp
+papers: [2]
+references:
+  - "Fig. 2 (MLP: hidden layers 481 / 31 / 263, tanh)"
+  - "Sec. II (input (B, M, 4) with M = 2N + 1 = 51, output (B, 2))"
+  - "Eq. 10 (C_MLP = n_s n_i n1 + n1 n2 + n2 n3 + n3 n_o = 121714 per symbol)"
+assumptions:
+  - "Window M = 2N + 1 = 51 DP symbols (the paper's N = 25 '25 taps'): ContextSpec(25, 1, 25), flattened to 51 x 4 = 204 inputs."
+  - "Output = I/Q of the centre symbol of one polarization; the other polarization uses the same network on the XY-swapped window (polarization: swap). The papers output one polarization; applying the same weights to Y by swapping is our reading (ledger adopted assumption 6)."
+  - "Symbol mode (the network outputs the transmitted symbol), as in the paper. Output layer linear."
+  - "Initialization n/s: Xavier-uniform weights, zero biases."
+  - "Paper training (Adam lr 1e-3, batch 2048, <= 1000 epochs, early stopping on validation) is replaced by docs/architecture/experiment-protocol.md."
+  - "op_count is per window = one DP position = 2 network passes (243428); the paper's per-symbol value is one pass (121714)."
+config:
+  left: 25
+  right: 25
+  hidden1: 481
+  hidden2: 31
+  hidden3: 263
+  output_mode: "symbol"
+  polarization: "swap"

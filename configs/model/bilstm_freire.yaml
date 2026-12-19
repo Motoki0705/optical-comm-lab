@@ -1,0 +1,23 @@
+# biLSTM, paper-2 configuration (Freire et al., arXiv:2109.14942v3).
+model: bilstm
+papers: [2]
+references:
+  - "Fig. 2 (biLSTM N_h = 226 -> flatten -> dense 2, many-to-one)"
+  - "Sec. II (input (B, M, 4) with M = 2N + 1 = 51, output (B, 2))"
+  - "Eq. 10 (C_biLSTM = 2 n_s n_h (4 n_i + 4 n_h + 3 + n_o) = 21323100 per symbol)"
+assumptions:
+  - "Window M = 51 DP symbols: ContextSpec(25, 1, 25); one bidirectional LSTM layer with 226 units per direction over the 51 positions; all 51 x 452 outputs flattened into a dense layer with 2 outputs (head: flatten)."
+  - "Output = I/Q of the centre symbol of one polarization; the other polarization uses the same network on the XY-swapped window (polarization: swap, ledger adopted assumption 6). Symbol mode."
+  - "PyTorch LSTM keeps two bias vectors per gate: 465562 parameters vs 463754 in the Keras convention (the extra 1808 = 2 directions x 4 gates x 226 recurrent biases b_hh, mathematically redundant); the paper reports no parameter count."
+  - "Initialization n/s: PyTorch default for the LSTM, Xavier-uniform dense layer with zero bias."
+  - "Paper training (Adam lr 1e-3, batch 2048, <= 1000 epochs) is replaced by docs/architecture/experiment-protocol.md."
+  - "op_count is per window = one DP position = 2 network passes; the paper's per-symbol value is one pass."
+config:
+  left: 25
+  right: 25
+  hidden: 226
+  cell: "lstm"
+  bidirectional: true
+  head: "flatten"
+  output_mode: "symbol"
+  polarization: "swap"

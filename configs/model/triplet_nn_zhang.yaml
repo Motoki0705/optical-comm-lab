@@ -1,0 +1,26 @@
+# Receiver-side triplet-feature NN, paper-1 configuration (Zhang et al., Nat. Commun. 10:3033, 2019).
+model: triplet_nn
+papers: [1]
+references:
+  - "Eq. 2 (X-polarization triplets T_mn = H_{n+k} H*_{m+n+k} H_{m+k} + V_{n+k} V*_{m+n+k} H_{m+k})"
+  - "Eq. 4 (selection |n| <= min(rho ceil(L/2) / |m|, L/2))"
+  - "Fig. 4 (2 Nt inputs -> 2 -> 10 -> 2, Leaky ReLU, dropout 0.5 after the second hidden layer)"
+  - "Fig. 6 (Nt = 1929 before pruning, 615 after kappa = -22 dB; index axes up to about 75)"
+  - "Eq. 6 (RMPS = 4 Nt + 42, triplet generation not counted)"
+assumptions:
+  - "Receiver-side variant only: the testbed has no transmitter-side NN, so the paper's 0.35 dB Tx-side result is not reproduced (ledger section 1)."
+  - "L and rho are n/s: L = 150 (|m|, |n| <= 75 from the Fig. 6 axes) and rho = 1.27, which gives Nt = 1929 exactly (the paper's count before pruning) with our treatment of m = 0."
+  - "m = 0: the bound rho ceil(L/2) / |m| is taken as infinite (its limit), so the m = 0 row keeps |n| <= L/2; n = 0 is allowed for every m. The selected set is symmetric in m and n and includes (0, 0). T_mn and T_nm are separate features (no symmetry merge)."
+  - "Window: the furthest index is |m + n| = 76, so ContextSpec(76, 1, 76) (L_in = 153)."
+  - "NOT DONE (change): weight-magnitude pruning (kappa = -22 dB, Nt 1929 -> 615) needs a train / prune / retrain cycle the common runner does not run; all 1929 triplets are used."
+  - "Leaky ReLU slope n/s: 0.01 (PyTorch default). Output layer linear. Xavier-uniform weights, zero biases."
+  - "Output = distortion of the centre X symbol (distortion mode, Fig. 4); Y uses the same weights on the XY-swapped window (the paper's convention)."
+  - "Not used: averaging repeated captures of the training waveform (the simulation is noise-controlled) and the power scaling of Eq. 5 (one model per launch power). Paper training (Adam lr 1e-3, batch 100) is replaced by docs/architecture/experiment-protocol.md."
+  - "op_count: theoretical mults include triplet generation (12 real mults per triplet: 3 complex products in the factored form) as required by ledger adopted assumption 7: 16 Nt + 40 = 30904 per pass, 61808 per DP position (2 passes); the paper's Eq. 6 value 4 Nt + 42 = 7758 per symbol is in the notes."
+config:
+  triplet_length: 150
+  rho: 1.27
+  hidden1: 2
+  hidden2: 10
+  leaky_slope: 0.01
+  dropout: 0.5

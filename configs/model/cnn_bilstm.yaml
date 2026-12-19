@@ -1,0 +1,20 @@
+# CNN+biLSTM, common-track configuration (architecture of Freire et al. OFC 2022 / ref. [11]).
+model: cnn_bilstm
+papers: [3]
+references:
+  - "Sec. 3 (224 filters, kernel 10, 226 hidden units)"
+  - "Ref. [11] of the paper (Conv1D valid, stride 1, LeakyReLU(0.2) -> biLSTM -> flatten -> dense)"
+assumptions:
+  - "COMMON TRACK: ContextSpec(64, 1, 64), L_in = 129 -> biLSTM over 120 convolution positions, flatten head 120 x 452 = 54240 inputs."
+  - "COMMON TRACK: joint polarization (4 outputs) and distortion mode."
+  - "Sizes unchanged from the paper (224 filters, kernel 10, LeakyReLU(0.2), 226 units per direction)."
+  - "FEASIBILITY (measured 2026-12-19, RTX 5060 Ti shared with another job, fp32): one optimizer step with 4096 windows takes 0.37 s and peaks at 14.6 GiB (1024 windows: 0.076 s, 3.7 GiB). With 124 steps per epoch about 36 epochs fit the 30-minute cap (time_limit stop likely). Proposed smallest change (not applied): gradient accumulation over 4 micro-batches of 1024 windows in the Trainer (same 4096-position update, about 3.7 GiB)."
+config:
+  left: 64
+  right: 64
+  filters: 224
+  kernel: 10
+  leaky_slope: 0.2
+  hidden: 226
+  output_mode: "distortion"
+  polarization: "joint"

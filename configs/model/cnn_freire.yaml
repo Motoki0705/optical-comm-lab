@@ -1,0 +1,20 @@
+# CNN alone: comparison model for the CNN+biLSTM of Freire et al. (arXiv:2202.12689v1, OFC 2022).
+model: cnn
+papers: [3]
+references:
+  - "Sec. 3 (CNN: 224 filters, kernel 10; '25 input taps')"
+  - "Ref. [11] of the paper (Conv1D valid padding, stride 1, LeakyReLU(0.2), then biLSTM -> flatten -> dense 2)"
+assumptions:
+  - "The CNN alone is OUR comparison model (docs/papers/source-papers.md, section 3); the paper evaluates only the CNN+biLSTM. It is the CNN+biLSTM with the biLSTM removed: Conv1d(4 -> 224, kernel 10, valid, stride 1) + LeakyReLU(0.2) -> flatten (42 x 224) -> dense 2."
+  - "Window: '25 input taps' read as N = 25, M = 2N + 1 = 51 (the convention of paper 2 by the same authors): ContextSpec(25, 1, 25). The alternative reading M = 25 is not used."
+  - "224 filters as in the paper text; ref. [11]'s best configuration uses 244 filters and n_s = 41 (unresolved mismatch, ledger section 3)."
+  - "Output = I/Q of the centre symbol of one polarization; the other polarization uses the same network on the XY-swapped window (polarization: swap). Symbol mode."
+  - "Initialization n/s: Xavier-uniform weights, zero biases. Paper training (Adam lr 1e-3, batch 1000) is replaced by docs/architecture/experiment-protocol.md."
+config:
+  left: 25
+  right: 25
+  filters: 224
+  kernel: 10
+  leaky_slope: 0.2
+  output_mode: "symbol"
+  polarization: "swap"

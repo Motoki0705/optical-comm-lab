@@ -1,0 +1,19 @@
+# Direct-window MLP, common-track configuration (architecture of Freire et al. Fig. 2).
+model: mlp
+papers: [2]
+references:
+  - "Fig. 2 (MLP: hidden layers 481 / 31 / 263, tanh)"
+  - "Eq. 10 (multiplication count)"
+assumptions:
+  - "COMMON TRACK: ContextSpec(64, 1, 64), L_in = 129 (every learned model sees >= 64 symbols on each side; the Transformer family uses ContextSpec(64, 128, 64)). Input 129 x 4 = 516."
+  - "COMMON TRACK: joint polarization (4 outputs, both polarizations of the centre position) and distortion mode (output = received centre symbol - network output); the paper uses one-polarization symbol outputs (configs/model/mlp_freire.yaml)."
+  - "Hidden widths 481 / 31 / 263 and tanh unchanged from the paper; Xavier-uniform weights, zero biases."
+  - "Also serves as the direct-window comparison for the triplet-feature NN of paper 1 (docs/papers/source-papers.md, section 1)."
+config:
+  left: 64
+  right: 64
+  hidden1: 481
+  hidden2: 31
+  hidden3: 263
+  output_mode: "distortion"
+  polarization: "joint"
