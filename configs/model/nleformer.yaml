@@ -1,0 +1,45 @@
+# NLEformer ablation, common track: both (NLEformer).
+model: nleformer
+papers: [7]
+references:
+  - "Shi et al. Opt. Express 34(19) 35272, Eqs. 6-14"
+  - "Table 2"
+  - "Fig. 11"
+  - "Table 3"
+assumptions:
+  - "Common-track backbone shared by the whole Transformer family; sizes are not from a paper."
+  - "Initialization: Xavier-uniform weights, zero biases (global torch RNG; seed before build_model)."
+  - "Common-track backbone; the feed-forward block is the gated FFN of Shi et al. Eqs. 11-14 in all four conditions (Table 3 parameter difference), M = 4D = 256 (standard) or 2D = 128 (EfficientFFN)."
+  - "GQA keeps the common 4 query heads and uses 2 key/value heads (paper: 8 query / 2 kv heads, ratio 4; the common track keeps the paper's h_kv = 2)."
+  - "Common-track settings (sinusoidal PE, Post-LN, biases, per-position head, distortion mode) are kept; the paper's CLS token, Pre-LN and relative-position bias are used only in nleformer_shi*.yaml."
+config:
+  left: 64
+  out: 128
+  right: 64
+  output_mode: "distortion"
+  polarization: "joint"
+  tokenizer: "symbols"
+  embedding: "conv1d"
+  embed_kernel: 9
+  embed_padding: "same"
+  embed_activation: "none"
+  pos_encoding: "sinusoidal"
+  d_model: 64
+  n_heads: 4
+  head_dim: 16
+  n_layers: 2
+  d_ff: 256
+  ffn_activation: "gelu"
+  dropout: 0.0
+  norm_first: false
+  head: "position"
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false
+  use_gqa: true
+  n_kv_groups: 2
+  use_efficient_ffn: true
+  effn_hidden: 128

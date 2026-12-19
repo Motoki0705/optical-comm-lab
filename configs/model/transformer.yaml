@@ -1,0 +1,39 @@
+# Standard Transformer, common track (reference for masked/performer/preformer).
+# Common track: ContextSpec(64,128,64) -> L_in=256, conv1d k9 'same', sinusoidal PE,
+# d_model 64 / 4 heads / 2 layers, FFN 128 ReLU, dropout 0, Post-LN, per-position head,
+# distortion mode, joint polarization (docs/architecture, phase-2 brief).
+model: transformer
+papers: [4]
+references:
+  - "source-papers.md No. 4 comparison plan"
+assumptions:
+  - "Common-track backbone shared by the whole Transformer family; sizes are not from a paper."
+  - "Initialization: Xavier-uniform weights, zero biases (global torch RNG; seed before build_model)."
+  - "Reference for every attention ablation: exact softmax attention over all 256 tokens."
+config:
+  left: 64
+  out: 128
+  right: 64
+  output_mode: "distortion"
+  polarization: "joint"
+  tokenizer: "symbols"
+  embedding: "conv1d"
+  embed_kernel: 9
+  embed_padding: "same"
+  embed_activation: "none"
+  pos_encoding: "sinusoidal"
+  d_model: 64
+  n_heads: 4
+  head_dim: 16
+  n_layers: 2
+  d_ff: 128
+  ffn_activation: "relu"
+  dropout: 0.0
+  norm_first: false
+  head: "position"
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false

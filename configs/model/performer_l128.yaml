@@ -1,0 +1,43 @@
+# Performer window ablation, L_in = 128.
+model: performer
+papers: [8]
+references:
+  - "source-papers.md No. 8 comparison plan (window length)"
+assumptions:
+  - "Common-track backbone shared by the whole Transformer family; sizes are not from a paper."
+  - "Initialization: Xavier-uniform weights, zero biases (global torch RNG; seed before build_model)."
+  - "FAVOR+ (positive orthogonal random features, d^{-1/4} scaling, max-subtraction + eps 1e-6 stabilizer as in google-research/performer) replaces softmax attention only; no attention-weight dropout."
+  - "Features redrawn every 1000 training forward calls (lucidrains default; the paper says 'periodically'); fixed and saved in the state dict for evaluation."
+  - "Performer has no optical paper condition: only common_comparison and ablation tracks."
+  - "Window ablation ContextSpec(L/4, L/2, L/4), L_in = 128; exact partner transformer_l128.yaml."
+config:
+  left: 32
+  out: 64
+  right: 32
+  output_mode: "distortion"
+  polarization: "joint"
+  tokenizer: "symbols"
+  embedding: "conv1d"
+  embed_kernel: 9
+  embed_padding: "same"
+  embed_activation: "none"
+  pos_encoding: "sinusoidal"
+  d_model: 64
+  n_heads: 4
+  head_dim: 16
+  n_layers: 2
+  d_ff: 128
+  ffn_activation: "relu"
+  dropout: 0.0
+  norm_first: false
+  head: "position"
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false
+  n_features: 64
+  redraw_interval: 1000
+  orthogonal_features: true
+  feature_stabilizer: 1e-06

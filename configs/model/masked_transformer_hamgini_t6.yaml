@@ -1,0 +1,45 @@
+# Hamgini et al. Table VI configuration, b = 128, mask rho = 2.6.
+model: masked_transformer
+papers: [5]
+references:
+  - "Table VI (b = 128)"
+  - "Eq. 6"
+  - "Eq. 8"
+  - "Algorithm 2"
+  - "Sec. II-B/G, III-A"
+assumptions:
+  - "Tap size t = 96 symbols on EACH side (Sec. III-A: input length b + 2t): ContextSpec(96, 128, 96); after the valid Conv1D (k = 9) N = b + ell, ell = 2t - k + 1 = 184."
+  - "Number of encoder layers: Table VI does not state it; 3 layers adopted (parent decision 2026-12-19) because the Table VI RMPS savings (mask vs no mask, all four block sizes) are reproduced within 1.3 % only with 3 layers and d_k = 16 (see the masked_transformer README); Fig. 15 / Sec. II-E suggests 2."
+  - "d_model 64, key size 64 = 4 heads x d_k 16, FFN hidden 64 (ReLU), Post-LN, sinusoidal PE on the conv tokens, dropout 0."
+  - "Output head: W = 15 conv tokens around each target concatenated -> 2 -> 10 -> 2 with LeakyReLU(0.2); distortion estimate subtracted from the received symbol."
+  - "One-polarization network applied to (X, Y) and to the XY-swapped input (Sec. IV); our Trainer computes the loss on both polarizations (the paper trains on X)."
+  - "The m = 0 row of each individual mask is allowed (limit of Eq. 8); Algorithm 1 literally masks it."
+config:
+  left: 96
+  out: 128
+  right: 96
+  output_mode: "distortion"
+  polarization: "swap"
+  tokenizer: "symbols"
+  embedding: "conv1d"
+  embed_kernel: 9
+  embed_padding: "valid"
+  embed_activation: "leaky_relu"
+  pos_encoding: "sinusoidal"
+  d_model: 64
+  n_heads: 4
+  head_dim: 16
+  n_layers: 3
+  d_ff: 64
+  ffn_activation: "relu"
+  dropout: 0.0
+  norm_first: false
+  head: "window"
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false
+  mask: true
+  mask_rho: 2.6

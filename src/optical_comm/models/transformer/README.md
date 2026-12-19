@@ -1,0 +1,44 @@
+# transformer — 標準 Transformer（論文4と共通基準）
+
+全トークンに softmax Attention を向ける encoder 専用の Transformer です。共通条件では、マスク・FAVOR+・MSSC・GQA の各アブレーションの基準になります。
+
+## 出典
+
+Gautam et al., arXiv:2308.12262v1 の Eq. 2、Table 2、Fig. 1。台帳は [docs/papers/ledger.md](../../../../docs/papers/ledger.md) の No. 4 です。
+
+## 設定ファイル（`configs/model/`）
+
+| ファイル | 内容 | params | RMPS 理論 / 実行（DP 時刻あたり） | 先読み |
+| --- | --- | ---: | ---: | ---: |
+| `transformer.yaml` | 共通条件 | 69,572 | 280,792 / 280,832 | 64 |
+| `transformer_l128.yaml`, `transformer_l512.yaml` | Performer の窓長比較の相手。ContextSpec(L/4, L/2, L/4) | 69,572 | 209,072 / 209,152、424,172 / 424,192 | 32、128 |
+| `transformer_gautam.yaml` | 論文4の構成 | 71,586 | 1,415,360 / 1,415,360 | 2 |
+| `transformer_ofdm.yaml` | 論文6の「標準 Transformer」（**仮定**） | 108,482 | 552,704 / 552,704 | 32 |
+
+共通条件は次のとおりです。
+
+- 入力: ContextSpec(64, 128, 64)、`L_in = 256`。
+- 埋め込み: conv1d、k = 9、`same`。正弦波位置符号。
+- 構造: d_model 64、4 heads、d_k 16、2層、FFN 128（ReLU）、dropout 0、Post-LN。
+- 出力: 位置ごと線形ヘッド、distortion モード、joint 偏波。
+
+## 論文4（Gautam et al.）の再現構成と仮定
+
+- **窓**: 2n+1 = 5 シンボル（n = 2）なので ContextSpec(2, 1, 2) です。出力は中央シンボルの I/Q（FC 2）です。
+- **トークン**: 1偏波の10個のスカラー [I_{t−2}, Q_{t−2}, …, I_{t+2}, Q_{t+2}] です（Eq. 2）。
+  - 各スカラーは RMS 正規化後の float32 で、符号ビットから順に32ビットへ展開します。特徴次元は32、埋め込み層はありません。d_model = 32 は推定です。
+  - 偏波の扱いは n/s です。もう一方の偏波には、XY を入れ替えた入力に同じネットワークを使います（`swap`）。
+- **構造**: 8 heads（d_k 4）、1層、FFN 1024、ReLU、dropout 0.1（Table 2）。
+- **出力への集約は n/s**: 10×32 の encoder 出力を平坦化し、`Linear(320, 2)` で写します（仮定）。
+- **位置符号と正規化の位置は n/s**: 正弦波位置符号と Post-LN（PyTorch の既定）を仮定します。
+- **出力モード**: symbol です（送信シンボルに対する MSE 学習）。
+- **計算量**: ビット展開はシフトとマスクだけなので、乗算は 0 と数え、`op_count` の notes に明記します。論文は計算量を報告していません。
+- **原論文からの変更点**: 伝送条件（10 GBd、VPI、DBP 10 ステップ/スパン）は伝送担当の設定で扱います。学習の手順は共通の手順（[experiment-protocol.md](../../../../docs/architecture/experiment-protocol.md)）に従います。
+
+## OFDM の標準 Transformer（`transformer_ofdm.yaml`、仮定）
+
+論文6の比較対象「標準 Transformer」は系列全体への大域自己注意（O(T²d)）としか書かれておらず、構成は不明です。そこで次の仮定を置きます。
+
+- サブキャリア128個のブロック全体に注意を向け、中央の64個を復元します（ContextSpec(32, 64, 32)）。
+- 幅は LTNE の Table 2 に揃えます。線形埋め込み 2→64、学習位置符号、8 heads、FFN 256、2層、Post-LN、symbol モード、1偏波 I/Q のトークンです。大域と局所の違いだけを比べるためです。
+- 論文の「窓付き Transformer（Transformer+SW、decoder あり）」は別の方式で、このモデルではありません。

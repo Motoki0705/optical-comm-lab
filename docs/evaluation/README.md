@@ -65,6 +65,31 @@ GMI = m − (1/K) Σ_k Σ_i log₂( Σ_{s∈𝒳} q(y_k|s) / Σ_{s∈𝒳_i^{b_{
 
 毎 epoch、validation の MSE と補償なし MSE の比を `train_log.jsonl` に記録します。最終的に `learned = best_val_ratio < 1 − learned_tolerance`（既定 `learned_tolerance = 1e-3`）とし、`learned_margin = 1 − best_val_ratio` を併記します（`train_summary.json`）。許容幅は、恒等写像の出力が正規化の往復（`rx/scale·scale`、float32）だけで比 0.99999999 になり「学習成立」と誤判定されるのを防ぐためのもので、MSE 0.1% ≈ 0.004 dB 未満の改善は「学習不成立」として扱います。
 
+### 学習損失（`TrainingConfig.loss`）
+
+既定は `mse`（復元シンボルの複素 MSE）で、共通条件の全 run はこれを使います。`gmi` は NLEformer の論文条件（Shi et al. Eq. 25）用で、ビットごとの GMI 損失 mean_k log2(1 + exp((2b−1)·LLR)) です。
+
+- LLR は M-QAM の全点について、log-sum-exp で厳密に計算します。
+- 雑音分散 σ² はバッチの残差 MSE（両偏波、複素シンボルあたり）とし、勾配を切ります。σ² を大きくして損失を下げる経路を断つためです。
+- 送信ビットは目標シンボル（星座点）の Gray ラベルから求めます。
+- 1 − 損失 は、評価器の `gmi_bitwise` と同じ規約による1ビットあたりの GMI です（テストで照合）。
+- `loss: gmi` でも、best の選択・早期終了・学習率の予備選択・学習成立の判定は validation MSE で行います（事前宣言どおり）。
+- ログには `train_loss`、`train_mse`、`val_gmi`（ビット/シンボル、両偏波の平均）を記録します。
+
+### 勾配の累積（`TrainingConfig.micro_batch_positions`）
+
+既定は `null` で、累積しません。整数を与えると、1回の更新は事前宣言どおり `batch_positions` 個の復元位置を使ったまま、窓単位で最大 `micro_batch_positions` 位置の小バッチに分けて順に逆伝播します。
+
+- 各小バッチの損失は、更新バッチに占める位置数の割合で重み付けします。これで累積勾配は全バッチの勾配と一致します（float32 の丸めと dropout のマスクを除く）。
+- 勾配クリップ、optimizer の更新、学習率スケジュールは、更新ごとに1回だけ行います。
+- 一致はテストで確認しています（4×1024 と 4096、端数のある 1500+1500+1096）。
+- `eval_batch_positions` を指定しなければ、validation と予測も小バッチの大きさで行います。
+- 値は `out` の倍数でなければなりません。
+- `loss: gmi` では σ² を小バッチごとに推定します。
+- FAVOR+ の `redraw_interval` は forward の呼び出し回数（小バッチ数）で数えます。更新の途中で再抽選しないよう、更新あたりの小バッチ数の倍数にしてください。
+- 用途: 16 GB の GPU で 4096 窓の BiLSTM 系が 13.5–14.6 GiB を使う問題（伝送担当の測定）への対処です。
+- 再開の互換性: 新しい設定項目を持たない古い `last.pt` は、その項目を既定値として照合します。
+
 ## 計算量（`complexity.summarize(model)`）
 
 各モデルの `op_count()`（1窓あたり、特徴抽出込み）から次を出します。

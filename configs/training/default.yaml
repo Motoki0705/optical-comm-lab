@@ -23,3 +23,9 @@ reload_rtol: 1.0e-4             # best.pt re-evaluation must reproduce the logge
 learned_tolerance: 1.0e-3       # learned = best val MSE ratio < 1 - tolerance (rounding guard)
 lr_candidates: [3.0e-3, 1.0e-3, 3.0e-4]
 lr_selection_epochs: 5
+# training loss: mse (protocol default) or gmi (bit-wise GMI loss, Shi et al. Eq. 25; paper-condition runs only).
+# Selection, early stopping and the learned check always use validation MSE.
+loss: mse
+# gradient accumulation: null = one forward per update; an integer splits each batch_positions update
+# into micro-batches of at most this many positions (same gradient; bounded memory). Also bounds prediction.
+micro_batch_positions: null

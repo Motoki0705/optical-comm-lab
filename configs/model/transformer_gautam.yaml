@@ -1,0 +1,43 @@
+# Paper-faithful Gautam et al. (paper 4) standard Transformer.
+model: transformer
+papers: [4]
+references:
+  - "Gautam et al. arXiv:2308.12262 Eq. 2"
+  - "Table 2"
+  - "Fig. 1"
+assumptions:
+  - "Window 2n+1 = 5 symbols (n = 2): ContextSpec(2, 1, 2); output = centre symbol I/Q (FC to 2)."
+  - "Tokens are the 10 scalars [I_{t-2}, Q_{t-2}, ..., I_{t+2}, Q_{t+2}] of ONE polarization (polarization handling n/s); the other polarization uses the same network on the XY-swapped input."
+  - "Each scalar is the float32 of the RMS-normalized received value expanded to its 32 IEEE-754 bits (sign first): feature dim 32, d_model = 32 (inferred), no embedding layer."
+  - "Pooling to the output is n/s: flatten the 10 x 32 encoder output -> Linear(320, 2)."
+  - "Sinusoidal positional encoding and Post-LN (PyTorch TransformerEncoderLayer default) are assumed; not stated."
+  - "Dropout 0.1 on attention weights, residual branches and FFN hidden (PyTorch convention)."
+  - "Symbol mode: the network outputs the recovered symbol (paper trains MSE against transmitted symbols)."
+  - "Bit expansion uses shifts/masks only: counted as 0 multiplications (noted in op_count)."
+config:
+  left: 2
+  out: 1
+  right: 2
+  output_mode: "symbol"
+  polarization: "swap"
+  tokenizer: "float32_bits"
+  embedding: "none"
+  embed_kernel: 9
+  embed_padding: "same"
+  embed_activation: "none"
+  pos_encoding: "sinusoidal"
+  d_model: 32
+  n_heads: 8
+  head_dim: 4
+  n_layers: 1
+  d_ff: 1024
+  ffn_activation: "relu"
+  dropout: 0.1
+  norm_first: false
+  head: "flatten"
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false

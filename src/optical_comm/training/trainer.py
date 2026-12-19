@@ -55,7 +55,7 @@ from optical_comm.training.checkpoint import (
 )
 from optical_comm.training.config import TrainingConfig
 from optical_comm.training.early_stopping import EarlyStopping
-from optical_comm.training.losses import complex_mse
+from optical_comm.training.losses import GMILoss, complex_mse
 from optical_comm.training.schedulers import WarmupCosine
 
 
@@ -198,6 +198,11 @@ class Trainer:
         )
         self.train_split, self.val_split = train_split, val_split
         self.val_inputs = val_split.inputs()
+        micro = cfg.micro_batch_positions
+        if micro is not None and micro % self.spec.out:
+            raise ValueError(
+                f"micro_batch_positions={micro} is not a multiple of out={self.spec.out}"
+            )
         if cfg.prediction_batch_positions % self.spec.out:
             raise ValueError(
                 f"prediction batch of {cfg.prediction_batch_positions} positions is not a "
@@ -226,6 +231,9 @@ class Trainer:
             round(cfg.warmup_epochs * steps_per_epoch),
             steps_per_epoch * cfg.schedule_epochs,
             cfg.min_lr_ratio,
+        )
+        self.gmi_loss = (
+            GMILoss(train_split.modulation_order, self.device) if cfg.loss == "gmi" else None
         )
         self.train_zero_mse = _zero_comp_mse(train_split)
         self.val_zero_mse = _zero_comp_mse(val_split)
@@ -300,6 +308,13 @@ class Trainer:
     def _restore(self) -> None:
         state = load_checkpoint(self.last_path)
         expected = self._identity()
+        # fields added later default to their old behaviour in an older last.pt
+        defaults = TrainingConfig().to_dict()
+        stored_cfg = state["training_config"]
+        state["training_config"] = {
+            **{k: v for k, v in defaults.items() if k not in stored_cfg},
+            **stored_cfg,
+        }
         for key in ("model_name", "model_config", "dataset_id", "power_dbm", "training_config"):
             if state[key] != expected[key]:
                 raise ValueError(f"cannot resume {self.run_dir}: {key} differs from last.pt")
@@ -328,6 +343,7 @@ class Trainer:
             else contextlib.nullcontext()
         )
         loss_sum = torch.zeros((), device=self.device, dtype=torch.float64)
+        mse_sum = torch.zeros((), device=self.device, dtype=torch.float64)
         grad_sum = torch.zeros((), device=self.device, dtype=torch.float64)
         grad_max = torch.zeros((), device=self.device, dtype=torch.float64)
         positions = steps = 0
@@ -337,32 +353,47 @@ class Trainer:
             lr = self.schedule.lr_at(self.step)
             for group in self.optimizer.param_groups:
                 group["lr"] = lr
-            with autocast:
-                pred = self.model(windows)
-            loss = complex_mse(pred.float() * self.normalization.scale, targets)
-            if not loss.requires_grad:
-                raise RuntimeError("model output does not depend on any trainable parameter")
             self.optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            count = targets.shape[0] * targets.shape[1]
+            for w, t in self._micro_batches(windows, targets):
+                with autocast:
+                    pred = self.model(w)
+                symbols = pred.float() * self.normalization.scale
+                part_mse = complex_mse(symbols, t)
+                part_loss = part_mse if self.gmi_loss is None else self.gmi_loss(symbols, t)
+                if not part_loss.requires_grad:
+                    raise RuntimeError("model output does not depend on any trainable parameter")
+                share = (t.shape[0] * t.shape[1]) / count
+                (part_loss * share).backward()
+                loss_sum += part_loss.detach().double() * (t.shape[0] * t.shape[1])
+                mse_sum += part_mse.detach().double() * (t.shape[0] * t.shape[1])
             norm = torch.nn.utils.clip_grad_norm_(self.params, clip).double()
             self.optimizer.step()
             self.step += 1
             steps += 1
-            count = targets.shape[0] * targets.shape[1]
             positions += count
-            loss_sum += loss.detach().double() * count
             grad_sum += norm
             grad_max = torch.maximum(grad_max, norm)
-        train_mse = float(loss_sum / max(positions, 1))
+        train_mse = float(mse_sum / max(positions, 1))
+        train_loss = float(loss_sum / max(positions, 1))
         return {
             "train_mse": train_mse,
-            "finite": math.isfinite(train_mse),
+            "train_loss": train_loss,
+            "finite": math.isfinite(train_mse) and math.isfinite(train_loss),
             "grad_norm_mean": float(grad_sum / max(steps, 1)),
             "grad_norm_max": float(grad_max),
             "steps_in_epoch": steps,
             "train_positions": positions,
             "lr": lr,
         }
+
+    def _micro_batches(self, windows: torch.Tensor, targets: torch.Tensor) -> list[Any]:
+        """Split one update batch into micro-batches of whole windows (gradient accumulation)."""
+        micro = self.cfg.micro_batch_positions
+        if micro is None:
+            return [(windows, targets)]
+        size = max(micro // self.spec.out, 1)
+        return list(zip(windows.split(size), targets.split(size), strict=True))
 
     def _validate(self) -> dict[str, Any] | None:
         """Validation metrics, or ``None`` when the model produced non-finite symbols."""
@@ -421,6 +452,8 @@ class Trainer:
             "steps_in_epoch": train["steps_in_epoch"],
             "train_positions": train["train_positions"],
             "lr": train["lr"],
+            "loss": self.cfg.loss,
+            "train_loss": train["train_loss"],
             "train_mse": train["train_mse"],
             "train_zero_comp_mse": self.train_zero_mse,
             "train_mse_ratio": train["train_mse"] / self.train_zero_mse,
@@ -431,6 +464,7 @@ class Trainer:
             "val_bit_errors": val.get("bit_errors"),
             "val_q_db": val.get("q_db"),
             "val_q_is_lower_bound": val.get("q_is_lower_bound"),
+            "val_gmi": val.get("gmi"),
             "grad_norm_mean": train["grad_norm_mean"],
             "grad_norm_max": train["grad_norm_max"],
             "epoch_time_s": epoch_time,

@@ -9,7 +9,7 @@ follow ``left`` context positions. See ``docs/architecture/README.md``.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any, ClassVar, Literal
+from typing import Any, Literal
 
 import torch
 from torch import Tensor, nn
@@ -77,7 +77,8 @@ class OpCount:
 class Equalizer(nn.Module):
     """Base class: validates shapes and applies the output mode."""
 
-    output_mode: ClassVar[OutputMode] = "symbol"
+    # Class default; a model may set its own per instance (e.g. from its config).
+    output_mode: OutputMode = "symbol"
 
     def context_spec(self) -> ContextSpec:
         raise NotImplementedError

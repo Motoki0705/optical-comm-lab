@@ -176,4 +176,5 @@ def metric_summary(metrics: Mapping[str, Any]) -> dict[str, Any]:
         "bit_errors": metrics["ber"]["total"]["errors"],
         "q_db": metrics["q_db"],
         "q_is_lower_bound": metrics["q_is_lower_bound"],
+        "gmi": metrics["gmi_bits_per_symbol"]["total"],
     }

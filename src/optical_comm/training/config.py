@@ -16,12 +16,25 @@ _CHOICES = {
     "precision": ("fp32", "bf16"),
     "pad_mode": ("valid", "zero"),
     "remainder": ("error", "tail"),
+    "loss": ("mse", "gmi"),
 }
 
 
 @dataclass(frozen=True)
 class TrainingConfig:
-    """Every field is recorded in checkpoints; resume requires an identical config."""
+    """Every field is recorded in checkpoints; resume requires an identical config.
+
+    ``micro_batch_positions`` enables gradient accumulation: each optimizer
+    update still uses exactly ``batch_positions`` recovered positions (the
+    protocol batch), computed in micro-batches of at most that many positions
+    whose losses are weighted by their share of the batch, so the accumulated
+    gradient equals the full-batch gradient (up to float rounding and dropout
+    masks). Clipping, the optimizer step and the LR schedule run once per
+    update. Prediction (validation) then also uses micro-batch-sized batches
+    unless ``eval_batch_positions`` is set. With ``loss="gmi"`` the noise
+    variance is estimated per micro-batch. Stateful layers that count forward
+    calls (FAVOR+ ``redraw_interval``) see one call per micro-batch.
+    """
 
     optimizer: str = "adam"
     lr: float = 1e-3
@@ -47,6 +60,8 @@ class TrainingConfig:
     learned_tolerance: float = 1e-3
     lr_candidates: tuple[float, ...] = (3e-3, 1e-3, 3e-4)
     lr_selection_epochs: int = 5
+    loss: str = "mse"
+    micro_batch_positions: int | None = None
 
     def __post_init__(self) -> None:
         for name, choices in _CHOICES.items():
@@ -60,6 +75,9 @@ class TrainingConfig:
             raise ValueError("lr_candidates must be distinct and non-empty")
         if not 0 <= self.learned_tolerance < 1:
             raise ValueError("learned_tolerance must be in [0, 1)")
+        micro = self.micro_batch_positions
+        if micro is not None and not 1 <= micro <= self.batch_positions:
+            raise ValueError("micro_batch_positions must be in [1, batch_positions] (or None)")
 
     @property
     def schedule_epochs(self) -> int:
@@ -68,7 +86,8 @@ class TrainingConfig:
 
     @property
     def prediction_batch_positions(self) -> int:
-        return self.eval_batch_positions or self.batch_positions
+        """Positions per prediction batch: ``eval_batch_positions``, else the micro-batch."""
+        return self.eval_batch_positions or self.micro_batch_positions or self.batch_positions
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
