@@ -5,14 +5,14 @@ references:
   - "Fang et al. SSRN 5525077 Sec. 3.1, Table 2 (LTNE width)"
   - "Fig. 5 (standard Transformer)"
 assumptions:
-  - "ASSUMPTION: the paper's standard Transformer uses global self-attention over the whole sequence but its configuration is not stated; we attend over all positions of a block of 128 subcarriers, ContextSpec(32, 64, 32), recovering the central 64."
+  - "ASSUMPTION: the paper's standard Transformer uses global self-attention over the whole sequence but its configuration is not stated; we attend over all K = 196 data subcarriers of one OFDM symbol (one dataset row), ContextSpec(0, 196, 0), recovering all of them (parent decision 2026-12-19: a 64-subcarrier output block does not tile a 196-subcarrier row)."
   - "Width copied from LTNE Table 2 (d_model 64, 8 heads, FFN 256 ReLU, 2 layers, Post-LN, learnable PE, linear 2 -> 64 embedding) so the comparison isolates global vs local attention."
   - "One polarization's I/Q per token (input dimension 2, as LTNE); the same weights serve X and Y (sharing is an assumption)."
   - "Symbol mode (LTNE Eq. 14 trains against the transmitted IQ). The 'Transformer+SW' of the paper is a different method and is not this model."
 config:
-  left: 32
-  out: 64
-  right: 32
+  left: 0
+  out: 196
+  right: 0
   output_mode: "symbol"
   polarization: "swap"
   tokenizer: "own_pol"

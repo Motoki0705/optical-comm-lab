@@ -64,7 +64,7 @@ def test_dense_attention_cost_grows_with_the_window(name):
 def test_ofdm_baseline_attends_over_the_whole_block():
     model = _load("transformer_ofdm").eval()
     spec = model.context_spec()
-    assert (spec.left, spec.out, spec.right) == (32, 64, 32)
+    assert (spec.left, spec.out, spec.right) == (0, 196, 0)  # one OFDM symbol, K = 196
     assert model.config.tokenizer == "own_pol" and model.output_mode == "symbol"
     ltne = _load("ltne")
     assert (model.config.d_model, model.config.n_heads, model.config.d_ff) == (
@@ -72,4 +72,4 @@ def test_ofdm_baseline_attends_over_the_whole_block():
         ltne.config.n_heads,
         ltne.config.d_ff,
     )
-    assert model(torch.randn(2, 128, 4)).shape == (2, 64, 4)
+    assert model(torch.randn(2, 196, 4)).shape == (2, 196, 4)
