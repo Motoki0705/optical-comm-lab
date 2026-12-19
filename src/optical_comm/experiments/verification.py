@@ -8,7 +8,7 @@ from typing import Any
 from optical_comm.data.generation import generate_dataset, load_dataset_config
 from optical_comm.data.windowing import ScalarNormalization, predict_split
 from optical_comm.evaluation.evaluator import evaluate
-from optical_comm.experiments.runner import resolve_device
+from optical_comm.experiments.runner import apply_gain, gains_from_record, resolve_device
 from optical_comm.experiments.spec import RunSpec
 from optical_comm.training.checkpoint import load_best
 
@@ -32,7 +32,8 @@ def recheck_run(spec: RunSpec, device: str = "auto") -> dict[str, Any]:
         pad_mode=info["pad_mode"],
         remainder=info["remainder"],
     )
-    fresh = evaluate(recovered, test, confidence=saved["confidence"])
+    gains = gains_from_record(saved["gain_correction"])  # fitted on val when the run was made
+    fresh = evaluate(apply_gain(recovered, gains), test, confidence=saved["confidence"])
     same_errors = fresh["ber"]["total"]["errors"] == saved["ber"]["total"]["errors"]
     return {
         "run": spec.name,

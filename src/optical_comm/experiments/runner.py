@@ -4,6 +4,12 @@ The order is enforced structurally: the test split is loaded only after the
 method's parameters (weights, ridge, DBP ξ/bandwidth) have been fixed and, for
 learned models, the selected checkpoint has been reloaded and checked against
 its logged validation MSE. Outputs follow ``docs/architecture/README.md`` §6.
+
+Every method's output is scored twice (docs/architecture/experiment-protocol.md,
+"判定前の利得補正"): ``metrics/{val,test}.json`` after dividing each polarization by
+a complex scalar gain fitted on the validation output (unbiasing; the MSE-optimal
+outputs of trained equalizers are shrunk toward the origin, which moves them off the
+fixed decision grid), and ``metrics/{val,test}_raw.json`` without it.
 """
 
 from __future__ import annotations
@@ -156,6 +162,50 @@ def _sample(recovered: RecoveredSymbols, split: SequenceSplit) -> dict[str, np.n
     }
 
 
+def fit_gain(recovered: RecoveredSymbols, split: SequenceSplit) -> list[complex]:
+    """Per-polarization unbiasing gain ``a = Σ y·x* / Σ |x|²`` over the evaluated positions.
+
+    Called on the validation split only; the same gains are applied to test.
+    """
+    mask = recovered.coverage & split.eval_mask
+    gains = []
+    for pol in range(2):
+        y = recovered.symbols[:, pol, :][mask].astype(np.complex128)
+        x = split.tx[:, pol, :][mask].astype(np.complex128)
+        gains.append(complex(np.sum(y * np.conj(x)) / np.sum(np.abs(x) ** 2)))
+    return gains
+
+
+def apply_gain(recovered: RecoveredSymbols, gains: list[complex]) -> RecoveredSymbols:
+    """Divide each polarization by its gain (NaN outside coverage stays NaN)."""
+    scale = np.asarray(gains, dtype=np.complex128)[None, :, None]
+    symbols = (recovered.symbols / scale).astype(recovered.symbols.dtype)
+    return RecoveredSymbols(symbols=symbols, coverage=recovered.coverage, meta=recovered.meta)
+
+
+def gain_record(gains: list[complex]) -> dict[str, Any]:
+    return {
+        "fitted_on": "val",
+        "X": {"re": gains[0].real, "im": gains[0].imag, "abs": abs(gains[0])},
+        "Y": {"re": gains[1].real, "im": gains[1].imag, "abs": abs(gains[1])},
+    }
+
+
+def gains_from_record(record: dict[str, Any]) -> list[complex]:
+    return [complex(record[p]["re"], record[p]["im"]) for p in ("X", "Y")]
+
+
+def score(
+    recovered: RecoveredSymbols, split: SequenceSplit, gains: list[complex], confidence: float
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(gain-corrected metrics, raw metrics) of one split."""
+    raw = evaluate(recovered, split, confidence=confidence)
+    corrected = evaluate(apply_gain(recovered, gains), split, confidence=confidence)
+    corrected["gain_correction"] = gain_record(gains)
+    raw["gain_correction"] = None
+    return corrected, raw
+
+
 class RunContext:
     """Paths and shared objects of one run."""
 
@@ -216,26 +266,37 @@ def _run_learned(ctx: RunContext) -> dict[str, Any]:
     result = Trainer(build(), train, val, tcfg, ctx.dir).fit()
 
     model, info = load_best(ctx.dir / "checkpoints" / "best.pt", map_location=ctx.device)
-    reload_check, val_metrics = verify_reload(model, info, val, device=ctx.device)
+    reload_check, _ = verify_reload(model, info, val, device=ctx.device)
     if not reload_check["ok"]:
         raise RuntimeError(f"best.pt does not reproduce the logged validation MSE: {reload_check}")
     del train
-    test = ctx.load("test")  # loaded only now: weights are fixed
     normalization = ScalarNormalization.from_dict(info["normalization"])
-    recovered = predict_split(
-        model,
-        test.inputs(),
-        info["prediction_batch_positions"],
-        normalization=normalization,
-        device=ctx.device,
-        pad_mode=info["pad_mode"],
-        remainder=info["remainder"],
-    )
-    test_metrics = evaluate(recovered, test, confidence=ctx.eval_cfg.confidence)
+
+    def predict(split: SequenceSplit) -> RecoveredSymbols:
+        return predict_split(
+            model,
+            split.inputs(),
+            info["prediction_batch_positions"],
+            normalization=normalization,
+            device=ctx.device,
+            pad_mode=info["pad_mode"],
+            remainder=info["remainder"],
+        )
+
+    conf = ctx.eval_cfg.confidence
+    val_rec = predict(val)
+    gains = fit_gain(val_rec, val)
+    val_metrics, val_raw = score(val_rec, val, gains, conf)
+    del val
+    test = ctx.load("test")  # loaded only now: weights and gains are fixed
+    recovered = predict(test)
+    test_metrics, test_raw = score(recovered, test, gains, conf)
     complexity = {**summarize(model), "benchmark": _benchmark(model, ctx)}
     return {
         "val": val_metrics,
         "test": test_metrics,
+        "val_raw": val_raw,
+        "test_raw": test_raw,
         "complexity": complexity,
         "sample": _sample(recovered, test),
         "resolved": {
@@ -254,13 +315,19 @@ def _run_learned(ctx: RunContext) -> dict[str, Any]:
 
 
 def _run_dsp_only(ctx: RunContext) -> dict[str, Any]:
+    conf = ctx.eval_cfg.confidence
     val = ctx.load("val")
-    val_metrics = evaluate(dsp_only.recover(val.inputs()), val, confidence=ctx.eval_cfg.confidence)
+    val_rec = dsp_only.recover(val.inputs())
+    gains = fit_gain(val_rec, val)
+    val_metrics, val_raw = score(val_rec, val, gains, conf)
     test = ctx.load("test")
     recovered = dsp_only.recover(test.inputs())
+    test_metrics, test_raw = score(recovered, test, gains, conf)
     return {
         "val": val_metrics,
-        "test": evaluate(recovered, test, confidence=ctx.eval_cfg.confidence),
+        "test": test_metrics,
+        "val_raw": val_raw,
+        "test_raw": test_raw,
         "complexity": {**dsp_only.complexity(), "lookahead_positions": 0},
         "sample": _sample(recovered, test),
         "resolved": {},
@@ -283,12 +350,18 @@ def _run_linear(ctx: RunContext) -> dict[str, Any]:
             normalization=norm, device=ctx.device,
         )  # fmt: skip
 
-    val_metrics = evaluate(run(val), val, confidence=ctx.eval_cfg.confidence)
+    conf = ctx.eval_cfg.confidence
+    val_rec = run(val)
+    gains = fit_gain(val_rec, val)
+    val_metrics, val_raw = score(val_rec, val, gains, conf)
     test = ctx.load("test")
     recovered = run(test)
+    test_metrics, test_raw = score(recovered, test, gains, conf)
     return {
         "val": val_metrics,
-        "test": evaluate(recovered, test, confidence=ctx.eval_cfg.confidence),
+        "test": test_metrics,
+        "val_raw": val_raw,
+        "test_raw": test_raw,
         "complexity": {**summarize(model), "benchmark": _benchmark(model, ctx)},
         "sample": _sample(recovered, test),
         "resolved": {"linear_fit": report, "linear_config": dict(opts)},
@@ -349,19 +422,23 @@ def _run_dbp(ctx: RunContext) -> dict[str, Any]:
         config = selection.best
     else:
         config = base
+    conf = ctx.eval_cfg.confidence
     val_rec = _dbp_recover(val, channel, config, ctx.device)
-    val_metrics = evaluate(val_rec, val, confidence=ctx.eval_cfg.confidence)
+    gains = fit_gain(val_rec, val)
+    val_metrics, val_raw = score(val_rec, val, gains, conf)
     del val
-    test = ctx.load("test", load_rx_predsp=True)  # loaded only now: ξ and bandwidth are fixed
+    test = ctx.load("test", load_rx_predsp=True)  # loaded only now: ξ, bandwidth, gains fixed
     recovered = _dbp_recover(test, channel, config, ctx.device)
     sps = config.sps or channel.signal.sps_store
     label = opts.get("label", f"dbp_{config.steps_per_span}stps")
-    val_metrics["method"] = label
-    test_metrics = evaluate(recovered, test, confidence=ctx.eval_cfg.confidence)
-    test_metrics["method"] = label
+    test_metrics, test_raw = score(recovered, test, gains, conf)
+    for metrics in (val_metrics, val_raw, test_metrics, test_raw):
+        metrics["method"] = label
     return {
         "val": val_metrics,
         "test": test_metrics,
+        "val_raw": val_raw,
+        "test_raw": test_raw,
         "complexity": {
             "method": label,
             "rmps_theoretical": dbp_rmps(channel, config.steps_per_span, sps),
@@ -442,6 +519,8 @@ def run(spec: RunSpec, *, device: str = "auto", force: bool = False) -> dict[str
     )
     _write_json(run_dir / "metrics" / "val.json", out["val"])
     _write_json(run_dir / "metrics" / "test.json", out["test"])
+    _write_json(run_dir / "metrics" / "val_raw.json", out["val_raw"])
+    _write_json(run_dir / "metrics" / "test_raw.json", out["test_raw"])
     _write_json(run_dir / "complexity.json", out["complexity"])
     np.savez_compressed(run_dir / "predictions_sample.npz", **out["sample"])
     _write_json(
@@ -466,6 +545,7 @@ def run(spec: RunSpec, *, device: str = "auto", force: bool = False) -> dict[str
         "run": spec.name,
         "test_q_db": out["test"]["q_db"],
         "test_ber": out["test"]["ber"]["total"]["ber"],
+        "test_q_db_raw": out["test_raw"]["q_db"],
     }
     _write_json(status_path, record)
     return record

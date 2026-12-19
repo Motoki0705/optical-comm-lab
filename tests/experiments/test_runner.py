@@ -99,6 +99,7 @@ def test_runner_executes_all_methods_and_rechecks(roots):
         assert record["status"] == "complete"
         d = spec.run_dir
         for name in ("config.yaml", "provenance.json", "metrics/val.json", "metrics/test.json",
+                     "metrics/val_raw.json", "metrics/test_raw.json",
                      "complexity.json", "predictions_sample.npz"):  # fmt: skip
             assert (d / name).is_file(), name
         test = json.loads((d / "metrics" / "test.json").read_text())
@@ -123,3 +124,32 @@ def test_unfinished_run_directory_is_not_overwritten(roots):
     (spec.run_dir / "partial.txt").write_text("x")
     with pytest.raises(FileExistsError):
         run(spec, device="cpu")
+
+
+def test_gain_correction_unbiases_shrunk_outputs():
+    from optical_comm.data.schema import RecoveredSymbols
+    from optical_comm.experiments.runner import apply_gain, fit_gain
+
+    rng = np.random.default_rng(0)
+    rows, n = 2, 4096
+    x = rng.choice([-3, -1, 1, 3], (rows, 2, n)) + 1j * rng.choice([-3, -1, 1, 3], (rows, 2, n))
+    x = (x / np.sqrt(10)).astype(np.complex64)
+    a = np.array([0.8 + 0.1j, 0.9 - 0.05j])
+    noise = 0.05 * (rng.standard_normal(x.shape) + 1j * rng.standard_normal(x.shape))
+    y = (a[None, :, None] * x + noise).astype(np.complex64)
+    mask = np.zeros((rows, n), dtype=bool)
+    mask[:, 100:-100] = True
+    y[:, :, ~mask[0]] = np.nan
+
+    class _Split:
+        eval_mask = mask
+        tx = x
+
+    meta = {"dataset_id": "d", "split": "val", "power_dbm": 0.0, "method": "m"}
+    rec = RecoveredSymbols(symbols=y, coverage=mask.copy(), meta=meta)
+    gains = fit_gain(rec, _Split())
+    np.testing.assert_allclose(gains, a, atol=5e-3)
+    fixed = apply_gain(rec, gains).symbols
+    assert np.isnan(fixed[:, :, ~mask[0]]).all()
+    expected = y / np.asarray(gains)[None, :, None]
+    np.testing.assert_allclose(fixed[:, :, mask[0]], expected[:, :, mask[0]], rtol=1e-5)
