@@ -47,10 +47,22 @@ paper,source,condition,method,metric,value,unit,note
 5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 masked,Q,8.73,dB,
 5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 unmasked,RMPS,2039000,real mult/symbol,
 5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 masked,RMPS,1216000,real mult/symbol,
-6,Abstract (published version; via supplementary check),WDM PDM CO-OFDM,LTNE vs standard Transformer,inference speed-up,10,x,SSRN preprint abstract reports 2.5x; full text not obtained
-6,Abstract (published version; via supplementary check),WDM PDM CO-OFDM,LTNE vs standard Transformer,parameter reduction,55.6,%,full text not obtained
-7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,delta_Q,0.84,dB,+-0.04
-7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs BiLSTM,delta_Q,0.62,dB,+-0.05
-7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,parameter reduction,45.9,%,
-7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,FLOPs per symbol reduction,45.8,%,
-6,Abstract (published version; via supplementary check),50 GHz spacing 500 km linewidth 500 kHz,LTNE,BER,3.8e-3,,upper bound (BER below this value)
+6,Abstract (published version; via supplementary check),WDM PDM CO-OFDM,LTNE vs standard Transformer,inference speed-up,10,x,published version; SSRN preprint reports 2.5x
+6,Abstract (published version; via supplementary check),WDM PDM CO-OFDM,LTNE vs standard Transformer,parameter reduction,55.6,%,published version only
+6,SSRN Sec. 4.4,WDM PDM CO-OFDM,LTNE vs standard Transformer,inference speed-up,2.5,x,SSRN preprint
+6,SSRN Sec. 4.1; Fig. 4,5ch WDM 50 GHz 16-QAM 20 GBd 5x100 km 4 dBm,LTNE,BER,3.8e-3,,optimal launch power
+6,SSRN Sec. 4.1; Fig. 4,5ch WDM 50 GHz 16-QAM 20 GBd 5x100 km 4 dBm,LTNE vs standard Transformer,BER reduction,76,%,
+6,SSRN Sec. 4.1; Fig. 4,5ch WDM 50 GHz 16-QAM 20 GBd 5x100 km 4 dBm,LTNE vs Performer,BER reduction,77,%,
+7,Sec. 4; Fig. 8,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,delta_Q,0.84,dB,mean over launch powers; +-0.04
+7,Sec. 4; Fig. 8,100 GBd DP-16QAM 5x100 km,NLEformer vs BiLSTM,delta_Q,0.62,dB,mean over launch powers; +-0.05
+7,Sec. 4; Fig. 10,100 GBd DP-16QAM 5x100 km 7 dBm,NLEformer vs conventional Transformer,delta_Q,0.63,dB,mean over n2 sweep
+7,Sec. 4; Fig. 10,100 GBd DP-16QAM 5x100 km 7 dBm,NLEformer vs DBP-32-StPs,delta_Q,2.67,dB,mean over n2 sweep
+7,Sec. 4,100 GBd DP-16QAM 5x100 km,NLEformer,optimal launch power,7,dBm,no NLE: 5 dBm
+7,Table 3,T=23 D=128 N=2,conventional Transformer,params,537374,,
+7,Table 3,T=23 D=128 N=2,NLEformer,params,290590,,
+7,Table 3,T=23,BiLSTM (100 per direction),params,84402,,
+7,Table 3,T=23 D=128 N=2,conventional Transformer,FLOPs per symbol,12.873e6,,approximate
+7,Table 3,T=23 D=128 N=2,NLEformer,FLOPs per symbol,6.975e6,,approximate
+7,Table 3,T=23,BiLSTM (100 per direction),FLOPs per symbol,3.846e6,,approximate
+7,Abstract; Table 3,T=23 D=128 N=2,NLEformer vs conventional Transformer,parameter reduction,45.9,%,
+7,Abstract; Table 3,T=23 D=128 N=2,NLEformer vs conventional Transformer,FLOPs per symbol reduction,45.8,%,

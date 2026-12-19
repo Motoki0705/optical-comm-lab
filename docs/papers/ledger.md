@@ -14,8 +14,8 @@
 | No. | 確認できた範囲 |
 | --- | --- |
 | 1, 2, 3, 4, 5, 8, 9 | 全文（3 は構成の参照論文 arXiv:2104.05081、2103.08212 も）。8 と 9 は著者コードも確認 |
-| 6（LTNE） | 全文は未入手。親の調査ではすべて 403 だったが、ユーザー側の Codex の補足調査で掲載版の抄録・本文の一部と SSRN 版の抄録を確認（下記） |
-| 7（NLEformer） | Crossref の抄録のみ。本文は Optica のボット対策で取得できず、内部構成は `未確認` |
+| 6（LTNE） | SSRN プレプリントの全文（ユーザー提供の PDF）。掲載版は抄録のみ（ユーザー側 Codex の補足調査） |
+| 7（NLEformer） | 掲載版の全文（ユーザー提供の PDF） |
 
 ## 1. Zhang et al., Nat. Commun. 10:3033 (2019) — Triplet 特徴 NN
 
@@ -106,30 +106,49 @@
 | Q の定義 | n/s |
 | コード | 見つからず（arXiv の source は TeX と図のみ） |
 
-## 6. Fang et al., Optics Communications 607, 132837 (2026) — LTNE
+## 6. Fang et al. — LTNE（SSRN プレプリント全文）
 
-全文 PDF は未入手です。以下のうち「補足調査」の項目は、ユーザー側の Codex が 2026-12-19 に、掲載版（ScienceDirect）の公開抜粋と SSRN プレプリントの抄録から確認した内容です（メモ: `.work/optical-nlc-20261219/ltne-nleformer-sources.md`、Git 管理外）。図表そのものは未確認で、確度は抜粋の範囲に限られます。
+ユーザーが入手した全文 PDF で確認しました（2026-12-19。SSRN 5525077、38 ページのプレプリント。Git 管理外の `.work/optical-nlc-20261219/papers/ssrn-5525077.pdf`）。掲載版（Optics Communications 607, 132837）の全文は未入手です。掲載版の抄録は、ユーザー側 Codex の補足調査（`.work/optical-nlc-20261219/ltne-nleformer-sources.md`）で確認しました。**版によって報告値が異なる**ため区別します。
 
-| 項目 | 記載（出典） |
+| 項目 | 原典の記載（SSRN 版） |
 | --- | --- |
-| 方式 | 周波数領域で近接サブキャリアの窓をずらし、各窓の**中央サブキャリア**を推定する。デコーダなしの Transformer **encoder**、**通常の softmax 自己注意**。局所性は窓が与える（補足調査: 抄録・Method design の抜粋） |
-| 位置符号 | 学習可能な位置符号化（補足調査: SSRN 版の抄録。掲載版での扱いは未確認） |
-| 報告値 | 標準 Transformer 比で推論速度 10 倍、パラメータ 55.6% 削減（掲載版の抄録）。SSRN 版では速度比 2.5 倍。版による差の理由は未確認 |
-| 条件の例 | 50 GHz 間隔・500 km・線幅 500 kHz で BER < 3.8×10⁻³（掲載版の抄録）。Introduction の別の例は VPI シミュレーションの 5 波長・64-QAM・30 Gbaud・100 km SSMF（混同しない） |
-| 比較（Fig. 4 の説明） | 50 GHz 間隔、16-QAM。1次・3次 Volterra、標準 Transformer、Performer、**窓付き Transformer**、LTNE を区別する（窓付き Transformer と LTNE は別方式。差分は未確認） |
-| 未確認 | FFT 長、CP、パイロット、窓幅、層数・次元、窓付き Transformer との差分、標準 Transformer の構成、速度の計測手順、学習手順、データ量 |
+| データ | VPI Transmission Maker 11.4 のシミュレーション、MATLAB で変復調（Sec. 3.2） |
+| 系 | WDM PDM CO-OFDM。中心 193.1 THz と ±50・±100 GHz の5チャネル（Sec. 3.2、Fig. 3） |
+| OFDM | FFT/IFFT 256、パイロット 20、null サブキャリアなし、guard 40（Sec. 3.2、Table 1）。CP は本文 32 シンボル、Table 1 では 16（**不一致**）。7% FEC |
+| 主条件（Sec. 4.1、Fig. 4） | 16-QAM、20 GBaud、50 GHz 間隔、5×100 km SSMF（スパン損失 20 dB）、線幅 500 kHz、周波数オフセット 100 MHz |
+| ファイバ等（Table 1） | D=17 ps/(nm·km)、Aeff 80 µm²、n2 2.6e-20 m²/W（γ≈1.32 /W/km、導出）、NF 5 dB、PMD 0.2 ps/√km、最大刻み 1000 m。線幅は Table 1 で 2×10⁵ Hz（本文の 500 kHz と**不一致**） |
+| 受信 | 周波数オフセット補償、1 次 Volterra による分散補償、初期位相雑音補償の後をデータとする（Sec. 3.2） |
+| データ量 | train+validation 約 4.8M IQ 点（80% / 20%）、test は別（Sec. 3.2） |
+| モデル（Sec. 3.1、Eqs. 2–14、Table 2） | 周波数領域の受信 IQ 系列を長さ w の窓で切り、窓の**中央**だけを予測。入力次元 **2**（1 偏波の I/Q）→ 線形埋め込み d_model 64 → 位置符号（SinPE・LearnedPE・なしを比較し LearnedPE が最良、Fig. 8）→ **Post-LN** の encoder（Eqs. 7–8）2 層、8 heads、FFN 256（ReLU）→ 中央トークンを線形層で 2 出力。デコーダなし |
+| 学習（Table 2） | Adam、lr 1e-4、batch 256、早期終了 patience 10、窓長 29、MSE（送信 IQ を教師） |
+| 比較手法 | 1 次・3 次 Volterra、標準 Transformer（系列全体への自己注意、構成は n/s）、Performer、Transformer+SW（窓付き、デコーダあり）、CNN（Table 3）、Bi-LSTM（Table 4） |
+| 結果（SSRN 版） | 4 dBm（最適）で LTNE の BER 3.8×10⁻³、標準 Transformer 比 76%・Performer 比 77% 低い（Sec. 4.1）。推論は標準 Transformer より**約 2.5 倍**速い（Sec. 4.4）。Transformer+SW とほぼ同じ BER（Fig. 5）。推奨窓長 19–39（Fig. 6） |
+| 結果（掲載版の抄録） | 推論 10 倍、パラメータ 55.6% 削減。版による差の理由は未確認 |
+| 未確認 | 標準 Transformer の構成、偏波ごとの重み共有、dropout 率、速度の計測手順 |
+| コード | 非公開（Data availability） |
 
-今回の OFDM 条件と、上で確認できない構成は仮定として記録します。
+## 7. Shi et al., Opt. Express 34(19) 35272 (2026) — NLEformer（掲載版全文）
 
-## 7. Shi et al., Opt. Express 34(19) 35272 (2026) — NLEformer（抄録のみ）
+ユーザーが入手した全文 PDF で確認しました（2026-12-19。20 ページ。Git 管理外の `.work/optical-nlc-20261219/papers/oe-34-19-35272.pdf`）。
 
-| 項目 | 抄録の記載 |
+| 項目 | 原典の記載 |
 | --- | --- |
-| 信号・リンク | 100 GBd DP-16QAM、5×100 km SSMF。最適電力は NLE なしの 5 dBm から NLEformer ありの 7 dBm へ |
-| 比較対象 | DBP、3 次 Volterra、GRU、BiLSTM、従来の Transformer |
-| 結果 | 従来 Transformer 比 +0.84±0.04 dB、BiLSTM 比 +0.62±0.05 dB。7 dBm で HD-FEC の閾値までの到達距離が NLE なし比 約 +500 km、Transformer 比 約 +100 km |
-| 削減（従来 Transformer 比） | パラメータ −45.9%、復元シンボルあたり FLOPs −45.8%、消費電力 −50.8%、学習時間 −16.4% |
-| 未確認 | シミュレーションか実験か、GQA のグループ数、EfficientFFN の構造、窓、d_model、層数、データ量、Q の定義、FLOPs の数え方 |
+| データ | オープンソースの IFTS プラットフォームによるシミュレーション（Sec. 3） |
+| 伝送（Table 1） | 単一チャネル 100 GBd DP-16QAM、1550 nm、RRC 0.1、5×100 km SSMF（一部 10×100 km）、α 0.2 dB/km、D 17 ps/nm/km、n2 2.6e-20 m²/W、EDFA NF 5 dB、DAC 256 GS/s。送信電力 1–11 dBm |
+| 受信 DSP | 振幅正規化、LPF、リサンプリング、GSOP、CDC、CMA、同期、FOE、CPR の後に NLE。DBP は CDC を置き換える（Sec. 3、Fig. 2） |
+| 入出力（Fig. 1(b)） | T = 2k+1 の連続 DP シンボル、F=4（x・y の I/Q）。出力は**中央シンボルの 1 偏波（x、または y）の I/Q** |
+| 構造（Sec. 2、Eqs. 1–16） | 軽量な畳み込み stem で D=128（カーネルは n/s）→ 学習可能な CLS トークンを先頭に追加 → **Pre-LN** の encoder を N 層 → CLS を LN → 線形で 2 出力 |
+| GQA（Eqs. 6–10） | query 8 heads、key/value 2 heads、d_k = D/h_q、head i は g(i)=⌈i·h_kv/h_q⌉ の kv を使う。softmax(QKᵀ/√d_k + B_rel)V（head ごとの学習される相対位置バイアス L×L）。QKV のパラメータ 3D² → 1.5D² |
+| EfficientFFN（Eqs. 11–14） | D→2M の上方射影、[A, G] に分割、F = A ⊙ GELU(G)、dropout、M→D の下方射影。NLEformer は M=2D、従来は M=4D |
+| 比較（Table 2） | DBP 8・32 ステップ/スパン（2 sps）、3 次 Volterra（T=23、18423 係数）、GRU 100、BiLSTM 100/方向、Transformer（T=23、2 blocks、D=128、h_q=h_kv=8、M=4D）、NLEformer（T=23、2 blocks、D=128、h_q=8、h_kv=2、M=2D） |
+| 従来 Transformer | NLEformer と同じ構成で GQA と EfficientFFN を標準の MHSA と FFN に置き換えたもの（Sec. 4）。パラメータ数（Table 3）から、FFN もゲート形式で M=4D と推定 |
+| 学習（Sec. 3–4） | PyTorch、AdamW、lr 1e-3、最大 100 epoch、batch 200、**GMI 損失**（Eq. 25）。学習率の減衰（5 epoch 改善なしで ×0.5）と早期終了（patience 50）は **test の損失を監視**（train 70% / test 30%、validation なし） |
+| ビット列 | 規則性を壊すためビット列を 5 回シャッフル（Fig. 4(a)） |
+| 結果 | 最適電力は NLE なしの 5 dBm から 7 dBm へ。3–10 dBm で HD-FEC の閾値（Q 8.52 dB）を上回る。送信電力平均の Q の利得は BiLSTM 比 0.62±0.05 dB、Transformer 比 0.84±0.04 dB。n2 スイープ平均で Transformer・BiLSTM・GRU・Volterra・DBP-32・DBP-8 比 0.63・0.82・1.12・2.19・2.67・3.59 dB |
+| アブレーション（Fig. 11） | h_kv ∈ {8, 4, 2, 1} × M ∈ {4D, 2D, D}、10 dBm |
+| 計算量（Table 3） | パラメータ: GRU 32002、BiLSTM 84402、Transformer 537374、NLEformer 290590。FLOPs/復元シンボル: 約 1.445M、3.846M、12.873M、6.975M。消費電力・学習時間も記載（CPU i9-14900HX、HWiNFO） |
+| Q の定義 | Q = 20log10(√2·erfc⁻¹(2BER))（Eq. 17） |
+| コード | 非公開（Data availability） |
 
 ## 8. Choromanski et al., ICLR 2021 — Performer（FAVOR+）
 
@@ -176,8 +195,8 @@
 | 3 | 実験＋ランダム化シミュ | 64QAM 28 GBd / 16QAM 34.4 GBd | 4×100 SSMF / 5×50 SSMF / 9×50 TWC | 範囲あり | 4.5（推定） | 8（推定） | 1 km（推定） | 7 / 9 / 3 dBm | なし |
 | 4 | シミュ（VPI） | DP-16QAM 10 GBd、roll-off 0.18 | 640 km（8×80） | 0.2 / 17 / ≈1.32 | 4.5 | 8 | n/s | n/s | 10 ステップ/スパン |
 | 5 | シミュ | DP-16QAM 32 GBd / DP-64QAM 42 GBd、RRC 1/16 | 40×80 / 12×80 km、50% 事前 CDC | n/s | 6 | n/s | 適応、0.05° | 2 / 3 dBm | 2 sps |
-| 6 | 未確認（VPI シミュレーションの例あり） | WDM PDM CO-OFDM、16-QAM（Fig. 4） | 500 km、50 GHz 間隔（抄録） | 未確認 | 未確認 | 未確認 | 未確認 | 未確認 | 未確認 |
-| 7 | n/s | DP-16QAM 100 GBd | 5×100 km SSMF | n/s | n/s | n/s | n/s | 最適 5→7 dBm | あり |
+| 6 | シミュ（VPI） | 5 波長 WDM PDM CO-OFDM、16-QAM、20 GBaud、50 GHz 間隔 | 5×100 km | 0.2 / 17 / ≈1.32 | 5 | n/s | 最大 1 km | 最適 4 dBm | なし |
+| 7 | シミュ（IFTS） | DP-16QAM 100 GBd、RRC 0.1 | 5×100 km SSMF | 0.2 / 17 / n2 2.6e-20 | 5 | DAC 256 GS/s | n/s | 1–11 dBm（最適 5→7） | 8・32 ステップ/スパン |
 
 ## 記載がない場合の採用値（仮定）
 
@@ -189,4 +208,4 @@
 6. **窓**: N と M の表記を区別します（論文2の N=25 は M=51）。1 偏波の出力を XY 入れ替えで両偏波に使う論文（1, 2, 3, 5）は、その方式を再現条件で守ります。
 7. **RMPS**: 特徴の生成（論文1の Triplet、論文4のビット展開）と softmax・除算（論文5の Eq. 6 の規約）を含めます。活性化関数は除きます（論文2・5の規約）。分母は復元シンボル（1偏波）か DP 時刻かを明記します。
 8. **事前補償**: 50% の Tx 側 CDC は論文1と5の再現条件だけに適用します。論文1の Tx 側 NN-NLC は再現できず、Rx 側の変種だけを評価します。
-9. **論文6と7**: 確認できた事実（論文6は上記の補足調査の範囲、論文7は抄録）以外は `未確認` とし、仮定した構成で実施した旨を明記します。
+9. **論文6と7**: 全文で確認した値を使います。論文6は SSRN 版と掲載版の値を区別します。記載のない構成（論文6の標準 Transformer、論文7の stem のカーネル、dropout 率など）は仮定として記録します。論文6の PMD・線幅・周波数オフセットは今回の伝送モデルにないため、その条件は再現しない変更点です。
