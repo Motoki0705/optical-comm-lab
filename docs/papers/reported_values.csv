@@ -1,0 +1,55 @@
+paper,source,condition,method,metric,value,unit,note
+1,Abstract,lab 2800 km DP-16QAM 32 GBd,Tx-side NN-NLC vs CDC,delta_Q,0.6,dB,approximate
+1,Introduction; Fig. 9b,lab 2800 km DP-16QAM 32 GBd,Tx-side NN-NLC vs single-step filtered DBP,delta_Q,0.35,dB,approximate; Tx-side pre-distortion
+1,Fig. 7,lab 2800 km,Rx-side NN-NLC vs CDC (kappa<-15 dB),delta_Q,0.5,dB,lower bound (>0.5)
+1,Eq. 6; Fig. 6,triplets Nt=615,NN-NLC,RMPS,2502,real mult/symbol,derived 4Nt+42; triplet generation not counted
+2,Table I,(i) 20x80 km 8QAM 34.4 GBd 5 dBm,reference (no NN),Q,7.82,dB,
+2,Table I,(i) 20x80 km 8QAM 34.4 GBd 5 dBm,biLSTM,Q,10.72,dB,
+2,Table I,(i) 20x80 km 8QAM 34.4 GBd 5 dBm,MLP,Q,8.37,dB,
+2,Table I,(ii) 15x100 km 16QAM 28 GBd 4 dBm,reference (no NN),Q,7.42,dB,
+2,Table I,(ii) 15x100 km 16QAM 28 GBd 4 dBm,biLSTM,Q,10.48,dB,
+2,Table I,(ii) 15x100 km 16QAM 28 GBd 4 dBm,MLP,Q,7.89,dB,
+2,Table I,(iii) 30x50 km 16QAM 64 GBd 5 dBm,reference (no NN),Q,7.48,dB,
+2,Table I,(iii) 30x50 km 16QAM 64 GBd 5 dBm,biLSTM,Q,9.15,dB,
+2,Table I,(iii) 30x50 km 16QAM 64 GBd 5 dBm,MLP,Q,7.65,dB,
+2,Table I,(iv) 10x60 km 64QAM 30 GBd 3 dBm,reference (no NN),Q,7.1,dB,
+2,Table I,(iv) 10x60 km 64QAM 30 GBd 3 dBm,biLSTM,Q,12.75,dB,
+2,Table I,(iv) 10x60 km 64QAM 30 GBd 3 dBm,MLP,Q,8.95,dB,
+2,Eq. 10,n_s=51 n_h=226,biLSTM,RMPS,2.13e7,real mult/symbol,derived
+2,Eq. 10,n_s=51 481/31/263,MLP,RMPS,1.22e5,real mult/symbol,derived
+3,Sec. 4,A 28 GBd 64QAM 4x100 km (experiment),synthetic-only CNN+biLSTM vs no NN,delta_MI,0.23,bit/symbol,experimental data
+3,Sec. 4,B 34.4 GBd 16QAM 5x50 km (experiment),synthetic-only CNN+biLSTM vs no NN,delta_MI,0.21,bit/symbol,experimental data
+3,Sec. 4,C 34.4 GBd 16QAM 9x50 km TWC (experiment),synthetic-only CNN+biLSTM vs no NN,delta_MI,0.22,bit/symbol,experimental data
+3,Abstract,A/B/C (experiment),transfer learning,training-resource reduction,99,%,up to
+4,Fig. 6 text,640 km 3 dBm DP-16QAM 10 GBd,Transformer vs LE,delta_Q,1.94,dB,
+4,Fig. 6 text,640 km 3 dBm DP-16QAM 10 GBd,Transformer vs DBP,delta_Q,1.65,dB,
+4,Fig. 6 text,640 km 3 dBm DP-16QAM 10 GBd,Transformer vs BiLSTM,delta_Q,1.01,dB,
+4,Fig. 5 text,1120 km 0 dBm,Transformer vs LE,delta_Q,1.51,dB,
+4,Fig. 5 text,1120 km 0 dBm,Transformer vs DBP,delta_Q,1.41,dB,
+4,Fig. 5 text,1120 km 0 dBm,Transformer vs FCNN,delta_Q,1.07,dB,
+4,Fig. 5 text,1120 km 0 dBm,Transformer vs BiLSTM,delta_Q,0.88,dB,
+5,Table II,16QAM 32 GBd 40x80 km 2 dBm,no NLC,Q,6.67,dB,
+5,Table II,16QAM 32 GBd 40x80 km 2 dBm,model A unmasked,Q,8.82,dB,
+5,Table II,16QAM 32 GBd 40x80 km 2 dBm,model A masked,Q,8.76,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=128 unmasked,Q,8.71,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=128 masked,Q,8.68,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=128 unmasked,RMPS,511000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=128 masked,RMPS,307000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=64 unmasked,Q,8.71,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=64 masked,Q,8.69,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=64 unmasked,RMPS,708000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=64 masked,RMPS,451000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=32 unmasked,Q,8.77,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=32 masked,Q,8.70,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=32 unmasked,RMPS,1141000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=32 masked,RMPS,711000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 unmasked,Q,8.70,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 masked,Q,8.73,dB,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 unmasked,RMPS,2039000,real mult/symbol,
+5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 masked,RMPS,1216000,real mult/symbol,
+6,user summary (papers.md),WDM PDM CO-OFDM,LTNE vs standard Transformer,inference speed-up,10,x,not verified in the source (inaccessible)
+6,user summary (papers.md),WDM PDM CO-OFDM,LTNE vs standard Transformer,parameter reduction,55.6,%,not verified in the source (inaccessible)
+7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,delta_Q,0.84,dB,+-0.04
+7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs BiLSTM,delta_Q,0.62,dB,+-0.05
+7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,parameter reduction,45.9,%,
+7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,FLOPs per symbol reduction,45.8,%,
