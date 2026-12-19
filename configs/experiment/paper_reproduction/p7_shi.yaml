@@ -1,0 +1,20 @@
+# Paper 7 (Shi et al., NLEformer): 100 GBd DP-16QAM, 5 x 100 km. Learned models at 7 dBm
+# (NLEformer optimum) and 10 dBm (the paper's ablation power).
+track: paper_reproduction
+defaults:
+  dataset: shi_dp16qam_100gbd_5x100km
+powers: [1.0, 3.0, 5.0, 7.0, 9.0, 10.0, 11.0]
+runs:
+  - name: p7_dsp_only
+    method: dsp_only
+    papers: [7]
+  - name: p7_dbp_8stps
+    method: dbp
+    method_options: {steps_per_span: 8, xi: 1.0, label: dbp_8stps}
+    papers: [7]
+    references: ["Table 2"]
+  - name: p7_dbp_32stps
+    method: dbp
+    method_options: {steps_per_span: 32, xi: 1.0, label: dbp_32stps}
+    papers: [7]
+    references: ["Table 2"]

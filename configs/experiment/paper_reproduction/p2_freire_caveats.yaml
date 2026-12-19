@@ -1,0 +1,11 @@
+# Paper 2 (Freire et al., Caveats and Pitfalls): biLSTM vs MLP, condition (ii) 15 x 100 km,
+# 28 GBd DP-16QAM, 4 dBm (Table I). Ledger: docs/papers/ledger.md section 2.
+track: paper_reproduction
+defaults:
+  dataset: freire_dp16qam_28gbd_15x100km
+powers: [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+runs:
+  - name: p2_dsp_only
+    method: dsp_only
+    papers: [2]
+    references: ["Table I reference column"]

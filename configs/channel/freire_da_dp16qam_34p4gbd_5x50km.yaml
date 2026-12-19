@@ -1,0 +1,33 @@
+# Paper-condition channel (paper_reproduction track). Written by the parent from
+# docs/papers/ledger.md; assumptions are listed below and in the experiment file.
+# Paper: experiment B (5 x 50 km, 9 dBm) with the stated fibre parameters (alpha 0.21, D 16.8,
+# gamma 1.2) and NF 4.5 dB (stated range 4.5-5). The measured data are not available: transfer
+# to measurements is unverified; this is the simulated counterpart only.
+name: freire_da_dp16qam_34p4gbd_5x50km
+description: >-
+  Paper 3 (Freire et al., OFC 2022) experiment B as a simulation: 34.4 GBd DP-16QAM, RRC 0.1, 5 x 50 km SSMF.
+signal:
+  modulation_order: 16
+  symbol_rate_gbaud: 34.4
+  rolloff: 0.1
+  rrc_span_symbols: null
+  wavelength_nm: 1550.0
+  sps_sim: 4
+  sps_store: 2
+  precompensation_fraction: 0.0
+  n_channels: 1
+  channel_spacing_ghz: 50.0
+fiber:
+  n_spans: 5
+  span_length_km: 50.0
+  alpha_db_per_km: 0.21
+  dispersion_ps_per_nm_km: 16.8
+  beta3_ps3_per_km: 0.0
+  gamma_per_w_km: 1.2
+amplifier:
+  noise_figure_db: 4.5
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.05
+  max_step_km: 1.0
+  precision: complex128

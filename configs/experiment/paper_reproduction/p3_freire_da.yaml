@@ -1,0 +1,10 @@
+# Paper 3 (Freire et al., OFC 2022): CNN+biLSTM on the simulated counterpart of experiment B
+# (5 x 50 km, 34.4 GBd DP-16QAM, 9 dBm). Transfer to measured data is unverified (no data).
+track: paper_reproduction
+defaults:
+  dataset: freire_da_dp16qam_34p4gbd_5x50km
+powers: [3.0, 5.0, 7.0, 9.0, 11.0]
+runs:
+  - name: p3_dsp_only
+    method: dsp_only
+    papers: [3]

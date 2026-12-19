@@ -1,0 +1,10 @@
+# Paper 5 (Behinaein Hamgini et al.): physics-masked Transformer with block processing,
+# 32 GBd 16QAM 40 x 80 km, 50% Tx CDC, NF 6, training power 2 dBm (Table VI).
+track: paper_reproduction
+defaults:
+  dataset: hamgini_16qam_32gbd_40x80km_pre50
+powers: [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0]
+runs:
+  - name: p5_dsp_only
+    method: dsp_only
+    papers: [5]

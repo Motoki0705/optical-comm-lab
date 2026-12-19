@@ -1,0 +1,32 @@
+# Paper-condition channel (paper_reproduction track). Written by the parent from
+# docs/papers/ledger.md; assumptions are listed below and in the experiment file.
+# Paper: Table I (ii), 4 dBm = NN-free optimum + 3 dB; 1 km SSFM steps and 8 sps in the paper
+# (here the 0.05 deg rule with a 1 km cap and 4 sps). alpha, D and gamma are n/s: assumed 0.2, 17, 1.3.
+name: freire_dp16qam_28gbd_15x100km
+description: >-
+  Paper 2 (Freire et al., Caveats) condition (ii): 28 GBd DP-16QAM, RRC 0.1, 15 x 100 km SSMF, NF 4.5 dB.
+signal:
+  modulation_order: 16
+  symbol_rate_gbaud: 28.0
+  rolloff: 0.1
+  rrc_span_symbols: null
+  wavelength_nm: 1550.0
+  sps_sim: 4
+  sps_store: 2
+  precompensation_fraction: 0.0
+  n_channels: 1
+  channel_spacing_ghz: 50.0
+fiber:
+  n_spans: 15
+  span_length_km: 100.0
+  alpha_db_per_km: 0.2
+  dispersion_ps_per_nm_km: 17.0
+  beta3_ps3_per_km: 0.0
+  gamma_per_w_km: 1.3
+amplifier:
+  noise_figure_db: 4.5
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.05
+  max_step_km: 1.0
+  precision: complex128

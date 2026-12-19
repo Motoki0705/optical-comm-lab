@@ -1,0 +1,10 @@
+# Fixed dataset for the paper_reproduction track (paper 2).
+# Same frame counts, frame length and guard as the common dataset (docs/dataset/README.md).
+name: freire_dp16qam_28gbd_15x100km
+channel: freire_dp16qam_28gbd_15x100km
+launch_powers_dbm: [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]  # dual-pol total
+frames: {train: 8, val: 2, test: 4}
+symbols_per_frame: 65536
+guard_symbols: 1024
+root_seed: 20261219
+store_rx_predsp: [val, test]

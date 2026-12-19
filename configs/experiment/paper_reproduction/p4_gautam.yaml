@@ -1,0 +1,20 @@
+# Paper 4 (Gautam et al. 2023): standard Transformer, 10 GBd DP-16QAM, 640 km, 3 dBm (Fig. 6).
+# Comparisons in the paper: linear equalizer, DBP (10 steps/span), BiLSTM, FCNN.
+track: paper_reproduction
+defaults:
+  dataset: gautam_dp16qam_10gbd_8x80km
+powers: [-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0]
+runs:
+  - name: p4_dsp_only
+    method: dsp_only
+    papers: [4]
+  - name: p4_linear
+    method: linear
+    method_options: {taps: 31}
+    papers: [4]
+    references: ["LE in Fig. 6"]
+  - name: p4_dbp_10stps
+    method: dbp
+    method_options: {steps_per_span: 10, xi: 1.0, label: dbp_10stps}
+    papers: [4]
+    references: ["Fig. 1 (DBP 10 steps/span)"]

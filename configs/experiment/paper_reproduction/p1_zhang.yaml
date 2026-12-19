@@ -1,0 +1,17 @@
+# Paper 1 (Zhang et al., Nat. Commun. 2019): Rx-side triplet NN vs single-step filtered DBP.
+# Ledger: docs/papers/ledger.md section 1. The paper's 0.35 dB gain is for the Tx-side NN
+# (not reproducible here: Rx-side only). Training power = paper optimum (1 dBm) + 2 dB = 3 dBm.
+track: paper_reproduction
+defaults:
+  dataset: zhang_dp16qam_32gbd_40x80km_pre50
+powers: [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+runs:
+  - name: p1_dsp_only
+    method: dsp_only
+    papers: [1]
+  - name: p1_dbp_1step_filtered
+    method: dbp
+    method_options: {steps_per_span: 1, label: dbp_1stps_filtered, xi_grid: [0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5], bandwidth_grid_ghz: [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0]}
+    papers: [1]
+    references: ["Fig. 9"]
+    changes_from_paper: ["Paper also uses 5, 7 and 35 spans per step; only 1 step per span is supported here."]
