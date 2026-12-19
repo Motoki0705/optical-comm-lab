@@ -19,3 +19,7 @@ runs:
   - {name: nleformer, method: learned, model_config: nleformer, papers: [7]}
   - {name: performer, method: learned, model_config: performer, papers: [8]}
   - {name: preformer, method: learned, model_config: preformer, papers: [9]}
+  # Derived method (NOT the original LTNE, which is evaluated on OFDM): LTNE's architecture
+  # (window 29, centre output, post-LN encoder, learned PE) applied to single-carrier time
+  # samples, trained and evaluated under the same common conditions for the shared scatter plot.
+  - {name: ltne_sc_derived, method: learned, model_config: ltne, papers: [6], notes: "Derived (LTNE-style local window on single-carrier data); context +-14 symbols (exception to the >=64 rule)."}

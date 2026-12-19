@@ -97,3 +97,12 @@ Confirmed decisions for this task:
 - Sub-agents (2026-12-19, verbatim user answer): 「サブはopus xhighを使って」. The `gpt-6.1-sol` implementation role and the `scout` role named in `AGENTS.md` cannot be launched from Claude Code, so implementation workers and read-only scout-equivalent checks use Claude Opus with reasoning effort xhigh. This substitution is a recorded limitation, not a change to the repository's standing role rules.
 - Independent validator: no count was specified for this task, so the count is zero. "独立テスト" means evaluating validation-selected, frozen weights on held-out test data.
 - Tracking: parent Issue #65 and child Issues #66–#74.
+
+## 追加依頼（2026-12-19、ユーザー → Codex 経由で受領）
+
+確認時点のコミットは d1f9a9c です。完了条件に次を追加します（要旨。手順は `docs/architecture/experiment-protocol.md` の「追加要件」）。
+
+1. Performer（FAVOR+）と Preformer（区間相関）を独立した重点検証対象にします。共通条件の本学習、validation での選択、best の再読込、独立 test、要素別検証まで行います。標準・マスク付き Transformer や NLEformer などと比べて、少ない乗算で同等以上の補償が得られるかを検証します。「約 10 万実数乗算／偏波シンボルで DSP 比 ΔQ が +2〜3 dB に届くか」は検証する仮説で、目標に合わせた選別や未測定値の補完は禁止です。理論値と実装上の乗算、推論時間、メモリ、先読み、境界誤差、未収束や改善なしも報告します。
+2. 最終成果物として、全手法の計算量と補償精度を同じ座標上で比べる散布図を1枚作り、日本語報告書に載せます。横軸は特徴抽出込みの RMPS（対数）、縦軸は同一 test・同一電力の共通 DSP 比 ΔQ です。0・+3・+6 dBm を全モデル同じ条件で載せ、電力を記号で区別します。重なりとゼロ誤りの下限を区別し、未実施は欠測と明記します。図・元 CSV・再生成手順と、各 run との対応を残します。
+3. 共通比較の条件を揃え、例外と実学習量の差を一覧にします。論文別伝送路の再現は別枠で続け、共通散布図に混ぜません。原方式の LTNE は OFDM で別に評価し、共通単一キャリアデータ上の LTNE 由来の局所窓方式は、派生版と明示して同じ条件で学習・評価します。
+

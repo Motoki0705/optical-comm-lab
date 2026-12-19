@@ -444,6 +444,9 @@ def _run_dbp(ctx: RunContext) -> dict[str, Any]:
         "complexity": {
             "method": label,
             "rmps_theoretical": dbp_rmps(channel, config.steps_per_span, sps),
+            "rmps_theoretical_per_pol_symbol": dbp_rmps(channel, config.steps_per_span, sps),
+            "rmps_unit": "per polarization symbol (Hamgini Eq. 9; NL exponent and intensity "
+            "filter not counted)",
             "rmps_executed": None,
             "flops_per_symbol": None,
             "params": 0,

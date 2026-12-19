@@ -31,9 +31,7 @@ runs:
   - {name: bilstm_right0, method: learned, model_config: bilstm, model_overrides: {right: 0}, training_overrides: {micro_batch_positions: 1024}, papers: [2]}
   - {name: bilstm_right16, method: learned, model_config: bilstm, model_overrides: {right: 16}, training_overrides: {micro_batch_positions: 1024}, papers: [2]}
   - {name: bilstm_right32, method: learned, model_config: bilstm, model_overrides: {right: 32}, training_overrides: {micro_batch_positions: 1024}, papers: [2]}
-  # Paper 6: derived experiment, LTNE-style local attention on single-carrier time samples
-  # (not LTNE itself, which works on OFDM subcarriers).
-  - {name: ltne_sc_derived, method: learned, model_config: ltne, papers: [6], notes: "Derived experiment: LTNE architecture applied to a 29-symbol time window of the single-carrier signal."}
+  # Paper 6: the LTNE-derived single-carrier run moved to the common track (shared scatter plot).
   # Seed spread of two models.
   - {name: transformer_seed1, method: learned, model_config: transformer, seed: 1, papers: [4]}
   - {name: transformer_seed2, method: learned, model_config: transformer, seed: 2, papers: [4]}
