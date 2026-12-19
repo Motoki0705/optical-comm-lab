@@ -76,3 +76,24 @@ Issue and PR, resolved Issues are closed, and partial work remains open as
 specified in the root `AGENTS.md`. No independent-validator count was specified
 for this follow-up, so its count is zero; the original research's single
 evaluation is not reused.
+
+## Optical NLC rebuild request (2026-12-19, verbatim)
+
+Codex relayed the following user-approved request to Claude Code, which acts as the coordinating (parent) agent:
+
+> Codexから、ユーザーが承認した光ファイバー非線形補償の再構築と全モデルの再現実験の実行依頼です。あなたが親として今から着手し、実装・本学習・検証・独立テスト評価・比較報告まで進めてください。まず下記2ファイルを全文読み、対象と完了条件を確認してください。
+> /home/kamimura/projects/optical-comm-lab/.work/optical-nlc-20261219/papers.md （ユーザー提供の9論文Markdown原文）
+> /home/kamimura/projects/optical-comm-lab/.work/optical-nlc-20261219/implementation.md （採用したディレクトリ構成、実装方針、実験要件）
+>
+> 対象は /home/kamimura/projects/optical-comm-lab のみ。開始時点は main 04cdd1d62232174341563f82bff9c16596e696f4。現状・規約と未保存作業を確認し、旧版をローカルGitタグで保全した上で、新規ブランチ上で既存コードをすべて消去して一から実装してください。履歴・他worktree・過去の研究成果やデータ・未保存分・.work/は保全し、mainの直接変更やマージは禁止。実装はサブエージェントで並列化し、同時に稼働する子は全役割合計で最大2、孫委任なし。親が統合と検証を担当してください。
+>
+> 共通の伝送路・固定データ・学習・評価環境を維持し、9論文の全対象および比較モデルを実際に学習・検証し、検証で選んだ最良重みを固定して独立テストまで行うことがユーザーの明示要件です。学習不要の基準手法も評価してください。試走やジョブ投入だけで終了せず、各結果を確認してください。LTNEはOFDMで実施。原論文の再現・共通比較・派生実験を区別し、実測データ不足などはその条件のみ未検証と明示して他を進めてください。最初に両資料の確認と担当分割を短く知らせ、そのまま進めてください。段階ごとに進捗を、最後に全モデルの学習・検証・テストの成否表、測定結果、根拠ファイル、未解決事項を日本語で報告してください。
+
+The two referenced files are tracked verbatim as [papers/source-papers.md](papers/source-papers.md) (papers.md) and [architecture/adopted-plan.md](architecture/adopted-plan.md) (implementation.md).
+
+Confirmed decisions for this task:
+
+- Preservation: old main 04cdd1d is kept in the local annotated tag `legacy/pre-nlc-rebuild-20261219`; an extracted copy matched all 693 tracked files. Work proceeds on `feat/nlc-rebuild-20261219`; main is not changed or merged.
+- Sub-agents (2026-12-19, verbatim user answer): 「サブはopus xhighを使って」. The `gpt-6.1-sol` implementation role and the `scout` role named in `AGENTS.md` cannot be launched from Claude Code, so implementation workers and read-only scout-equivalent checks use Claude Opus with reasoning effort xhigh. This substitution is a recorded limitation, not a change to the repository's standing role rules.
+- Independent validator: no count was specified for this task, so the count is zero. "独立テスト" means evaluating validation-selected, frozen weights on held-out test data.
+- Tracking: parent Issue #65 and child Issues #66–#74.

@@ -1,5 +1,7 @@
 # レポートと図
 
+> **再構築前の報告書（過去の参考）**: ここにある既存の報告書・図・映像は 2026-12-19 の再構築より前の旧実装の結果です。本文中の生成コマンド・スクリプトは現在のブランチにはなく、再構築前の main 04cdd1d62232174341563f82bff9c16596e696f4（ローカルタグ `legacy/pre-nlc-rebuild-20261219`）にあります。Transformer-NLC 主2条件の報告は [transformer-nlc/principal-20261025/report.md](transformer-nlc/principal-20261025/report.md)、その結果索引は [experiments/transformer_nlc/README.md](../experiments/transformer_nlc/README.md) です。再構築後の報告書は `nlc-rebuild-20261219/` に置き、既存のファイルを上書きしません。
+
 [反射する光とKerr効果の日本語解説](animations/spatial_kerr/index.html)は、
 入口の構造から3本の動画を順に見て、反射・分布・位相の変化を読むページ。
 4条件を同じ尺度で切り替える比較、印刷用の静的図、終端の強度と位相差を保存する。

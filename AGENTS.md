@@ -2,7 +2,7 @@
 
 ## Scope and scientific integrity
 
-This repository studies software reservoir equalization of long-haul coherent optical links. Read `docs/requirements.md` and `docs/experiment-plan.md` before changing scientific assumptions. Report measured outcomes, including negative results. Never manufacture, smooth away, or select test results to claim an improvement. Distinguish exploratory runs, numerical verification, validation, and held-out testing.
+This repository studies software equalization of nonlinear (Kerr) impairments in long-haul coherent optical links on one common, fixed simulation testbed. Read `docs/requirements.md`, `docs/architecture/README.md` and `docs/papers/README.md` before changing scientific assumptions. Report measured outcomes, including negative results. Never manufacture, smooth away, or select test results to claim an improvement. Distinguish exploratory runs, numerical verification, validation, and held-out testing.
 
 ## GitHub workflow
 
@@ -28,14 +28,15 @@ Keep this `AGENTS.md` at the repository root; do not proliferate nested copies. 
 
 | Directory | Responsibility and place for extensions |
 | --- | --- |
-| `src/optical_comm/` | Reusable physical configuration, channel, DSP, metrics, and independent Kerr visualization modules. The old experiment/reservoir imports are compatibility adapters. |
-| `experiments/` | Parallel study packages: each owns its orchestration, learning methods, named configs and method docs. Follow `experiments/README.md` to add a study; shared numerical mechanisms remain in `src/optical_comm/`. |
-| `configs/` | Independent numerical/Kerr configurations and compatibility symlinks to ESN study configs. Canonical study settings live with their experiment. |
-| `scripts/` | Thin compatibility entry points for study modules, independent channel qualification, and Kerr visualization generators. Study implementations belong in their experiment package. |
+| `src/optical_comm/` | Reusable simulation (transmitter, fiber, amplifier, receiver, OFDM), DSP, fixed-data, model, baseline, training, evaluation, visualization, experiment-runner and CLI packages. Add a model as `models/<name>/` with its own model, config, registration and tests; shared numerical mechanisms are not duplicated. |
+| `configs/` | Named channel, dataset, model, training and evaluation settings, and experiment settings under `configs/experiment/{paper_reproduction,common_comparison,ablation}/`. |
+| `datasets/` | Generated fixed datasets. HDF5 payloads are ignored; manifests with seeds, content hashes and regeneration commands are tracked. |
+| `outputs/` | Named run directories: resolved config, provenance, logs, selected checkpoint, metrics, complexity and compact samples. Bulk traces and `last` checkpoints are ignored. |
 | `tests/` | Analytic limits, data isolation, reproducibility, and substantive regression tests. Do not mirror implementation internals. |
-| `docs/` | Requirements, architecture, methods, source references, and research decisions. Consolidate related investigation notes. |
-| `reports/` | The reader-facing report and its figures. Explain axes, units, uncertainty, and the scope of each conclusion. |
-| `artifacts/` | Named run directories containing configs, seeds, metrics, compact diagnostic samples, trained models, and manifests. |
+| `docs/` | Requirements, architecture contracts, physics, dataset, evaluation, paper sources, and research decisions. Consolidate related investigation notes. Pre-rebuild method documents are kept as historical references. |
+| `reports/` | Reader-facing reports and figures; the rebuild report lives in its own subdirectory. Explain axes, units, uncertainty, and the scope of each conclusion. Existing reports are preserved historical results. |
+| `artifacts/`, `experiments/` | Historical (pre-rebuild) run directories and study documents, preserved read-only. Their code is at commit 04cdd1d. Do not add new runs here. |
+| `notebooks/` | Exploratory notebooks only; never a source of reported numbers. |
 | `.work/` | Ignored scratch files, temporary logs, downloaded references, and isolated validation outputs. |
 
 Create a directory or document when it has a stable responsibility and a reader, not merely because a new subtask exists. Assign scouts to these responsibilities without scattering their intermediate output into the tree.

@@ -4,34 +4,52 @@ build-backend = "hatchling.build"
 
 [project]
 name = "optical-comm-lab"
-version = "0.1.0"
-description = "Reproducible experiments on coherent optical communication"
+version = "0.2.0"
+description = "Common simulation testbed for nonlinear compensation of long-haul coherent optical links"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
   "numpy>=2.2,<3",
   "scipy>=1.15,<2",
+  "torch==2.7.1",
+  "h5py>=3.12,<4",
+  "omegaconf>=2.3,<3",
+  "typer>=0.15,<1",
   "matplotlib>=3.10,<4",
-  "numba>=0.61,<1",
+  "pandas>=2.2,<3",
 ]
 
-[project.optional-dependencies]
-gpu = ["cupy-cuda13x>=14.2,<15"]
-spatial = ["scikit-image>=0.26,<0.27"]
-transformer = ["torch==2.7.1"]
+[project.scripts]
+nlc = "optical_comm.cli.main:app"
 
 [dependency-groups]
-dev = ["pytest>=8.3,<10"]
+dev = ["pytest>=8.3,<10", "ruff>=0.9,<1", "mypy>=1.14,<2"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/optical_comm", "experiments"]
+packages = ["src/optical_comm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --import-mode=importlib"
+markers = [
+  "gpu: requires a CUDA device (skipped otherwise)",
+  "slow: long numerical checks excluded from the quick suite (-m 'not slow')",
+]
 
-# CUDA 12.8 wheels include RTX 50-series (sm_120) support. This source applies
-# only to the optional Transformer dependency; the base CPU study is unchanged.
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+# CUDA 12.8 wheels include RTX 50-series (sm_120) support.
 [tool.uv.sources]
 torch = [
   { index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },

@@ -19,3 +19,14 @@ artifacts/transformer-nlc/**/.sweep.lock
 artifacts/transformer-nlc/**/.evaluation.lock
 artifacts/transformer-nlc/principal-selection-20261025/selection-freeze.json.lock
 .DS_Store
+# Rebuild (2026-12-19): separate uv environment that leaves the legacy .venv intact.
+.venv-*/
+# Fixed datasets: payloads are regenerated from tracked manifests.
+datasets/**/*.h5
+datasets/**/*.npz
+datasets/**/.lock
+# Run outputs: keep compact records and the selected checkpoint only.
+outputs/**/last.pt
+outputs/**/bulk/
+outputs/**/tmp/
+.ipynb_checkpoints/

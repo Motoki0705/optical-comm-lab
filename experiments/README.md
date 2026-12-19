@@ -1,44 +1,18 @@
-# Independent experiment workspaces
+# 旧研究の文書（コードなし・過去の参考）
 
-Each study owns its orchestration, learning methods, named configurations, and
-method documents. The importable `experiments` package ships in the project
-wheel alongside `optical_comm`; it is not a set of checkout-only scripts.
+このディレクトリには、2026-12-19 の再構築より前の研究（ESN 長距離補償、Transformer-NLC 主2条件再現）の**方法・仕様・結果索引の文書だけ**を元の位置のまま残しています。保存済みの報告書や成果物の README がこれらの文書へ直接リンクしているため、移動していません。
 
-| Workspace | Responsibility | Status |
-| --- | --- | --- |
-| [esn_longhaul](esn_longhaul/README.md) | Frozen-weight ESN/linear training, launch-power sweeps, audit, waveform export, and study report | Existing study, settings and saved evidence preserved |
-| [transformer_nlc](transformer_nlc/README.md) | Main 16QAM/64QAM Transformer nonlinear-compensation reproduction | Model/config/mask/RMPS APIs and tests implemented in [PR #52](https://github.com/Motoki0705/optical-comm-lab/pull/52); data/DSP progressing separately in [PR #51](https://github.com/Motoki0705/optical-comm-lab/pull/51); unified CLI, training and report planned |
+- 文書が参照するコード・設定・コマンドは、再構築前の main **04cdd1d62232174341563f82bff9c16596e696f4**（ローカルタグ `legacy/pre-nlc-rebuild-20261219`）にあります。現在のブランチにはありません。
+- ESN の厳密な監査は 8a14756 を使います（[esn_longhaul/README.md](esn_longhaul/README.md)）。
+- 旧版を取り出すときは、成果物を上書きしないよう `.work/` に別の作業ツリーを作ります: `git worktree add --detach .work/legacy-04cdd1d 04cdd1d`。
+- 旧結果の数値は新しい共通伝送路の結果と混ぜません。新しい実装は `src/optical_comm/`、新しい実験設定は `configs/experiment/`、新しい結果は `outputs/` と `reports/nlc-rebuild-20261219/` です。
 
-The shared library in `src/optical_comm` owns physical configuration, propagation,
-DSP, metrics, and the existing independent Kerr visualization models. Independent
-numerical qualification remains in `scripts/qualify_numerics.py`: it checks the
-shared channel and must precede any study claiming qualified channel settings.
-The Kerr pulse/spatial configurations, scripts, and documents keep their existing
-paths and separate scientific scope.
-
-The Transformer README documents its six fixed model candidates, synthetic CPU
-shape example, and optional dependency setup with
-`uv sync --locked --extra transformer --group dev`. The CUDA 12.8 wheel source is
-uv-specific; base configuration, masks, and theoretical RMPS do not import
-PyTorch. Implemented model APIs do not establish completed channel qualification,
-production training, held-out performance, or a study report.
-
-To add a third study:
-
-1. Record its own Issue, original requirements, data/seed contract, and acceptance
-   criteria. Reuse the shared numerical APIs before adding another mechanism.
-2. Create `experiments/<study>/` with `__init__.py`, a README, named `configs/`,
-   and method `docs/` as needed. Own its orchestration and model code there;
-   promote a mechanism to `optical_comm` only when it has a reusable API.
-3. Expose an explicit `python -m experiments.<study>` entry point with a dry-run.
-   Use package-relative imports and package-relative default configuration paths.
-   There is no registry or automatic discovery protocol.
-4. Add analytic/data-isolation tests and a small CPU smoke run. Build a wheel and
-   test it outside the checkout; editable installs alone cannot prove packaging.
-5. Use a distinct named artifact directory and retain real source/config/input
-   hashes. Do not migrate another study's saved evidence or claim its validator.
-   Keep generated results in `artifacts/` and reader-facing results in `reports/`.
-6. Update this table and arrange the required structural maintenance scan.
-
-Existing compatibility paths are listed in the ESN README. New studies import
-their own modules directly, rather than extending the old ESN adapters.
+| 文書 | 内容 |
+| --- | --- |
+| [esn_longhaul/README.md](esn_longhaul/README.md) | ESN 研究の実行・監査手順（旧コード前提） |
+| [esn_longhaul/docs/experiment-plan.md](esn_longhaul/docs/experiment-plan.md) | ESN 研究の実験計画と受入条件 |
+| [esn_longhaul/docs/learning-methods.md](esn_longhaul/docs/learning-methods.md) | ESN 研究の学習・評価方法 |
+| [esn_longhaul/configs/README.md](esn_longhaul/configs/README.md) | 旧設定の説明（設定ファイル自体は旧版にのみ存在） |
+| [transformer_nlc/README.md](transformer_nlc/README.md) | Transformer-NLC 主2条件の保存結果・生成元 SHA・再生成手順の索引 |
+| [transformer_nlc/docs/reproduction-spec.md](transformer_nlc/docs/reproduction-spec.md) | Hamgini et al. 再現の仕様台帳 |
+| [transformer_nlc/docs/data-pipeline.md](transformer_nlc/docs/data-pipeline.md) | 旧データ生成の説明 |
