@@ -369,17 +369,14 @@ def _run_linear(ctx: RunContext) -> dict[str, Any]:
 
 
 def _dbp_recover(split: SequenceSplit, channel: Any, config: Any, device: str) -> RecoveredSymbols:
-    from optical_comm.baselines.dbp import dbp_equalize
+    """DBP + the channel's receiver DSP, in the dataset row layout (single carrier or OFDM)."""
+    from optical_comm.baselines.dbp import dbp_rows
 
     if split.rx_predsp is None:
         raise ValueError(f"{split.split} split has no rx_predsp (store_rx_predsp)")
     rows = np.asarray(split.meta.get("row_frame", np.arange(split.rx.shape[0])))
-    if not np.array_equal(rows, np.arange(split.rx_predsp.shape[0])):
-        raise ValueError("DBP needs one row per frame (single-carrier data)")
-    symbols = np.full(split.rx.shape, np.nan, dtype=np.complex64)
-    for r in range(split.rx.shape[0]):
-        out = dbp_equalize(split.rx_predsp[r], split.tx[r], channel, config, device)
-        symbols[r] = np.where(split.eval_mask[r][None, :], out.symbols, np.nan)
+    out = dbp_rows(split.rx_predsp, split.tx, rows, channel, config, device)
+    symbols = np.where(split.eval_mask[:, None, :], out, np.nan).astype(np.complex64)
     return RecoveredSymbols(
         symbols=symbols,
         coverage=split.eval_mask.copy(),
@@ -392,17 +389,26 @@ def _dbp_recover(split: SequenceSplit, channel: Any, config: Any, device: str) -
     )
 
 
+def _ofdm_samples_per_data_symbol(channel: Any, symbols_per_frame: int) -> float:
+    """DAC samples per data symbol of one polarization (training symbols, CP, pilots)."""
+    o = channel.ofdm
+    n_ofdm = symbols_per_frame // o.n_data  # data OFDM symbols S per frame
+    return (o.training_symbols + n_ofdm) * o.symbol_samples / (n_ofdm * o.n_data)
+
+
 def dbp_rmps(channel: Any, steps_per_span: int, sps: int, nfft: int = 1024) -> float:
     """Real multiplications per symbol, Hamgini et al. Eq. 9 convention (FFT size ``nfft``)."""
     return 4.0 * channel.fiber.n_spans * steps_per_span * sps * (2 * (math.log2(nfft) + 1) + 1)
 
 
 def _run_dbp(ctx: RunContext) -> dict[str, Any]:
-    from optical_comm.baselines.dbp import DbpConfig, select_dbp_parameters
-    from optical_comm.simulation.config import load_channel_config
+    from optical_comm.baselines.dbp import DbpConfig, frame_pairs, select_dbp_parameters
+    from optical_comm.simulation.channels import load_channel
+    from optical_comm.simulation.ofdm.config import OfdmChannelConfig
 
     opts = dict(ctx.spec.method_options)
-    channel = load_channel_config(ctx.dataset_cfg.channel)
+    channel = load_channel(ctx.dataset_cfg.channel)
+    ofdm = isinstance(channel, OfdmChannelConfig)
     base = DbpConfig(
         steps_per_span=int(opts["steps_per_span"]),
         sps=opts.get("sps"),
@@ -416,10 +422,11 @@ def _run_dbp(ctx: RunContext) -> dict[str, Any]:
     if xi_grid:
         if val.rx_predsp is None:
             raise ValueError("validation split has no rx_predsp (store_rx_predsp)")
-        frames = [(val.rx_predsp[r], val.tx[r]) for r in range(val.rx.shape[0])]
+        rows = np.asarray(val.meta.get("row_frame", np.arange(val.rx.shape[0])))
+        frames = frame_pairs(val.rx_predsp, val.tx, rows, channel)
         selection = select_dbp_parameters(
             frames, channel, base, xi_grid, bw_grid, split="val",
-            mask=val.eval_mask[0], device=ctx.device,
+            mask=None if ofdm else val.eval_mask[0], device=ctx.device,
         )  # fmt: skip
         config = selection.best
     else:
@@ -433,6 +440,9 @@ def _run_dbp(ctx: RunContext) -> dict[str, Any]:
     recovered = _dbp_recover(test, channel, config, ctx.device)
     sps = config.sps or channel.signal.sps_store
     label = opts.get("label", f"dbp_{config.steps_per_span}stps")
+    rmps = dbp_rmps(channel, config.steps_per_span, sps)
+    if ofdm:  # Eq. 9 counts per DAC sample: scale to data symbols (CP, training, pilots)
+        rmps *= _ofdm_samples_per_data_symbol(channel, ctx.dataset_cfg.symbols_per_frame)
     test_metrics, test_raw = score(recovered, test, gains, conf)
     for metrics in (val_metrics, val_raw, test_metrics, test_raw):
         metrics["method"] = label
@@ -443,8 +453,8 @@ def _run_dbp(ctx: RunContext) -> dict[str, Any]:
         "test_raw": test_raw,
         "complexity": {
             "method": label,
-            "rmps_theoretical": dbp_rmps(channel, config.steps_per_span, sps),
-            "rmps_theoretical_per_pol_symbol": dbp_rmps(channel, config.steps_per_span, sps),
+            "rmps_theoretical": rmps,
+            "rmps_theoretical_per_pol_symbol": rmps,
             "rmps_unit": "per polarization symbol (Hamgini Eq. 9; NL exponent and intensity "
             "filter not counted)",
             "rmps_executed": None,

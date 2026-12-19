@@ -153,3 +153,49 @@ def test_gain_correction_unbiases_shrunk_outputs():
     assert np.isnan(fixed[:, :, ~mask[0]]).all()
     expected = y / np.asarray(gains)[None, :, None]
     np.testing.assert_allclose(fixed[:, :, mask[0]], expected[:, :, mask[0]], rtol=1e-5)
+
+
+@pytest.mark.slow
+def test_runner_on_ofdm_rows(roots):
+    """OFDM rows (guard 0): DSP-only, DBP through the OFDM receiver, a zero-padded learned model."""
+    model_file = roots / "toy.yaml"
+    model_file.write_text(yaml.safe_dump({"model": "_runner_toy", "config": {"half": 3}}))
+    exp = {
+        "track": "paper_reproduction",
+        "defaults": {
+            "dataset": "ofdm_tiny",
+            "training_overrides": {
+                "max_epochs": 2, "lr_selection_epochs": 1, "lr_candidates": [1e-3],
+                "batch_positions": 392, "max_wall_time_s": 120, "pad_mode": "zero",
+            },
+        },  # fmt: skip
+        "powers": [4.0],
+        "runs": [
+            {"name": "dsp_only", "method": "dsp_only"},
+            {
+                "name": "dbp",
+                "method": "dbp",
+                "method_options": {"steps_per_span": 1, "xi_grid": [0.5, 1.0]},
+            },
+            {"name": "toy", "method": "learned", "model_config": str(model_file)},
+        ],
+    }  # fmt: skip
+    path = roots / "exp_ofdm.yaml"
+    path.write_text(yaml.safe_dump(exp))
+    for spec in load_experiment(path):
+        record = run(spec, device="cpu")
+        assert record["status"] == "complete", spec.name
+        test = json.loads((spec.run_dir / "metrics" / "test.json").read_text())
+        assert test["n_positions"] == 16 * 196  # every data subcarrier of the test frame
+    dbp = json.loads(
+        (roots / "outputs/paper_reproduction/dbp__p+4.0dBm/complexity.json").read_text()
+    )
+    # Eq. 9 counts per DAC sample; per data symbol it grows by the frame overheads
+    assert dbp["rmps_theoretical_per_pol_symbol"] > dbp_rmps_per_sample(roots)
+
+
+def dbp_rmps_per_sample(roots) -> float:
+    from optical_comm.experiments.runner import dbp_rmps
+    from optical_comm.simulation.channels import load_channel
+
+    return dbp_rmps(load_channel("ofdm_test_16qam_20gsps_2x100km"), 1, 2)
