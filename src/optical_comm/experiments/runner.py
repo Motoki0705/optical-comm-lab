@@ -414,6 +414,8 @@ def _run_dbp(ctx: RunContext) -> dict[str, Any]:
     bw_grid = opts.get("bandwidth_grid_ghz", [base.intensity_bandwidth_ghz])
     selection = None
     if xi_grid:
+        if val.rx_predsp is None:
+            raise ValueError("validation split has no rx_predsp (store_rx_predsp)")
         frames = [(val.rx_predsp[r], val.tx[r]) for r in range(val.rx.shape[0])]
         selection = select_dbp_parameters(
             frames, channel, base, xi_grid, bw_grid, split="val",

@@ -80,9 +80,9 @@ def build_config(name: str, overrides: Mapping[str, Any] | None = None) -> Any:
 
 def build_model(name: str, config: Any | Mapping[str, Any] | None = None) -> Equalizer:
     _discover()
-    cls, cfg_cls = _REGISTRY[name] if name in _REGISTRY else (None, None)
-    if cls is None:
+    if name not in _REGISTRY:
         raise KeyError(f"unknown model {name!r}; available: {sorted(_REGISTRY)}")
+    cls, cfg_cls = _REGISTRY[name]
     if config is None or isinstance(config, Mapping):
         config = build_config(name, config)
     elif not isinstance(config, cfg_cls):

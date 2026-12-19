@@ -31,7 +31,7 @@ def generate(
     typer.echo(f"{handle.dataset_id} -> {handle.path}")
 
 
-def _select(experiment: Path, only: list[str] | None):  # type: ignore[no-untyped-def]
+def _select(experiment: Path, only: list[str] | None):  # noqa: ANN202
     from optical_comm.experiments.spec import load_experiment
 
     specs = load_experiment(experiment)
