@@ -8,3 +8,16 @@ runs:
   - name: p3_dsp_only
     method: dsp_only
     papers: [3]
+  - name: p3_cnn_bilstm_freire
+    method: learned
+    model_config: cnn_bilstm_freire
+    powers: [9.0]
+    papers: [3]
+    training_overrides: {micro_batch_positions: 1024}
+    changes_from_paper: ["trained directly on the simulated link; synthetic pre-training over random fibre parameters and transfer to measured data not reproduced (no measured data: unverified)", "metric Q/BER instead of the MI lower bound (GMI also reported)"]
+  - name: p3_cnn_freire
+    method: learned
+    model_config: cnn_freire
+    powers: [9.0]
+    papers: [3]
+    notes: "CNN alone (our additional comparison model; the paper evaluates the combination only)."

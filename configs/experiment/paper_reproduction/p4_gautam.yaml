@@ -18,3 +18,10 @@ runs:
     method_options: {steps_per_span: 10, xi: 1.0, label: dbp_10stps}
     papers: [4]
     references: ["Fig. 1 (DBP 10 steps/span)"]
+  - name: p4_transformer_gautam
+    method: learned
+    model_config: transformer_gautam
+    powers: [3.0]
+    papers: [4]
+    references: ["Table 2", "Eq. 2", "Fig. 6"]
+    changes_from_paper: ["common training protocol instead of Adam 1e-3 / batch 1024", "no laser phase noise"]

@@ -18,3 +18,36 @@ runs:
     method_options: {steps_per_span: 32, xi: 1.0, label: dbp_32stps}
     papers: [7]
     references: ["Table 2"]
+  - name: p7_nleformer_shi
+    method: learned
+    model_config: nleformer_shi
+    powers: [7.0, 10.0]
+    papers: [7]
+    references: ["Table 2", "Eqs. 1-16"]
+    changes_from_paper: ["MSE loss in this run (the GMI-loss run is p7_nleformer_shi_gmi)", "early stopping and LR choice on validation (the paper monitors its test split)", "common training protocol instead of AdamW 1e-3 / batch 200"]
+  - name: p7_nleformer_shi_gmi
+    method: learned
+    model_config: nleformer_shi
+    powers: [7.0, 10.0]
+    papers: [7]
+    training_overrides: {loss: gmi}
+    references: ["Eq. 25 (GMI loss)"]
+    notes: "Paper's GMI loss; selection and early stopping still on validation MSE (protocol)."
+  - name: p7_transformer_shi
+    method: learned
+    model_config: nleformer_shi_transformer
+    powers: [7.0, 10.0]
+    papers: [7]
+    references: ["Table 2 (Transformer)"]
+  - name: p7_bilstm_shi
+    method: learned
+    model_config: bilstm_shi
+    powers: [7.0, 10.0]
+    papers: [7]
+    references: ["Table 2 (BiLSTM)", "Table 3"]
+  - name: p7_gru_shi
+    method: learned
+    model_config: gru_shi
+    powers: [7.0, 10.0]
+    papers: [7]
+    references: ["Table 2 (GRU)", "Table 3"]

@@ -9,3 +9,18 @@ runs:
     method: dsp_only
     papers: [2]
     references: ["Table I reference column"]
+  - name: p2_mlp_freire
+    method: learned
+    model_config: mlp_freire
+    powers: [4.0]
+    papers: [2]
+    references: ["Fig. 2", "Table I (ii)"]
+    changes_from_paper: ["common training protocol (Adam, LR from {3e-3,1e-3,3e-4}, <=100 epochs) instead of lr 1e-3, batch 2048, <=1000 epochs"]
+  - name: p2_bilstm_freire
+    method: learned
+    model_config: bilstm_freire
+    powers: [4.0]
+    papers: [2]
+    references: ["Fig. 2", "Table I (ii)"]
+    training_overrides: {micro_batch_positions: 1024}
+    changes_from_paper: ["common training protocol instead of lr 1e-3, batch 2048, <=1000 epochs"]

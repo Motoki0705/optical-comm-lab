@@ -8,3 +8,16 @@ runs:
   - name: p5_dsp_only
     method: dsp_only
     papers: [5]
+  - name: p5_masked_transformer_t6
+    method: learned
+    model_config: masked_transformer_hamgini_t6
+    powers: [2.0]
+    papers: [5]
+    references: ["Table VI (b = 128)", "Eq. 8", "Algorithm 2"]
+    changes_from_paper: ["3 encoder layers (Table VI RMPS)", "common training protocol instead of Adam with warm-up, batch 512, patience 100", "loss on both polarizations"]
+  - name: p5_transformer_t6_nomask
+    method: learned
+    model_config: masked_transformer_hamgini_t6_nomask
+    powers: [2.0]
+    papers: [5]
+    references: ["Table VI (b = 128, without mask)"]

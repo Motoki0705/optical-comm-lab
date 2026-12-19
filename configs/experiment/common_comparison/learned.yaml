@@ -1,0 +1,21 @@
+# Learned equalizers on the common fixed dataset at the declared powers 0, +3, +6 dBm
+# (docs/architecture/experiment-protocol.md). Every model uses its common-track config
+# (configs/model/<name>.yaml): >= 64 symbols of context on each side of every recovered
+# symbol, the common training protocol, learning rate chosen from {3e-3, 1e-3, 3e-4}.
+track: common_comparison
+defaults:
+  dataset: sc_dp16qam_32gbd_20x80km
+powers: [0.0, 3.0, 6.0]
+runs:
+  - {name: mlp, method: learned, model_config: mlp, papers: [2, 1]}
+  - {name: triplet_nn, method: learned, model_config: triplet_nn, papers: [1]}
+  - {name: cnn, method: learned, model_config: cnn, papers: [3]}
+  - {name: bilstm, method: learned, model_config: bilstm, papers: [2], training_overrides: {micro_batch_positions: 1024},
+     notes: "Gradient accumulation 4 x 1024 windows: same 4096-position update (13.5 GiB at one micro-batch)."}
+  - {name: cnn_bilstm, method: learned, model_config: cnn_bilstm, papers: [3], training_overrides: {micro_batch_positions: 1024},
+     notes: "Gradient accumulation 4 x 1024 windows: same 4096-position update (14.6 GiB at one micro-batch)."}
+  - {name: transformer, method: learned, model_config: transformer, papers: [4]}
+  - {name: masked_transformer, method: learned, model_config: masked_transformer, papers: [5]}
+  - {name: nleformer, method: learned, model_config: nleformer, papers: [7]}
+  - {name: performer, method: learned, model_config: performer, papers: [8]}
+  - {name: preformer, method: learned, model_config: preformer, papers: [9]}

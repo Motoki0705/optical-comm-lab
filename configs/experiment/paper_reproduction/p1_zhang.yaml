@@ -15,3 +15,17 @@ runs:
     papers: [1]
     references: ["Fig. 9"]
     changes_from_paper: ["Paper also uses 5, 7 and 35 spans per step; only 1 step per span is supported here."]
+  - name: p1_triplet_nn_zhang
+    method: learned
+    model_config: triplet_nn_zhang
+    powers: [3.0]
+    papers: [1]
+    references: ["Fig. 4", "Eq. 2", "Eq. 4", "Eq. 6"]
+    changes_from_paper: ["Rx-side NN only (the paper's 0.35 dB is Tx-side)", "no weight pruning (Nt 1929 instead of 615)", "common training protocol instead of Adam 1e-3 / batch 100", "no averaging of repeated captures"]
+  - name: p1_mlp_same_window
+    method: learned
+    model_config: mlp
+    model_overrides: {left: 76, right: 76}
+    powers: [3.0]
+    papers: [1, 2]
+    notes: "Direct-window MLP with the triplet window (76 + 1 + 76): effect of the physics-based features (papers.md comparison plan)."

@@ -1,0 +1,41 @@
+# Ablations on the common fixed dataset at +3 dBm (docs/architecture/experiment-protocol.md).
+# Each run changes one component against its common-track partner in
+# configs/experiment/common_comparison/learned.yaml.
+track: ablation
+defaults:
+  dataset: sc_dp16qam_32gbd_20x80km
+powers: [3.0]
+runs:
+  # Paper 5: physics mask vs none for block lengths 32 and 64 (b = 128 is the common pair
+  # masked_transformer / transformer, identical architecture except the mask).
+  - {name: masked_b32, method: learned, model_config: masked_transformer, model_overrides: {out: 32}, papers: [5]}
+  - {name: nomask_b32, method: learned, model_config: masked_transformer, model_overrides: {out: 32, mask: false}, papers: [5]}
+  - {name: masked_b64, method: learned, model_config: masked_transformer, model_overrides: {out: 64}, papers: [5]}
+  - {name: nomask_b64, method: learned, model_config: masked_transformer, model_overrides: {out: 64, mask: false}, papers: [5]}
+  # Paper 7: the four GQA / EfficientFFN conditions (common 'nleformer' = both).
+  - {name: nleformer_standard, method: learned, model_config: nleformer_standard, papers: [7]}
+  - {name: nleformer_gqa_only, method: learned, model_config: nleformer_gqa, papers: [7]}
+  - {name: nleformer_effn_only, method: learned, model_config: nleformer_effn, papers: [7]}
+  # Paper 8: window length and number of random features (common 'performer' = L_in 256, m 64).
+  - {name: performer_l128, method: learned, model_config: performer_l128, papers: [8]}
+  - {name: performer_l512, method: learned, model_config: performer_l512, papers: [8]}
+  - {name: transformer_l128, method: learned, model_config: transformer_l128, papers: [8, 4]}
+  - {name: transformer_l512, method: learned, model_config: transformer_l512, papers: [8, 4]}
+  - {name: performer_m16, method: learned, model_config: performer_m16, papers: [8]}
+  - {name: performer_m256, method: learned, model_config: performer_m256, papers: [8]}
+  # Paper 9: segment length and the predictive variant (common 'preformer').
+  - {name: preformer_l0_1, method: learned, model_config: preformer_l0_1, papers: [9]}
+  - {name: preformer_l0_16, method: learned, model_config: preformer_l0_16, papers: [9]}
+  - {name: preformer_predictive, method: learned, model_config: preformer_predictive, papers: [9]}
+  # Paper 2: lookahead of the bidirectional model (common 'bilstm' has right = 64).
+  - {name: bilstm_right0, method: learned, model_config: bilstm, model_overrides: {right: 0}, training_overrides: {micro_batch_positions: 1024}, papers: [2]}
+  - {name: bilstm_right16, method: learned, model_config: bilstm, model_overrides: {right: 16}, training_overrides: {micro_batch_positions: 1024}, papers: [2]}
+  - {name: bilstm_right32, method: learned, model_config: bilstm, model_overrides: {right: 32}, training_overrides: {micro_batch_positions: 1024}, papers: [2]}
+  # Paper 6: derived experiment, LTNE-style local attention on single-carrier time samples
+  # (not LTNE itself, which works on OFDM subcarriers).
+  - {name: ltne_sc_derived, method: learned, model_config: ltne, papers: [6], notes: "Derived experiment: LTNE architecture applied to a 29-symbol time window of the single-carrier signal."}
+  # Seed spread of two models.
+  - {name: transformer_seed1, method: learned, model_config: transformer, seed: 1, papers: [4]}
+  - {name: transformer_seed2, method: learned, model_config: transformer, seed: 2, papers: [4]}
+  - {name: mlp_seed1, method: learned, model_config: mlp, seed: 1, papers: [2]}
+  - {name: mlp_seed2, method: learned, model_config: mlp, seed: 2, papers: [2]}
