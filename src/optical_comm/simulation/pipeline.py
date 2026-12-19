@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -33,6 +33,11 @@ from optical_comm.simulation.fiber.ssfm import FiberSpan, ManakovPropagator, non
 from optical_comm.simulation.receiver.coherent import coherent_frontend, frontend_cutoff_hz
 from optical_comm.simulation.transmitter.modulation import bits_to_symbols
 from optical_comm.simulation.transmitter.pulse_shaping import shape_symbols
+
+if TYPE_CHECKING:
+    from optical_comm.simulation.ofdm.config import OfdmChannelConfig
+
+    LinkChannel = ChannelConfig | OfdmChannelConfig
 
 SIMULATOR_VERSION = "1.0.0"
 STREAM_TX_BITS = 0
@@ -134,29 +139,34 @@ def transmit(
     return bits, symbols, field_tx
 
 
-def simulate_frame(
-    channel: ChannelConfig,
+@dataclass
+class LinkOutput:
+    """Field after the last EDFA and the quantities the metadata reports."""
+
+    field: np.ndarray  # complex128 [2, n_samples] at sps_sim * symbol_rate
+    steps: np.ndarray  # step lengths of one span [m]
+    psd: float  # ASE PSD per polarization [W/Hz]
+    total_power_w: float  # nominal launch power summed over WDM channels
+    device: torch.device
+    ase_time_s: float
+
+
+def propagate_link(
+    channel: LinkChannel,
+    field_tx: np.ndarray,
     launch_power_dbm: float,
-    n_symbols: int,
     seed: np.random.SeedSequence,
-    device: str = "cuda",
-) -> FrameResult:
-    """Simulate one independent frame; deterministic given ``seed`` and the device type."""
-    if not math.isfinite(launch_power_dbm):
-        raise ValueError("launch_power_dbm must be finite")
-    if n_symbols < 16:
-        raise ValueError("n_symbols must be >= 16")
-    if torch.device(device).type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA requested but not available; pass device='cpu'")
+    device: str,
+) -> LinkOutput:
+    """``n_spans`` x (Manakov SSFM span -> EDFA with ASE) of a launched field.
+
+    Shared by the single-carrier and the OFDM pipelines: the step rule uses the
+    nominal launch power summed over the ``n_channels`` WDM channels, and the ASE
+    of amplifier ``i`` and polarization ``p`` comes from the stream ``(1, i, p)``.
+    """
     signal, fiber, amp = channel.signal, channel.fiber, channel.amplifier
     sample_rate = signal.sps_sim * channel.symbol_rate
-    n_samples = n_symbols * signal.sps_sim
-    timings: dict[str, float] = {}
-
-    start = time.perf_counter()
-    bits, symbols, field_tx = transmit(channel, launch_power_dbm, n_symbols, seed)
-    timings["transmitter"] = time.perf_counter() - start
-
+    n_samples = field_tx.shape[-1]
     span = FiberSpan.from_channel(channel)
     total_power_w = signal.n_channels * 1e-3 * 10.0 ** (launch_power_dbm / 10.0)
     steps = nonlinear_phase_steps(
@@ -168,7 +178,6 @@ def simulate_frame(
     gain = channel.span_gain
     psd = ase_psd_per_polarization(amp.noise_figure_db, gain, channel.carrier_frequency)
 
-    start = time.perf_counter()
     propagator = ManakovPropagator(n_samples, sample_rate, span, device, channel.ssfm.precision)
     field_t = propagator.to_tensor(field_tx)
     ase_time = 0.0
@@ -181,8 +190,80 @@ def simulate_frame(
             field_t = field_t + propagator.to_tensor(noise)
             ase_time += time.perf_counter() - tic
     field_rx = field_t.cpu().numpy().astype(np.complex128)  # .cpu() synchronises the device
+    return LinkOutput(field_rx, steps, psd, total_power_w, propagator.device, ase_time)
+
+
+def ssfm_meta(channel: LinkChannel, steps: np.ndarray) -> dict[str, Any]:
+    """Step-rule part of the frame metadata."""
+    return {
+        "scheme": "symmetric split-step, Manakov (8/9) gamma, periodic boundary",
+        "precision": channel.ssfm.precision,
+        "max_nonlinear_phase_deg": channel.ssfm.max_nonlinear_phase_deg,
+        "max_step_km": channel.ssfm.max_step_km,
+        "step_power_measure": STEP_POWER_MEASURE,
+        "steps_per_span": int(steps.size),
+        "total_steps": int(steps.size * channel.fiber.n_spans),
+        "min_step_m": float(steps.min()),
+        "max_step_m": float(steps.max()),
+    }
+
+
+def amplifier_meta(
+    link: LinkOutput, channel: LinkChannel, noise_bandwidth_hz: float
+) -> dict[str, Any]:
+    """EDFA part of the frame metadata; the theory SNR uses ``noise_bandwidth_hz``."""
+    amp, n_channels = channel.amplifier, channel.signal.n_channels
+    return {
+        "gain_db": 10.0 * math.log10(channel.span_gain),
+        "noise_figure_db": amp.noise_figure_db,
+        "ase": amp.ase,
+        "ase_psd_w_per_hz_per_pol": link.psd,
+        "snr_ase_theory_db": ase_snr_db(
+            link.total_power_w / n_channels, link.psd, channel.fiber.n_spans, noise_bandwidth_hz
+        )
+        if amp.ase
+        else None,
+    }
+
+
+def device_meta(device: torch.device) -> dict[str, Any]:
+    return {
+        "device": str(device),
+        "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+    }
+
+
+def check_request(launch_power_dbm: float, device: str) -> None:
+    if not math.isfinite(launch_power_dbm):
+        raise ValueError("launch_power_dbm must be finite")
+    if torch.device(device).type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but not available; pass device='cpu'")
+
+
+def simulate_frame(
+    channel: ChannelConfig,
+    launch_power_dbm: float,
+    n_symbols: int,
+    seed: np.random.SeedSequence,
+    device: str = "cuda",
+) -> FrameResult:
+    """Simulate one independent frame; deterministic given ``seed`` and the device type."""
+    check_request(launch_power_dbm, device)
+    if n_symbols < 16:
+        raise ValueError("n_symbols must be >= 16")
+    signal = channel.signal
+    sample_rate = signal.sps_sim * channel.symbol_rate
+    timings: dict[str, float] = {}
+
+    start = time.perf_counter()
+    bits, symbols, field_tx = transmit(channel, launch_power_dbm, n_symbols, seed)
+    timings["transmitter"] = time.perf_counter() - start
+
+    start = time.perf_counter()
+    link = propagate_link(channel, field_tx, launch_power_dbm, seed, device)
+    field_rx = link.field
     timings["fiber_and_amplifiers"] = time.perf_counter() - start
-    timings["ase_generation"] = ase_time
+    timings["ase_generation"] = link.ase_time_s
 
     start = time.perf_counter()
     cutoff = frontend_cutoff_hz(
@@ -204,7 +285,7 @@ def simulate_frame(
         "channel": channel.to_dict(),
         "launch_power_dbm": float(launch_power_dbm),
         "launch_power_definition": LAUNCH_POWER_DEFINITION,
-        "launch_power_w_per_channel": total_power_w / signal.n_channels,
+        "launch_power_w_per_channel": link.total_power_w / signal.n_channels,
         "n_symbols": int(n_symbols),
         "modulation_order": signal.modulation_order,
         "bits_per_symbol": signal.bits_per_symbol,
@@ -213,28 +294,8 @@ def simulate_frame(
         "sample_rate_sim_hz": sample_rate,
         "sample_rate_store_hz": signal.sps_store * channel.symbol_rate,
         "seed": _seed_meta(seed),
-        "ssfm": {
-            "scheme": "symmetric split-step, Manakov (8/9) gamma, periodic boundary",
-            "precision": channel.ssfm.precision,
-            "max_nonlinear_phase_deg": channel.ssfm.max_nonlinear_phase_deg,
-            "max_step_km": channel.ssfm.max_step_km,
-            "step_power_measure": STEP_POWER_MEASURE,
-            "steps_per_span": int(steps.size),
-            "total_steps": int(steps.size * fiber.n_spans),
-            "min_step_m": float(steps.min()),
-            "max_step_m": float(steps.max()),
-        },
-        "amplifier": {
-            "gain_db": 10.0 * math.log10(gain),
-            "noise_figure_db": amp.noise_figure_db,
-            "ase": amp.ase,
-            "ase_psd_w_per_hz_per_pol": psd,
-            "snr_ase_theory_db": ase_snr_db(
-                total_power_w / signal.n_channels, psd, fiber.n_spans, channel.symbol_rate
-            )
-            if amp.ase
-            else None,
-        },
+        "ssfm": ssfm_meta(channel, link.steps),
+        "amplifier": amplifier_meta(link, channel, channel.symbol_rate),
         "link": {
             "length_km": channel.link_length / 1e3,
             "accumulated_dispersion_ps_per_nm": channel.link_dispersion_ps_per_nm,
@@ -254,10 +315,7 @@ def simulate_frame(
             "channel_of_interest": "centre",
         },
         "dsp": dsp.to_meta(),
-        "device": str(propagator.device),
-        "device_name": torch.cuda.get_device_name(propagator.device)
-        if propagator.device.type == "cuda"
-        else "cpu",
+        **device_meta(link.device),
         "runtime_s": timings,
         "versions": {"numpy": np.__version__, "torch": torch.__version__},
     }

@@ -1,0 +1,38 @@
+# PDM CO-OFDM paper condition of LTNE (paper 6, SSRN 5525077 Sec. 3.2, Table 1, Sec. 4.1).
+# Choices and paper conflicts: docs/physics/README.md (OFDM section).
+name: ofdm_ltne_16qam_20gsps_5x100km
+description: >-
+  WDM PDM CO-OFDM, 5 channels at 50 GHz (centre channel received), 16-QAM, 20 GS/s DAC/ADC,
+  256-point FFT with 20 + 20 guard subcarriers, 20 pilots, CP 32, 8 training symbols;
+  5 x 100 km SSMF (gamma from n2 2.6e-20 m^2/W and Aeff 80 um^2 at 193.1 THz), EDFA NF 5 dB;
+  Manakov SSFM with the 0.05 deg / 1 km step rule.
+ofdm:
+  modulation_order: 16
+  sample_rate_gsps: 20.0          # "sampling rate for each polarization is Sp" = 20 GBaud (Sec. 4.1)
+  fft_size: 256                   # Table 1
+  guard_subcarriers_low: 20       # Table 1 "guard 40": 40 band-edge subcarriers, split 20 + 20 (assumed)
+  guard_subcarriers_high: 20
+  pilot_subcarriers: 20           # Table 1; positions evenly spread (assumed)
+  cyclic_prefix: 32               # text "32 symbols" (Table 1 says 16)
+  training_symbols: 8             # 4 pairs for the 2x2 estimate (paper n/s: assumed)
+  estimate_half_width: 8          # channel estimate averaged over 17 used subcarriers (assumed)
+  wavelength_nm: 1552.524         # 193.1 THz (Table 1 centre frequency)
+  oversampling_sim: 18            # 360 GS/s: no third-order product of the 5-channel grid aliases
+                                  # into the centre channel (12 failed the bandwidth check, see docs)
+  oversampling_store: 2           # rx_predsp at 40 GS/s (DBP input)
+  n_channels: 5                   # centre 193.1 THz and +-50, +-100 GHz
+  channel_spacing_ghz: 50.0
+fiber:
+  n_spans: 5
+  span_length_km: 100.0           # Table 1 "Length 1e5 m"; five 100 km spans (Sec. 4.1)
+  alpha_db_per_km: 0.2            # 20 dB per span (Sec. 4.1)
+  dispersion_ps_per_nm_km: 17.0   # Table 1
+  beta3_ps3_per_km: 0.0           # not given
+  gamma_per_w_km: 1.3153          # 2 pi n2 f0 / (c Aeff) at 193.1 THz
+amplifier:
+  noise_figure_db: 5.0            # Table 1
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.05
+  max_step_km: 1.0                # Table 1 "max step 1e3 m"
+  precision: complex128

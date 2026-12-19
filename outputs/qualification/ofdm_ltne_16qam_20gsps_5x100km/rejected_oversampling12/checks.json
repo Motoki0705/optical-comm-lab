@@ -1,0 +1,41 @@
+[
+ {
+  "check": "back_to_back",
+  "value": 6.791738587166558e-08,
+  "limit": 1e-05,
+  "nmse_db": -150.18707215830185,
+  "passed": true
+ },
+ {
+  "check": "linear_limit",
+  "value": -150.22754571590562,
+  "limit": -90.0,
+  "nmse_without_cdc_db": 20.339576050543936,
+  "cd_memory_samples": 23.06474433753067,
+  "cyclic_prefix": 32,
+  "steps_per_span": 100,
+  "passed": true
+ },
+ {
+  "check": "noise_only",
+  "power_dbm": -8.0,
+  "value": 16.56386508933932,
+  "snr_ase_theory_db": 16.681233401275094,
+  "predicted_db": 16.562720930763632,
+  "delta_db": 0.001144158575687726,
+  "limit": 0.05,
+  "per_frame_snr_db": [
+   16.549481997476263,
+   16.578266824661366
+  ],
+  "n_frames": 2,
+  "passed": true
+ },
+ {
+  "check": "determinism",
+  "power_dbm": -8.0,
+  "value": true,
+  "seed_children_spawned": 0,
+  "passed": true
+ }
+]

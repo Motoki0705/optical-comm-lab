@@ -1,0 +1,35 @@
+# Small PDM CO-OFDM channel for tests and smoke runs only (not a research condition).
+name: ofdm_test_16qam_20gsps_2x100km
+description: >-
+  Single-channel PDM CO-OFDM with the subcarrier plan of ofdm_ltne_16qam_20gsps_5x100km
+  (16-QAM, 20 GS/s, 256-point FFT, 20 + 20 guard, 20 pilots, CP 32, 8 training symbols)
+  over 2 x 100 km SSMF, EDFA NF 5 dB.
+ofdm:
+  modulation_order: 16
+  sample_rate_gsps: 20.0
+  fft_size: 256
+  guard_subcarriers_low: 20
+  guard_subcarriers_high: 20
+  pilot_subcarriers: 20
+  cyclic_prefix: 32
+  training_symbols: 8
+  estimate_half_width: 8
+  wavelength_nm: 1552.524
+  oversampling_sim: 4
+  oversampling_store: 2
+  n_channels: 1
+  channel_spacing_ghz: 50.0
+fiber:
+  n_spans: 2
+  span_length_km: 100.0
+  alpha_db_per_km: 0.2
+  dispersion_ps_per_nm_km: 17.0
+  beta3_ps3_per_km: 0.0
+  gamma_per_w_km: 1.3153
+amplifier:
+  noise_figure_db: 5.0
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.05
+  max_step_km: 1.0
+  precision: complex128

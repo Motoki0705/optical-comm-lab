@@ -1,0 +1,12 @@
+# Fixed PDM CO-OFDM dataset for LTNE (paper 6, paper condition; WDM centre channel).
+# Rows = OFDM symbols, positions = the K = 196 data subcarriers (ascending frequency, pilots
+# skipped): 335 rows x 196 positions per frame. OFDM rows have no guard (models use
+# pad_mode="zero"). Layout and seeding: docs/dataset/README.md; physics: docs/physics/README.md.
+name: ofdm_ltne_16qam_20gsps_5x100km
+channel: ofdm_ltne_16qam_20gsps_5x100km
+launch_powers_dbm: [0.0, 2.0, 4.0, 6.0, 8.0]   # per channel, dual-pol total
+frames: {train: 8, val: 2, test: 4}
+symbols_per_frame: 65660                       # S x K = 335 x 196 data symbols per polarization
+guard_symbols: 0
+root_seed: 20261219
+store_rx_predsp: [val, test]                   # pre-CDC field for DBP (selected on val)

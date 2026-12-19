@@ -46,6 +46,8 @@ from optical_comm.baselines.dbp import DbpConfig, dbp_equalize, select_dbp_param
 from optical_comm.simulation.config import CHANNEL_CONFIG_DIR, ChannelConfig, load_channel_config
 from optical_comm.simulation.pipeline import FrameResult, simulate_frame
 
+Simulator = Callable[..., FrameResult]
+
 ROOT_ENTROPY = 20261219
 ROLE_CONVERGENCE, ROLE_SWEEP_VALIDATION, ROLE_SWEEP_TEST, ROLE_CHECK = 0, 1, 2, 3
 GUARD = 1024
@@ -119,14 +121,15 @@ def _numerical_variants(channel: ChannelConfig) -> dict[str, dict[str, dict[str,
 
 
 def _frames(
-    channel: ChannelConfig,
+    channel: Any,
     power: float,
     n_symbols: int,
     seeds: Sequence[np.random.SeedSequence],
     device: str,
+    simulator: Simulator = simulate_frame,
 ) -> tuple[list[FrameResult], float]:
     start = time.perf_counter()
-    frames = [simulate_frame(channel, power, n_symbols, seed, device) for seed in seeds]
+    frames = [simulator(channel, power, n_symbols, seed, device) for seed in seeds]
     return frames, (time.perf_counter() - start) / len(frames)
 
 
@@ -288,7 +291,7 @@ def edge_block_diagnostic(
 
 
 def run_sweep(
-    channel: ChannelConfig,
+    channel: Any,
     powers: Sequence[float],
     n_symbols: int,
     n_test_frames: int,
@@ -297,13 +300,19 @@ def run_sweep(
     xi_grid: Sequence[float] = XI_GRID,
     bandwidth_grid: Sequence[float] = BANDWIDTH_GRID_GHZ,
     log: Callable[[str], None] = print,
+    simulator: Simulator = simulate_frame,
+    mask: np.ndarray | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Effective SNR vs launch power: DSP-only, ideal DBP, filtered and unfiltered 1-step DBP."""
-    mask = _region(n_symbols, guard)
+    """Effective SNR vs launch power: DSP-only, ideal DBP, filtered and unfiltered 1-step DBP.
+
+    ``simulator`` and ``mask`` (default ``[guard, N - guard)``) serve OFDM channels
+    (``simulate_ofdm_frame`` with an ``[S, K]`` mask).
+    """
+    mask = _region(n_symbols, guard) if mask is None else mask
     rows: list[dict[str, Any]] = []
     selections: list[dict[str, Any]] = []
     for power in powers:
-        validation = simulate_frame(
+        validation = simulator(
             channel, power, n_symbols, frame_seed(ROLE_SWEEP_VALIDATION, power, 0), device
         )
         val_frames = [(validation.rx_predsp, validation.tx_symbols)]
@@ -317,7 +326,7 @@ def run_sweep(
             {"power_dbm": power, "filtered": filtered.to_dict(), "unfiltered": unfiltered.to_dict()}
         )
         seeds = [frame_seed(ROLE_SWEEP_TEST, power, j) for j in range(n_test_frames)]
-        tests, sim_runtime = _frames(channel, power, n_symbols, seeds, device)
+        tests, sim_runtime = _frames(channel, power, n_symbols, seeds, device, simulator)
         x = [f.tx_symbols for f in tests]
         methods: dict[str, tuple[DbpConfig | None, list[np.ndarray], float]] = {
             "dsp_only": (None, [f.rx_dsp for f in tests], sim_runtime)
@@ -334,7 +343,7 @@ def run_sweep(
             ]
             methods[name] = (config, outputs, (time.perf_counter() - start) / len(tests))
         theory = tests[0].meta["amplifier"]["snr_ase_theory_db"]
-        for name, (config, outputs, runtime) in methods.items():
+        for name, (method_config, outputs, runtime) in methods.items():
             rows.append(
                 {
                     "power_dbm": power,
@@ -346,7 +355,7 @@ def run_sweep(
                     ],
                     "n_test_frames": n_test_frames,
                     "n_symbols": n_symbols,
-                    "dbp": None if config is None else config.to_dict(),
+                    "dbp": None if method_config is None else method_config.to_dict(),
                     "runtime_s_per_frame": runtime,
                     "snr_ase_theory_db": theory,
                 }
@@ -391,12 +400,18 @@ def summarize_sweep(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def noise_free_check(
-    channel: ChannelConfig, power: float, n_symbols: int, guard: int, device: str
+    channel: Any,
+    power: float,
+    n_symbols: int,
+    guard: int,
+    device: str,
+    simulator: Simulator = simulate_frame,
+    mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Deterministic Kerr distortion: NMSE of CDC vs ideal DBP without ASE."""
     clean = channel.with_overrides({"amplifier": {"ase": False}})
-    frame = simulate_frame(clean, power, n_symbols, frame_seed(ROLE_CHECK, power, 0), device)
-    mask = _region(n_symbols, guard)
+    frame = simulator(clean, power, n_symbols, frame_seed(ROLE_CHECK, power, 0), device)
+    mask = _region(n_symbols, guard) if mask is None else mask
     dbp = dbp_equalize(frame.rx_predsp, frame.tx_symbols, clean, IDEAL_DBP, device).symbols
     return {
         "power_dbm": power,
@@ -407,16 +422,24 @@ def noise_free_check(
 
 
 def measure_runtime(
-    channel: ChannelConfig, powers: Sequence[float], n_symbols: int, repeats: int, device: str
+    channel: Any,
+    powers: Sequence[float],
+    n_symbols: int,
+    repeats: int,
+    device: str,
+    simulator: Simulator = simulate_frame,
 ) -> list[dict[str, Any]]:
-    """Wall time per frame of ``simulate_frame`` and DBP after a warm-up run."""
-    simulate_frame(channel, powers[0], n_symbols, frame_seed(ROLE_CHECK, powers[0], 99), device)
+    """Wall time per frame of the simulator and of DBP after a warm-up run."""
+    simulator(channel, powers[0], n_symbols, frame_seed(ROLE_CHECK, powers[0], 99), device)
     rows = []
     for power in powers:
-        times, dbp_times, one_step_times, meta = [], [], [], {}
+        times: list[float] = []
+        dbp_times: list[float] = []
+        one_step_times: list[float] = []
+        meta: dict[str, Any] = {}
         for j in range(repeats):
             start = time.perf_counter()
-            frame = simulate_frame(
+            frame = simulator(
                 channel, power, n_symbols, frame_seed(ROLE_CHECK, power, 10 + j), device
             )
             times.append(time.perf_counter() - start)
@@ -446,7 +469,13 @@ def measure_runtime(
     return rows
 
 
-def plot_sweep(rows: Sequence[dict[str, Any]], path: Path, title: str) -> None:
+def plot_sweep(
+    rows: Sequence[dict[str, Any]],
+    path: Path,
+    title: str,
+    ylabel: str = "Effective SNR after common DSP [dB]",
+    extra_lines: Sequence[tuple[str, dict[float, float]]] = (),
+) -> None:
     """SNR-vs-power figure (static PNG, light surface, direct labels plus legend)."""
     import matplotlib
 
@@ -478,17 +507,22 @@ def plot_sweep(rows: Sequence[dict[str, Any]], path: Path, title: str) -> None:
         )
     for row in rows:
         theory[row["power_dbm"]] = row["snr_ase_theory_db"]
-    p = sorted(theory)
+    theory_powers = sorted(theory)
     ax.plot(
-        p,
-        [theory[q] for q in p],
+        theory_powers,
+        [theory[q] for q in theory_powers],
         color="#666666",
         linestyle="--",
         linewidth=1.0,
         label="ASE only (theory, no Kerr)",
     )
     ax.set_xlabel("Launch power per channel, both polarizations [dBm]")
-    ax.set_ylabel("Effective SNR after common DSP [dB]")
+    for label, values in extra_lines:
+        q = sorted(values)
+        ax.plot(
+            q, [values[v] for v in q], color="#999999", linestyle=":", linewidth=1.0, label=label
+        )
+    ax.set_ylabel(ylabel)
     ax.set_title(title, fontsize=10)
     ax.grid(color="#e5e5e5", linewidth=0.6)
     for side in ("top", "right"):

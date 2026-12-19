@@ -28,7 +28,7 @@ import numpy as np
 import torch
 
 from optical_comm.dsp.dispersion import angular_frequency_grid, dispersion_phase
-from optical_comm.simulation.config import MANAKOV_FACTOR, ChannelConfig, Precision
+from optical_comm.simulation.config import MANAKOV_FACTOR, LinkQuantities, Precision
 
 TORCH_DTYPES: dict[str, torch.dtype] = {
     "complex128": torch.complex128,
@@ -48,7 +48,7 @@ class FiberSpan:
     gamma: float  # Kerr coefficient [1/(W m)]; propagation uses (8/9) gamma
 
     @classmethod
-    def from_channel(cls, channel: ChannelConfig) -> FiberSpan:
+    def from_channel(cls, channel: LinkQuantities) -> FiberSpan:
         return cls(channel.span_length, channel.alpha, channel.beta2, channel.beta3, channel.gamma)
 
     @property

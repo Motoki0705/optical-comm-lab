@@ -5,7 +5,9 @@
 child that ``SeedSequence(root_seed).spawn`` would produce at that tree position
 -- calls the simulator once per frame, and stores each (power, split) as one HDF5
 file. A re-run verifies stored content hashes instead of propagating again and
-refuses to continue on any mismatch.
+refuses to continue on any mismatch. The simulator follows the channel
+(``simulation.channels.simulator_for``): ``simulate_frame`` for a single-carrier
+channel, ``simulate_ofdm_frame`` (``[2, S, K]`` -> S rows of K subcarriers) for OFDM.
 
 Regenerate from the command line::
 
@@ -265,8 +267,14 @@ def _simulate_file(
         t0 = time.perf_counter()
         result = simulator(channel, power, cfg.symbols_per_frame, seed=seed, device=device)
         elapsed = time.perf_counter() - t0
-        if result.tx_symbols.ndim == 2 and result.tx_symbols.shape[1] != cfg.symbols_per_frame:
-            raise ValueError(f"simulator returned {result.tx_symbols.shape[1]} symbols per frame")
+        shape = result.tx_symbols.shape
+        if result.tx_symbols.ndim == 2 and shape[1] != cfg.symbols_per_frame:
+            raise ValueError(f"simulator returned {shape[1]} symbols per frame")
+        if result.tx_symbols.ndim == 3:  # OFDM [2, S, K]: S rows of K positions
+            if shape[1] * shape[2] != cfg.symbols_per_frame:
+                raise ValueError(f"simulator returned {shape[1]} x {shape[2]} symbols per frame")
+            if 2 * cfg.guard_symbols >= shape[2]:
+                raise ValueError(f"guard_symbols must be < {shape[2]} / 2 for OFDM rows")
         rows = frame_rows(result, cfg.guard_symbols)
         check_labels(np.asarray(result.tx_bits), np.asarray(result.tx_symbols))
         rows["row_frame"] = np.full(rows["tx"].shape[0], index, dtype=np.int32)
@@ -304,15 +312,15 @@ def generate_dataset(
     is recorded but missing is regenerated and must reproduce the recorded hashes.
     Any mismatch raises ``ValueError``.
     """
-    if simulator is None:
-        from optical_comm.simulation.pipeline import simulate_frame
-
-        simulator = simulate_frame
     if channel_loader is None:
-        from optical_comm.simulation.config import load_channel_config
+        from optical_comm.simulation.channels import load_channel
 
-        channel_loader = load_channel_config
+        channel_loader = load_channel
     channel = channel_loader(dataset_cfg.channel)
+    if simulator is None:  # simulate_frame, or simulate_ofdm_frame for an OFDM channel
+        from optical_comm.simulation.channels import simulator_for
+
+        simulator = simulator_for(channel)
     dataset_id = dataset_id_for(dataset_cfg, channel)
     dataset_dir = Path(root or default_dataset_root()) / dataset_id
     with generation_lock(dataset_dir):

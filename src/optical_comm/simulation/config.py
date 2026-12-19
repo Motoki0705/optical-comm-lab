@@ -141,27 +141,23 @@ _SECTIONS: dict[str, type] = {
 }
 
 
-@dataclass(frozen=True)
-class ChannelConfig:
-    """Complete physical description of one channel (engineering units)."""
+class LinkQuantities:
+    """Derived SI quantities of the fibre link (single-carrier and OFDM channels).
 
-    name: str
-    signal: SignalConfig
+    Subclasses provide the ``fiber`` section and :attr:`wavelength_nm`.
+    """
+
     fiber: FiberConfig
-    amplifier: AmplifierConfig
-    ssfm: SsfmConfig
-    description: str = ""
 
-    # ----- derived SI quantities -------------------------------------------------
     @property
-    def symbol_rate(self) -> float:
-        """Symbol rate [Bd]."""
-        return self.signal.symbol_rate_gbaud * 1e9
+    def wavelength_nm(self) -> float:
+        """Wavelength of the channel of interest [nm]."""
+        raise NotImplementedError
 
     @property
     def carrier_frequency(self) -> float:
         """Optical carrier frequency of the channel of interest [Hz]."""
-        return SPEED_OF_LIGHT / (self.signal.wavelength_nm * 1e-9)
+        return SPEED_OF_LIGHT / (self.wavelength_nm * 1e-9)
 
     @property
     def alpha(self) -> float:
@@ -171,7 +167,7 @@ class ChannelConfig:
     @property
     def beta2(self) -> float:
         """Group-velocity dispersion beta2 = -D lambda^2 / (2 pi c) [s^2/m]."""
-        wavelength = self.signal.wavelength_nm * 1e-9
+        wavelength = self.wavelength_nm * 1e-9
         dispersion = self.fiber.dispersion_ps_per_nm_km * 1e-6  # ps/(nm km) -> s/m^2
         return -dispersion * wavelength**2 / (2.0 * math.pi * SPEED_OF_LIGHT)
 
@@ -204,6 +200,27 @@ class ChannelConfig:
     def link_dispersion_ps_per_nm(self) -> float:
         """Accumulated dispersion of the whole link [ps/nm]."""
         return self.fiber.dispersion_ps_per_nm_km * self.fiber.span_length_km * self.fiber.n_spans
+
+
+@dataclass(frozen=True)
+class ChannelConfig(LinkQuantities):
+    """Complete physical description of one channel (engineering units)."""
+
+    name: str
+    signal: SignalConfig
+    fiber: FiberConfig
+    amplifier: AmplifierConfig
+    ssfm: SsfmConfig
+    description: str = ""
+
+    @property
+    def wavelength_nm(self) -> float:
+        return self.signal.wavelength_nm
+
+    @property
+    def symbol_rate(self) -> float:
+        """Symbol rate [Bd]."""
+        return self.signal.symbol_rate_gbaud * 1e9
 
     def cd_memory_symbols(self, bandwidth_hz: float | None = None) -> float:
         """Dispersive spread |beta2| L 2 pi B in symbol periods.
@@ -316,8 +333,8 @@ def _coerce(value: Any, annotation: str, where: str) -> Any:
     return str(value)
 
 
-def load_channel_config(path_or_name: str | Path) -> ChannelConfig:
-    """Load a channel from a YAML path or a name under ``configs/channel/``."""
+def read_channel_mapping(path_or_name: str | Path) -> tuple[dict[str, Any], Path]:
+    """Raw mapping of ``configs/channel/<name>.yaml`` (or an explicit YAML path) and its path."""
     path = Path(path_or_name)
     if not path.suffix:
         path = CHANNEL_CONFIG_DIR / f"{path_or_name}.yaml"
@@ -326,4 +343,18 @@ def load_channel_config(path_or_name: str | Path) -> ChannelConfig:
     data = OmegaConf.to_container(OmegaConf.load(path), resolve=True)
     if not isinstance(data, dict):
         raise ValueError(f"{path} does not contain a mapping")
-    return ChannelConfig.from_dict({str(k): v for k, v in data.items()})
+    return {str(k): v for k, v in data.items()}, path
+
+
+def load_channel_config(path_or_name: str | Path) -> ChannelConfig:
+    """Load a single-carrier channel from a YAML path or a name under ``configs/channel/``.
+
+    OFDM channels (an ``ofdm`` section instead of ``signal``) are loaded with
+    ``optical_comm.simulation.channels.load_channel``.
+    """
+    data, path = read_channel_mapping(path_or_name)
+    if "ofdm" in data:
+        raise ValueError(
+            f"{path} is an OFDM channel; load it with optical_comm.simulation.channels.load_channel"
+        )
+    return ChannelConfig.from_dict(data)

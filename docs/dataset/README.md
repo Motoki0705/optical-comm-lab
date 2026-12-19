@@ -10,7 +10,7 @@ python -m optical_comm.data.generation --config configs/dataset/sc_dp16qam_32gbd
 #         --device cuda|cpu
 ```
 
-Python からは `generate_dataset(load_dataset_config(name), device=...) -> DatasetHandle` です。伝搬は (電力, 分割, フレーム) ごとに `simulation.pipeline.simulate_frame` を1回呼ぶだけで、モデルを追加しても再実行しません。
+Python からは `generate_dataset(load_dataset_config(name), device=...) -> DatasetHandle` です。伝搬は (電力, 分割, フレーム) ごとにシミュレータを1回呼ぶだけで、モデルを追加しても再実行しません。シミュレータは伝送路の種類で決まります（`simulation.channels.simulator_for`）: 単一キャリアは `simulation.pipeline.simulate_frame`、OFDM（YAML に `ofdm` 節）は `simulation.ofdm.pipeline.simulate_ofdm_frame`。伝送路は `simulation.channels.load_channel` で読みます。
 
 - **再実行**: 既存ファイルは配列ごとの SHA256 を照合して再利用します（伝搬しません）。不一致なら `ValueError` で止まります。
 - **欠けたファイル**（HDF5 は git 管理外）: そのファイルだけ再生成し、manifest に記録済みのハッシュと**一致しなければ** `ValueError` です（シミュレータやコードの変更、非決定的な伝搬を検出します）。
@@ -45,6 +45,8 @@ datasets/<dataset_id>/.lock
 属性: `dataset_id`、`split`、`power_dbm`、`schema_version`、`frames_json`（フレームごとのシミュレータ meta: seed、刻み数、DSP の遅延・位相推定、実行時間など）。`frames_json` は配列ハッシュの対象外です（実行時間を含むため）。
 
 **行と位置**: 単一キャリアでは1フレーム = 1行、位置 = 時刻です。シミュレータが `[2, S, K]`（OFDM: シンボル × データサブキャリア）を返した場合は S 行に並べ替え、位置 = サブキャリアになります。形式自体は領域に依存しません。
+
+**OFDM**（[physics の §14](../physics/README.md)）: 1 OFDM 記号 = 1行、位置 k = k 番目のデータサブキャリア（周波数の昇順、パイロットは飛ばすので、パイロットの両側の位置は周波数が 2 本分離れる）。`symbols_per_frame` は偏波あたりのデータ記号数 S·K で、K = 196 の倍数でなければ生成時に ValueError。OFDM の 2 条件は S = 335、1フレーム = 335 行 × 196 位置。`row_frame` が行 → フレームを与え、`rx_predsp` はフレームごと `[F, 2, n_frame·s_store]`（n_frame = 343 × 288 DAC 標本、学習記号を含む）なので、DBP は1フレームの全行をまとめて `dbp_equalize(rx_predsp[f], tx[rows].transpose(1, 0, 2), channel, config)` で処理し `[2, S, K]` を行に戻します。
 
 ## seed と独立性
 
@@ -103,5 +105,5 @@ split = load_split(dataset_id, power_dbm, "val", load_rx_predsp=False, verify=Tr
 ## 拡張するとき
 
 - 新しい条件は `configs/dataset/<name>.yaml` を追加します（全キーが `dataset_id` に入ります）。
-- OFDM はシミュレータが `[2, S, K]` を返せばそのまま行に並びます。guard と `pad_mode` を条件に合わせて設定します。
+- OFDM はシミュレータが `[2, S, K]` を返せばそのまま行に並びます（`frame_rows`）。OFDM の行は guard 0（`2·guard < K` を生成時に確認）、窓は `pad_mode="zero"` です。
 - 形式を変える場合は `SCHEMA_VERSION` を上げます（ID が変わり、旧データと混ざりません）。

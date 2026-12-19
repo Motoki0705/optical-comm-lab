@@ -4,7 +4,11 @@
 backwards span by span (undo the EDFA gain, then the inverse Manakov split-step
 with Kerr phase scaled by ``xi``), any transmitter CD pre-compensation is undone,
 and the field is resampled to ``sps_store`` and passed to the same
-``dsp.chain.recover_symbols`` as the DSP-only path.
+``dsp.chain.recover_symbols`` as the DSP-only path. For an OFDM channel
+(``simulation.ofdm``) the same back-propagation runs on the OFDM frame (one DAC
+sample plays the role of a symbol, ``sps`` = samples per DAC sample) and the
+result goes through ``simulation.ofdm.receiver.ofdm_recover``, the OFDM chain
+after CDC; ``dbp_equalize`` then returns ``symbols [2, S, K]``.
 
 * Multi-step DBP: ``steps_per_span`` steps of equal nonlinear phase, ``xi = 1``.
 * Filtered DBP (after Du & Lowery, Opt. Express 18, 17075 (2010)): one step per
@@ -21,7 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 
@@ -30,6 +34,8 @@ from optical_comm.dsp.dispersion import propagate_dispersion
 from optical_comm.dsp.filtering import resample
 from optical_comm.simulation.config import ChannelConfig, Precision
 from optical_comm.simulation.fiber.ssfm import FiberSpan, ManakovPropagator, equal_phase_steps
+from optical_comm.simulation.ofdm.config import OfdmChannelConfig
+from optical_comm.simulation.ofdm.receiver import OfdmDspOutput, ofdm_recover
 
 SELECTION_SPLITS = ("train", "val", "validation")
 
@@ -57,9 +63,15 @@ class DbpConfig:
 
 
 def backpropagate(
-    rx_predsp: np.ndarray, channel: ChannelConfig, config: DbpConfig, device: str = "cuda"
+    rx_predsp: np.ndarray,
+    channel: ChannelConfig | OfdmChannelConfig,
+    config: DbpConfig,
+    device: str = "cuda",
 ) -> np.ndarray:
-    """Back-propagated field ``complex128 [2, N * sps_store]`` (input to ``recover_symbols``)."""
+    """Back-propagated field ``complex128 [2, N * sps_store]`` (input to ``recover_symbols``).
+
+    ``N`` counts symbols, or DAC samples of an OFDM frame.
+    """
     signal = channel.signal
     n_symbols, remainder = divmod(rx_predsp.shape[-1], signal.sps_store)
     if rx_predsp.ndim != 2 or rx_predsp.shape[0] != 2 or remainder:
@@ -89,15 +101,99 @@ def backpropagate(
     return resample(field, n_symbols * signal.sps_store)
 
 
+@overload
 def dbp_equalize(
     rx_predsp: np.ndarray,
     tx_symbols: np.ndarray,
     channel: ChannelConfig,
     config: DbpConfig,
     device: str = "cuda",
-) -> DspOutput:
-    """DBP followed by the common downstream DSP (matched filter ... normalization)."""
-    return recover_symbols(backpropagate(rx_predsp, channel, config, device), tx_symbols, channel)
+) -> DspOutput: ...
+
+
+@overload
+def dbp_equalize(
+    rx_predsp: np.ndarray,
+    tx_symbols: np.ndarray,
+    channel: OfdmChannelConfig,
+    config: DbpConfig,
+    device: str = "cuda",
+) -> OfdmDspOutput: ...
+
+
+def dbp_equalize(
+    rx_predsp: np.ndarray,
+    tx_symbols: np.ndarray,
+    channel: ChannelConfig | OfdmChannelConfig,
+    config: DbpConfig,
+    device: str = "cuda",
+) -> DspOutput | OfdmDspOutput:
+    """DBP followed by the downstream DSP of the channel's receiver.
+
+    Single carrier: the common DSP after CDC (matched filter ... normalization),
+    ``symbols [2, N]``. OFDM: ``ofdm_recover`` (decimation ... pilot phase),
+    ``symbols [2, S, K]``; it uses only known training and pilot symbols, so
+    ``tx_symbols`` (``[2, S, K]``) is only checked for its shape.
+    """
+    field = backpropagate(rx_predsp, channel, config, device)
+    if isinstance(channel, OfdmChannelConfig):
+        out = ofdm_recover(field, channel)
+        if np.shape(tx_symbols) != out.symbols.shape:
+            shape = np.shape(tx_symbols)
+            raise ValueError(f"tx_symbols {shape} != OFDM output {out.symbols.shape}")
+        return out
+    return recover_symbols(field, tx_symbols, channel)
+
+
+def frame_pairs(
+    rx_predsp: np.ndarray,
+    tx_rows: np.ndarray,
+    row_frame: np.ndarray,
+    channel: ChannelConfig | OfdmChannelConfig,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """``(rx_predsp[f], tx of frame f)`` from dataset rows, for DBP and its selection.
+
+    ``rx_predsp`` is ``[F, 2, M]`` and ``tx_rows`` ``[R, 2, N]`` with ``row_frame [R]``.
+    A single-carrier frame is exactly one row (``tx [2, N]``); an OFDM frame is its
+    rows in order, returned as ``tx [2, S, K]``.
+    """
+    ofdm = isinstance(channel, OfdmChannelConfig)
+    pairs = []
+    for f, rows in enumerate(_rows_by_frame(row_frame, rx_predsp.shape[0])):
+        if not ofdm and rows.size != 1:
+            raise ValueError("single-carrier DBP needs one row per frame")
+        tx = tx_rows[rows]
+        pairs.append((rx_predsp[f], np.moveaxis(tx, 0, 1) if ofdm else tx[0]))
+    return pairs
+
+
+def dbp_rows(
+    rx_predsp: np.ndarray,
+    tx_rows: np.ndarray,
+    row_frame: np.ndarray,
+    channel: ChannelConfig | OfdmChannelConfig,
+    config: DbpConfig,
+    device: str = "cuda",
+) -> np.ndarray:
+    """DBP output in the dataset row layout ``complex128 [R, 2, N]`` (OFDM: N = K).
+
+    Each frame ``f`` is back-propagated once from ``rx_predsp[f]``; single-carrier
+    frames fill their row, OFDM frames their ``S`` rows in order.
+    """
+    out = np.empty(tx_rows.shape, dtype=np.complex128)
+    rows_of = _rows_by_frame(row_frame, rx_predsp.shape[0])
+    pairs = frame_pairs(rx_predsp, tx_rows, row_frame, channel)
+    for (field, tx), rows in zip(pairs, rows_of, strict=True):
+        symbols = dbp_equalize(field, tx, channel, config, device).symbols
+        out[rows] = symbols[None] if symbols.ndim == 2 else np.moveaxis(symbols, 1, 0)
+    return out
+
+
+def _rows_by_frame(row_frame: np.ndarray, n_frames: int) -> list[np.ndarray]:
+    row_frame = np.asarray(row_frame)
+    if not np.all(np.diff(row_frame) >= 0) or set(row_frame.tolist()) != set(range(n_frames)):
+        raise ValueError("row_frame must list frames 0..F-1 in order, one block of rows each")
+    return [np.flatnonzero(row_frame == f) for f in range(n_frames)]
 
 
 @dataclass(frozen=True)
@@ -123,7 +219,7 @@ class DbpSelection:
 
 def select_dbp_parameters(
     frames: Sequence[tuple[np.ndarray, np.ndarray]],
-    channel: ChannelConfig,
+    channel: ChannelConfig | OfdmChannelConfig,
     base: DbpConfig,
     xi_grid: Sequence[float],
     bandwidth_grid: Sequence[float | None] = (None,),
@@ -135,8 +231,9 @@ def select_dbp_parameters(
 
     ``frames`` are ``(rx_predsp, tx_symbols)`` pairs of a training or validation
     split; ``split='test'`` (or any other name) is refused so that held-out data
-    never enters the selection. ``mask`` (bool ``[N]``) restricts the MSE to the
-    evaluation positions.
+    never enters the selection. ``mask`` (bool ``[N]``, or ``[S, K]`` for OFDM
+    frames with ``tx_symbols [2, S, K]``) restricts the MSE to the evaluation
+    positions.
     """
     if split not in SELECTION_SPLITS:
         raise ValueError(

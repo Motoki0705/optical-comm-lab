@@ -1,0 +1,9 @@
+# Tiny OFDM dataset for pipeline tests and smoke runs only (not a research condition).
+name: ofdm_tiny
+channel: ofdm_test_16qam_20gsps_2x100km
+launch_powers_dbm: [0.0, 4.0]
+frames: {train: 2, val: 1, test: 1}
+symbols_per_frame: 3136                        # S x K = 16 x 196
+guard_symbols: 0
+root_seed: 1234
+store_rx_predsp: [val, test]

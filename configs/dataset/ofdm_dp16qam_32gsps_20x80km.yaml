@@ -1,0 +1,11 @@
+# Fixed PDM CO-OFDM dataset on the common link (20 x 80 km, same fibre/EDFA/SSFM as the
+# single-carrier common dataset), 32 GS/s, the subcarrier plan of the LTNE condition.
+# 335 rows x 196 positions per frame, no guard (pad_mode="zero").
+name: ofdm_dp16qam_32gsps_20x80km
+channel: ofdm_dp16qam_32gsps_20x80km
+launch_powers_dbm: [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]  # dual-pol total
+frames: {train: 8, val: 2, test: 4}
+symbols_per_frame: 65660                       # S x K = 335 x 196
+guard_symbols: 0
+root_seed: 20261219
+store_rx_predsp: [val, test]
