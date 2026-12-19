@@ -102,7 +102,7 @@ class Equalizer(nn.Module):
 - 入力窓・Triplet 特徴・区間分割・ブロック処理はモデル側（またはそのモデルの `adapter.py`）で行う。窓の切り出し自体は共通の `data.windowing` が `ContextSpec` に従って行う。
 - **評価位置の統一**: `eval_mask` の全位置を、各モデルが**ちょうど1回**ずつ復元する。単一出力モデルは stride 1、ブロックモデルは `eval_mask` の区間を長さ `out` で敷き詰める（区間長は使用する全ブロック長の公倍数になるよう guard を決める）。欠落・重複・位置ずれ・dataset_id 不一致は `ValueError`。
 - `OpCount` は `real_mults_theoretical`（論文の RMPS 規約）、`real_mults_executed`（実装が実際に行う乗算。例: 密行列を計算後にマスクする場合）、`flops`、`params` を持つ。RMPS = 乗算数 / `out`。
-- 設定は各モデルの `config.py`（dataclass）。`configs/model/<name>.yaml` が既定値。
+- 設定は各モデルの `config.py`（dataclass、入れ子にしない）。モデルはその dataclass の実体を**ちょうど1つ**属性（例 `self.config`）に持ち、`best.pt` から `registry.build_model(name, config)` で再構築できるようにする。`configs/model/<name>.yaml` が既定値。
 
 ## 4. 学習（`optical_comm.training`）
 
@@ -123,7 +123,7 @@ class Equalizer(nn.Module):
 
 `configs/experiment/{paper_reproduction,common_comparison,ablation}/*.yaml` が channel・dataset・model・training・evaluation の設定名を組み合わせる。`runner` は「データ確保 → 学習 → best 固定・再読込 → val/test 評価 → 計算量・速度」を行い、`outputs/<track>/<run_name>/` に次を保存する。
 
-`config.yaml`（解決済み）、`provenance.json`（論文番号・図表・原論文からの変更点・dataset_id・seed・コマンド・git 版・環境・機器）、`train_log.jsonl`、`checkpoints/best.pt`（＋`last.pt` は git 管理外）、`metrics/{val,test}.json`、`complexity.json`、`predictions_sample.npz`（星座図用の小標本）、`figures/`。
+`config.yaml`（解決済み）、`provenance.json`（論文番号・図表・原論文からの変更点・dataset_id・seed・コマンド・git 版・環境・機器）、`train_log.jsonl`、`train_summary.json`（停止理由、学習成立の判定と余裕、best の再読込照合）、`best.pt`（＋`last.pt` と学習率予備試行の重みは git 管理外）、`metrics/{val,test}.json`、`complexity.json`、`predictions_sample.npz`（星座図用の小標本）、`figures/`。
 
 3系統は名前空間で分ける: `paper_reproduction`（原論文条件）、`common_comparison`（共通伝送路・同一データ）、`ablation`（要素別検証・派生実験）。原論文の報告値は `docs/papers/reported_values.csv` に別保存し、実測値と同じ列に混ぜない。
 
