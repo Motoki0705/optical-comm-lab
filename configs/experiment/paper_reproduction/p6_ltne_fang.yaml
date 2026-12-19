@@ -1,0 +1,73 @@
+# Paper 6 (LTNE, Fang et al., SSRN 5525077): 5-channel WDM PDM CO-OFDM, 5 x 100 km.
+# Learned powers declared 2026-12-20 before any paper-condition run (docs/physics §14.6-14.8).
+# P_c = -2 dBm is the rounded DSP-only optimum per channel (both polarizations), our
+# counterpart to the paper's 4 dBm optimum (power definition unspecified). P_c + 4 = +2 dBm
+# probes stronger nonlinearity. Each row holds 196 data subcarriers of one OFDM symbol.
+track: paper_reproduction
+defaults:
+  dataset: ofdm_ltne_16qam_20gsps_5x100km
+  training_overrides: {pad_mode: zero}
+powers: [-6.0, -4.0, -2.0, 0.0, 2.0]
+runs:
+  - name: p6_dsp_only
+    method: dsp_only
+    papers: [6]
+    notes: "OFDM receiver only (CDC, timing, 2x2 estimate from training symbols, pilot phase)."
+  - name: p6_dbp_ideal
+    method: dbp
+    method_options: {steps_per_span: 32, sps: 4, xi: 1.0, label: dbp_32stps_ideal}
+    papers: [6]
+    notes: "DBP back-propagates only the centre channel of the 5-channel WDM signal."
+  - name: p6_dbp_1step_filtered
+    method: dbp
+    method_options:
+      steps_per_span: 1
+      label: dbp_1stps_filtered
+      xi_grid: [0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5]
+      bandwidth_grid_ghz: [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0]
+    papers: [6]
+    notes: "DBP back-propagates only the centre channel of the 5-channel WDM signal."
+  - name: p6_ltne_fang
+    method: learned
+    model_config: ltne_fang
+    powers: [-2.0, 2.0]
+    papers: [6]
+    references: ["SSRN Sec. 3.1, Eqs. 2-14, Table 2"]
+    changes_from_paper: ["WDM without frequency offset, laser phase noise or PMD", "common training protocol instead of Adam 1e-4 / batch 256 / patience 10"]
+  - name: p6_ltne_fang_paper_training
+    method: learned
+    model_config: ltne_fang
+    powers: [-2.0, 2.0]
+    papers: [6]
+    training_overrides: {optimizer: adam, lr_candidates: [1.0e-4], batch_positions: 256, patience: 10}
+    references: ["SSRN Sec. 3.1, Eqs. 2-14, Table 2"]
+    changes_from_paper: ["WDM without frequency offset, laser phase noise or PMD"]
+    notes: "Paper's optimizer settings. Selection and early stopping still use validation MSE. The common wall-time cap is unchanged."
+  - name: p6_transformer_ofdm
+    method: learned
+    model_config: transformer_ofdm
+    powers: [-2.0, 2.0]
+    papers: [6]
+    training_overrides: {batch_positions: 4116}
+    notes: "Standard Transformer with global attention over one OFDM symbol (assumed configuration). 21 x 196 = 4116 positions per update (196 does not divide 4096)."
+  - name: p6_performer_ofdm
+    method: learned
+    model_config: performer
+    model_overrides: {left: 0, out: 196, right: 0, output_mode: symbol}
+    powers: [-2.0, 2.0]
+    papers: [6, 8]
+    training_overrides: {batch_positions: 4116}
+    notes: "Performer over one OFDM symbol (Fig. 4 comparison of paper 6); common performer width, joint polarization."
+  - name: p6_cnn
+    method: learned
+    model_config: cnn
+    powers: [-2.0, 2.0]
+    papers: [6, 3]
+    changes_from_paper: ["our common CNN (Freire) instead of the paper's 3-layer CNN of Table 3"]
+  - name: p6_bilstm
+    method: learned
+    model_config: bilstm
+    powers: [-2.0, 2.0]
+    papers: [6, 2]
+    training_overrides: {micro_batch_positions: 1024}
+    changes_from_paper: ["our common BiLSTM (Freire, 226 per direction, flatten head) instead of the paper's 256-unit Bi-LSTM of Table 4"]
