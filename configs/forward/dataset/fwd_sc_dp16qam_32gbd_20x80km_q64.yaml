@@ -1,0 +1,7 @@
+# Reference counts at 4, 8, 16, 32 and 64 frames (docs/forward/README.md §6).
+# Match the waveform test seeds and keep only the final field, symbols and bits.
+name: fwd_sc_dp16qam_32gbd_20x80km_q64
+channel: sc_dp16qam_32gbd_20x80km
+root_seed: 20261220
+splits:
+  test: {frames: 64, symbols: 65536, powers_dbm: [0.0, 3.0, 6.0], store_spans: false}

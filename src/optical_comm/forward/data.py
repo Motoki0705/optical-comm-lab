@@ -189,8 +189,10 @@ def simulate_teacher_frame(
     n_symbols: int,
     seed: np.random.SeedSequence,
     device: str,
+    *,
+    store_spans: bool = True,
 ) -> dict[str, np.ndarray]:
-    """One frame: ``x``/``y`` ``[S, 2, n]``, ``x_rx`` ``[2, n]``, symbols and bits."""
+    """One frame: optional ``x``/``y`` ``[S, 2, n]``, ``x_rx`` ``[2, n]``, symbols and bits."""
     link = ForwardLink.build(channel, power_dbm, n_symbols, device)
     bits, symbols, x0 = link.launch(seed)
     xs: list[np.ndarray] = []
@@ -200,33 +202,40 @@ def simulate_teacher_frame(
         xs.append(x.cpu().numpy().astype(np.complex64))
         ys.append(y.cpu().numpy().astype(np.complex64))
 
-    x_rx = link.propagate(x0, seed, on_span=record)
-    return {
-        "x": np.stack(xs),
-        "y": np.stack(ys),
-        "x_rx": x_rx.cpu().numpy().astype(np.complex64),
-        "tx_symbols": symbols.astype(np.complex128),
-        "tx_bits": bits,
-    }
+    x_rx = link.propagate(x0, seed, on_span=record if store_spans else None)
+    part: dict[str, np.ndarray] = {}
+    if store_spans:
+        part.update(x=np.stack(xs), y=np.stack(ys))
+    part.update(
+        x_rx=x_rx.cpu().numpy().astype(np.complex64),
+        tx_symbols=symbols.astype(np.complex128),
+        tx_bits=bits,
+    )
+    return part
 
 
 def _simulate_file(
     cfg: ForwardDatasetConfig, channel: ChannelConfig, power: float, split: str, device: str
 ) -> tuple[dict[str, np.ndarray], list[dict[str, Any]], dict[str, Any]]:
     spec = cfg.splits[split]
-    parts: list[dict[str, np.ndarray]] = []
+    arrays: dict[str, np.ndarray] = {}
     frames: list[dict[str, Any]] = []
     started = time.perf_counter()
     for index in range(spec.frames):
         seed = frame_seed(cfg.root_seed, split, power, index)
-        part = simulate_teacher_frame(channel, power, spec.symbols, seed, device)
-        if not all(np.all(np.isfinite(part[k])) for k in ("x", "y", "x_rx")):
+        part = simulate_teacher_frame(
+            channel, power, spec.symbols, seed, device, store_spans=spec.store_spans
+        )
+        if not all(np.all(np.isfinite(part[k])) for k in ("x", "y", "x_rx") if k in part):
             raise ValueError(f"non-finite field in {split} frame {index} at {power} dBm")
         check_labels(part["tx_bits"], part["tx_symbols"])
-        parts.append(part)
+        # Fill the final buffers directly so stacking never doubles the file's memory.
+        if index == 0:
+            arrays = {k: np.empty((spec.frames, *a.shape), dtype=a.dtype) for k, a in part.items()}
+        for name in arrays:
+            arrays[name][index] = part[name]
+        del part
         frames.append({"frame": index, "seed": _seed_record(seed)})
-    names = ARRAYS if spec.store_spans else tuple(n for n in ARRAYS if n not in ("x", "y"))
-    arrays = {name: np.stack([p[name] for p in parts]) for name in names}
     # Cross-check frame 0 against the shared frame simulator (same seed, same device).
     seed0 = frame_seed(cfg.root_seed, split, power, 0)
     reference = simulate_frame(channel, power, spec.symbols, seed0, device=device)
@@ -322,6 +331,7 @@ def generate(
             if path.is_file() and recorded:
                 arrays, _ = read_arrays(path)
                 verify_arrays(arrays, recorded["arrays"], str(path))
+                del arrays
                 log(f"verified {key}")
                 continue
             log(f"generating {key} on {device}")
@@ -337,6 +347,7 @@ def generate(
                 "schema_version": SCHEMA_VERSION,
             }
             write_arrays(path, arrays, attrs)
+            del arrays
             manifest["files"][key] = {
                 "split": split,
                 "power_dbm": power,
