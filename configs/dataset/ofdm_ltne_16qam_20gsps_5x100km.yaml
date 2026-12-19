@@ -4,7 +4,8 @@
 # pad_mode="zero"). Layout and seeding: docs/dataset/README.md; physics: docs/physics/README.md.
 name: ofdm_ltne_16qam_20gsps_5x100km
 channel: ofdm_ltne_16qam_20gsps_5x100km
-launch_powers_dbm: [0.0, 2.0, 4.0, 6.0, 8.0]   # per channel, dual-pol total
+# docs/physics §14.7: round the DSP-only optimum (-1.747 dBm) to the nearest even P_c = -2 dBm.
+launch_powers_dbm: [-6.0, -4.0, -2.0, 0.0, 2.0]  # per channel, dual-pol total
 frames: {train: 8, val: 2, test: 4}
 symbols_per_frame: 65660                       # S x K = 335 x 196 data symbols per polarization
 guard_symbols: 0

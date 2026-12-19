@@ -56,7 +56,7 @@ def test_ofdm_frame_length_and_guard_are_checked(tmp_path):
 
 def test_declared_ofdm_dataset_configs():
     for name, powers in (
-        ("ofdm_ltne_16qam_20gsps_5x100km", [0.0, 2.0, 4.0, 6.0, 8.0]),
+        ("ofdm_ltne_16qam_20gsps_5x100km", [-6.0, -4.0, -2.0, 0.0, 2.0]),
         ("ofdm_dp16qam_32gsps_20x80km", [float(p) for p in range(-3, 8)]),
     ):
         cfg = load_dataset_config(name)
@@ -65,9 +65,20 @@ def test_declared_ofdm_dataset_configs():
         assert cfg.frames == {"train": 8, "val": 2, "test": 4}
         assert cfg.symbols_per_frame == 335 * channel.ofdm.n_data == 65660
         assert cfg.guard_symbols == 0 and cfg.store_rx_predsp == ("val", "test")
-        assert dataset_id_for(cfg, channel).startswith(name + "-")
     tiny = load_dataset_config(TINY)
     assert tiny.symbols_per_frame % load_channel(tiny.channel).ofdm.n_data == 0
+
+
+@pytest.mark.parametrize(
+    "name, expected_hash",
+    [
+        ("ofdm_ltne_16qam_20gsps_5x100km", "46aeddbe910c"),
+        ("ofdm_dp16qam_32gsps_20x80km", "848e685329cb"),
+    ],
+)
+def test_ofdm_dataset_ids(name, expected_hash):
+    cfg = load_dataset_config(name)
+    assert dataset_id_for(cfg, load_channel(cfg.channel)) == f"{name}-{expected_hash}"
 
 
 def test_ofdm_rows_keep_frame_order():

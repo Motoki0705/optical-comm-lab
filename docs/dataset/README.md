@@ -94,6 +94,8 @@ split = load_split(dataset_id, power_dbm, "val", load_rx_predsp=False, verify=Tr
 | 名前 | 用途 | 内容 |
 | --- | --- | --- |
 | `sc_dp16qam_32gbd_20x80km` | 共通比較・要素別検証 | −3〜+7 dBm（1 dB 刻み 11点）、フレーム数 train 8 / val 2 / test 4、65536 シンボル/フレーム、guard 1024、root seed 20261219、`rx_predsp` は val/test |
+| `ofdm_ltne_16qam_20gsps_5x100km` | LTNE 論文条件（5 チャネル WDM の中心） | **未生成**。設定から求めた ID は `ofdm_ltne_16qam_20gsps_5x100km-46aeddbe910c`。チャネルあたり −6、−4、−2、0、+2 dBm（[物理モデル §14.7〜14.8](../physics/README.md)）、各電力で train 8 / val 2 / test 4 フレーム |
+| `ofdm_dp16qam_32gsps_20x80km` | OFDM 共通リンク（単一チャネル） | **生成済み**。`ofdm_dp16qam_32gsps_20x80km-848e685329cb`。−3〜+7 dBm（1 dB 刻み 11点）、各電力で train 8 / val 2 / test 4 フレーム |
 | `tiny` | テスト・動作確認のみ | 3スパンの試験用伝送路、0 / +3 dBm、2/1/1 フレーム × 4096 シンボル |
 
 共通データの規模: 評価位置は電力あたり train 507904、val 126976、test 253952 位置（各位置2偏波）。HDF5 は電力あたり約 65 MB（`tx` を complex128 で保存、`rx_predsp` を含む）、11電力で約 0.7 GB です。
