@@ -1,0 +1,10 @@
+name: ssfm_fno
+model: ssfm_fno
+config: {fdd: true, layers: 4, width: 16, block: 512, pad: 64}
+changes_from_paper:
+  - "T. Zhang et al. 2025, JLT 43, 3592, abstract. Shi et al. 2025 invited review Fig. 10 places simplified SSFM before FNO and ASE after it."
+  - "Single carrier, 32 GBd, shared 80 km span model with fixed normalization and FDD targets."
+assumptions:
+  - "One coarse symmetric step. Undo dispersion by merging its final half step with the inverse span. Add a zero-initialized FNO correction in these coordinates."
+  - "Same FNO as the pure operator. Retain DC through 0.55 Rs, nearest training frequency per bin. Width, depth, mode rule and residual output are unconfirmed."
+  - "One architecture, only the three common learning rates compete. Loss on central 512 of each cyclic 64+512+64 crop. Validate and propagate whole frames."

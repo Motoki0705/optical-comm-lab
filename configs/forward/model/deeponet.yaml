@@ -1,0 +1,10 @@
+name: deeponet
+model: deeponet
+config: {fdd: false, layers: 5, trunk_width: 256}
+windows: [13, 25]
+changes_from_paper:
+  - "X. Zhang et al. 2023 via Wang et al. 2025 §3.7 Fig. 9(b), single-carrier unstacked branch. Shared 80 km span pairs."
+  - "Shi et al. comparison Table VI (wide.txt:835-840,496-498) gives branch 13200 to 80 and trunk 2 to 20. Here inputs are 16 times the window length and (t,z), outputs 16 and 4."
+assumptions:
+  - "Table VI lists five hidden sizes but says four layers. Use all five sizes, halving branch width each time with floor 16. Trunk width 256. GELU hidden layers."
+  - "Use t=j/4 for j=0..3 and z=1 in span units. Dot each of four branch vectors with each trunk basis vector. Precompute fixed trunk queries before inference."

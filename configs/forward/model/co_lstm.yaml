@@ -1,0 +1,10 @@
+name: co_lstm
+model: co_lstm
+config: {fdd: true, layers: 2, hidden: 80, block: 512}
+windows: [5, 13]
+changes_from_paper:
+  - "Zheng et al. 2024, OL 49, 1848, abstract and Table 1. Retain two layers. Use 4 instead of 8 sps, three powers and common per-span FDD targets."
+  - "Left/right scans per Wang et al. §5.1 (review.txt:989-994). Single-output training and state reuse per Shi et al. OL 50, p. 2287 and wide.txt:350-355,1093-1096."
+assumptions:
+  - "Two independent two-layer unidirectional LSTMs, hidden size 80. Both include the central symbol. Concatenate final states and apply one linear head. Adapt the equalization algorithm of arXiv:2108.10212 Fig. 1(d,e) to propagation."
+  - "Train on one output. For validation and inference reset states per block, scan m+512 steps in each direction, reusing longer contexts for the 512 outputs. Block length and width unconfirmed."

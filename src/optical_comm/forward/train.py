@@ -29,8 +29,10 @@ from optical_comm.forward.models.base import (
     SpanSurrogate,
     cyclic_windows,
     field_to_steps,
+    steps_to_field,
 )
 from optical_comm.forward.models.bilstm import Seq2SeqSpan
+from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.surrogate import chain_count, predict_steps, surrogate_factory, to_target
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 from optical_comm.training.schedulers import WarmupCosine
@@ -45,8 +47,19 @@ class ModelSpec:
     pads: Sequence[int] = ()
     changes_from_paper: Sequence[str] = ()
     assumptions: Sequence[str] = ()
+    steps: Sequence[int] = ()
 
     def candidates(self) -> list[dict[str, Any]]:
+        if self.model == "learned_ssfm":
+            if self.pads or self.windows or not self.steps or min(self.steps) < 1:
+                raise ValueError("Learned SSFM needs positive step counts")
+            return [dict(self.config, steps=k) for k in self.steps]
+        if self.steps:
+            raise ValueError("step candidates are only for Learned SSFM")
+        if self.model in ("fno", "kno", "ssfm_fno"):
+            if self.windows or self.pads:
+                raise ValueError("full-frame operators have a fixed training crop")
+            return [dict(self.config)]
         if self.model == "seq2seq":
             if self.windows or not self.pads or min(self.pads) < 0:
                 raise ValueError("Seq2Seq needs non-negative padding candidates")
@@ -221,9 +234,23 @@ def load_best(path: Path, device: str = "cpu") -> tuple[SpanSurrogate, dict[str,
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     model = build_model(checkpoint["model"], checkpoint["config"], checkpoint["sps"]).to(device)
     model.load_state_dict(checkpoint.pop("state_dict"))
-    if asdict(model.context()) != checkpoint["context"]:
+    model.eval()
+    if asdict(_inference_context(model, checkpoint["context"]["out"])) != checkpoint["context"]:
         raise ValueError("checkpoint inference context mismatch")
-    return model.eval(), checkpoint
+    return model, checkpoint
+
+
+def _inference_context(model: SpanSurrogate, symbols: int) -> SpanContext:
+    return SpanContext(0, symbols, 0) if model.kind == "field" else model.context()
+
+
+def _training_output(model: SpanSurrogate, x: Tensor, ctx: SpanContext) -> Tensor:
+    if model.kind == "window":
+        return model(x)
+    # Every row has its own FFT period, including both margins. Only the
+    # central block counts towards the output budget and contributes to MSE.
+    predicted = model(steps_to_field(x, model.sps))
+    return field_to_steps(predicted, model.sps)[:, ctx.left : ctx.left + ctx.out]
 
 
 @dataclass
@@ -254,7 +281,7 @@ class _Trainer:
             "config": asdict(model.config),
             "sps": model.sps,
             "scale": self.cfg.scale,
-            "context": asdict(model.context()),
+            "context": asdict(_inference_context(model, self.val.inputs.shape[1])),
             "stage": stage,
             "updates": self.summary["updates"],
             "learning_rate": rate,
@@ -305,7 +332,7 @@ class _Trainer:
             optimizer.param_groups[0]["lr"] = lr
             x, target = self.train.sample(ctx, cfg.batch_positions, generator)
             optimizer.zero_grad(set_to_none=True)
-            loss = nn.functional.mse_loss(model(x), target)
+            loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
             loss.backward()
             norm = nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
             if not math.isfinite(float(norm)):
@@ -338,7 +365,7 @@ class _Trainer:
                     "main_updates": self.summary["updates"],
                     "lr": lr,
                     "loss": float(loss.detach()),
-                    "validation_block": model.context().out,
+                    "validation_block": _inference_context(model, self.val.inputs.shape[1]).out,
                 }
             )
             if "stop_reason" in record:
@@ -483,6 +510,9 @@ def run_training(
             manifest = read_manifest((dataset_root or default_dataset_root()) / dataset_id)
             channel = load_channel_config(manifest["config"]["channel"])
             summary["sps"] = channel.signal.sps_sim
+            if spec.model in ("learned_ssfm", "ssfm_fno"):
+                params = span_parameters(channel, cfg.scale)
+                spec = replace(spec, config=dict(spec.config, physics=params))
             train, val = (
                 load_examples(
                     dataset_id,
