@@ -11,6 +11,8 @@ Examples::
 
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -24,10 +26,15 @@ def generate(
     dataset: Annotated[str, typer.Argument(help="configs/dataset/<name>.yaml or a path")],
     device: str = "cuda",
 ) -> None:
-    """Propagate once per power/split/frame and store (or hash-verify) the dataset."""
-    from optical_comm.data.generation import generate_dataset, load_dataset_config
+    """Propagate once per power/split/frame and store (or hash-verify) the dataset.
 
-    handle = generate_dataset(load_dataset_config(dataset), device=device)
+    Holds the shared GPU lock (outputs/.gpu.lock) for the whole dataset.
+    """
+    from optical_comm.data.generation import generate_dataset, load_dataset_config
+    from optical_comm.experiments.runner import gpu_lock
+
+    with gpu_lock():
+        handle = generate_dataset(load_dataset_config(dataset), device=device)
     typer.echo(f"{handle.dataset_id} -> {handle.path}")
 
 
@@ -97,6 +104,20 @@ def recheck(experiment: Path, only: list[str] | None = None, device: str = "auto
 
 
 @app.command()
+def rebenchmark(
+    experiments: list[Path],
+    only: Annotated[list[str] | None, typer.Option(help="run name or method name")] = None,
+    device: str = "auto",
+) -> None:
+    """Re-measure inference speed of finished runs one at a time (idle-GPU pass)."""
+    from optical_comm.experiments.benchmarking import rebenchmark_run
+
+    for spec in [s for e in experiments for s in _select(e, only)]:
+        record = rebenchmark_run(spec, device=device)
+        typer.echo({k: record.get(k) for k in ("run", "measured", "gpu_before", "reason")})
+
+
+@app.command()
 def compare(out: Path = Path("reports/nlc-rebuild-20261219/tables/comparison.csv")) -> None:
     """Collect every run into one comparison table with ΔQ against dsp_only."""
     from optical_comm.evaluation.comparison import collect, export_csv
@@ -106,6 +127,30 @@ def compare(out: Path = Path("reports/nlc-rebuild-20261219/tables/comparison.csv
     expected = [f"{s.track}/{s.name}" for s in expected_runs()]
     table = collect(outputs_root(), expected_runs=expected)
     typer.echo(export_csv(table, out))
+
+
+@app.command()
+def report(
+    out: Path = Path("reports/nlc-rebuild-20261219"),
+    constellation_run: Annotated[
+        list[str] | None, typer.Option(help="extra track/run constellation panel")
+    ] = None,
+) -> None:
+    """Build every report table and figure from the saved run outputs only."""
+    from optical_comm.experiments.spec import outputs_root
+    from optical_comm.experiments.tracking import experiment_files
+    from optical_comm.reporting import build_report
+
+    summary = build_report(
+        outputs_root(),
+        out,
+        experiment_files(),
+        constellation_runs=tuple(constellation_run or ()),
+        command=" ".join(["nlc", *sys.argv[1:]]),
+    )
+    typer.echo(json.dumps({k: summary[k] for k in ("n_expected", "status_counts")}, indent=1))
+    for name, reason in summary.get("skipped", {}).items():
+        typer.echo(f"skipped {name}: {reason}")
 
 
 if __name__ == "__main__":

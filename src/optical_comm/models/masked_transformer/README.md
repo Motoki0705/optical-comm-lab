@@ -32,8 +32,8 @@ RMPS は DP 時刻あたりで、1偏波シンボルあたりはその半分で�
 | ファイル | params | RMPS 理論 / 実行 | 先読み |
 | --- | ---: | ---: | ---: |
 | `masked_transformer.yaml`（共通条件 + ρ = 2.6、ℓ = 128、密度 0.3464） | 69,572 | 187,093 / 280,832 | 64 |
-| `masked_transformer_hamgini_t6.yaml`（Table VI、b = 128、ρ = 2.6、密度 0.3606） | 54,774 | 412,074 / 684,392 | 96 |
-| `masked_transformer_hamgini_t6_nomask.yaml` | 54,774 | 684,392 / 684,392 | 96 |
+| `masked_transformer_hamgini_t6.yaml`（Table VI、b = 128、ρ = 2.6、密度 0.3606、3層） | 79,990 | 610,536 / 1,019,012 | 96 |
+| `masked_transformer_hamgini_t6_nomask.yaml`（3層） | 79,990 | 1,019,012 / 1,019,012 | 96 |
 
 ### Table VI 構成（論文の値と仮定）
 
