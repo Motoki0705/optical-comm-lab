@@ -1,0 +1,10 @@
+name: seq2seq_fdd
+model: seq2seq
+config: {fdd: true, layers: 3, hidden: 80, block: 512}
+pads: [2, 6]
+changes_from_paper:
+  - "Shi et al. 2025 OL 50, 2286 used input 80, hidden 240, k=20 then 600."
+  - "Here 16 input features, hidden 80 (comparison Table VI), k=16 then 512, §4 padding."
+assumptions:
+  - "Same padding in both stages, a shared linear head on the central k steps."
+  - "Transfer from stage 1 best. Fresh Adam and cosine from 0.1 times the selected LR."

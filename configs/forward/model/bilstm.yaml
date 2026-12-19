@@ -1,0 +1,9 @@
+name: bilstm
+model: bilstm
+config: {fdd: false, layers: 3, hidden: 80}
+windows: [13, 25]
+changes_from_paper:
+  - "Shi et al. Table VI distributed BiLSTM, adapted to one carrier (16 features) and §4 windows."
+  - "Span-wise DP complex fields here. Wang et al. 2020 used a whole-link direct-detection model."
+assumptions:
+  - "Concatenate all steps and apply one linear head as in the FDD-BiLSTM."

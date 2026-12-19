@@ -1,0 +1,18 @@
+# Fixed protocol in docs/forward/README.md §5. Adam and normalized MSE.
+seed: 0
+powers_dbm: [0.0, 3.0, 6.0]
+scale_powers_mw: [1.0, 2.0, 4.0]  # nominal values for the common scale only
+batch_positions: 4096
+learning_rates: [3.0e-3, 1.0e-3, 3.0e-4]
+candidate_updates: 2000
+max_updates: 40000
+time_limit_s: 2700
+validation_interval: 1000
+patience: 8
+grad_clip: 1.0
+warmup_fraction: 0.05  # assumption, candidates and main stage 1
+# Seq2Seq only. The model's block sets k for stage 2, validation and inference.
+initial_block: 16
+transfer_fraction: 0.045
+transfer_min_updates: 500
+transfer_lr_ratio: 0.1  # assumption, stage 2 cosine without warm-up

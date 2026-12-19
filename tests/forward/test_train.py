@@ -1,0 +1,260 @@
+"""CPU integration tests using only temporary teacher files and output trees."""
+
+import json
+import math
+from dataclasses import asdict, replace
+
+import pytest
+import torch
+
+from optical_comm.forward import data, train
+from optical_comm.forward.evaluate import one_step_errors
+from optical_comm.forward.link import ForwardLink
+from optical_comm.forward.models import build_model
+from optical_comm.forward.models.base import SpanContext, SpanSurrogate
+from optical_comm.forward.surrogate import surrogate_factory
+from optical_comm.simulation.config import load_channel_config
+
+NAMES = ("bilstm", "fdd_bilstm", "transformer", "fdd_transformer", "seq2seq_fdd")
+COMMON = train.load_training_config()
+POWERS = tuple(COMMON.powers_dbm)
+TINY = replace(
+    COMMON,
+    batch_positions=512,
+    candidate_updates=2,
+    max_updates=24,
+    validation_interval=8,
+    initial_block=4,
+    transfer_min_updates=4,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def single_thread():
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(previous)
+
+
+@pytest.fixture(scope="module")
+def teachers(tmp_path_factory):
+    root = tmp_path_factory.mktemp("teachers")
+    cfg = replace(
+        data.load_forward_dataset_config("tiny"),
+        splits={
+            "train": data.SplitSpec(2, 1024, POWERS),
+            "val": data.SplitSpec(1, 1024, POWERS),
+            "test": data.SplitSpec(1, 4096, POWERS),
+        },
+    )
+    dataset_id = data.generate(cfg, root=root, device="cpu", log=lambda _: None)
+    return root, dataset_id, load_channel_config(cfg.channel)
+
+
+def small_spec(name):
+    spec = train.load_model_spec(name)
+    config = dict(spec.config, layers=1)
+    if spec.model == "transformer":
+        config.update(width=8, heads=2, ffn=16)
+    else:
+        config.update(hidden=8)
+    if spec.model == "seq2seq":
+        config.update(block=32)
+    return replace(spec, config=config)
+
+
+def test_fixed_settings():
+    assert COMMON.scale == pytest.approx(math.sqrt(0.007 / 6))
+    assert POWERS == (0, 3, 6) and COMMON.batch_positions == 4096
+    assert COMMON.learning_rates == [0.003, 0.001, 0.0003]
+    assert COMMON.candidate_updates == 2000 and COMMON.max_updates == 40000
+    assert COMMON.time_limit_s == 2700 and COMMON.initial_block == 16
+    first = COMMON.first_stage_budget()
+    assert first + COMMON.transfer_updates(first) <= 40000
+    assert first + 1 + COMMON.transfer_updates(first + 1) > 40000
+    assert COMMON.transfer_updates(20000) == 900 and COMMON.transfer_updates(5000) == 500
+    for name in NAMES:
+        spec = train.load_model_spec(name)
+        models = [build_model(spec.model, c, 4) for c in spec.candidates()]
+        lengths = [m.context().length for m in models]
+        if spec.model == "seq2seq":
+            assert lengths == [516, 524] and all(m.context().out == 512 for m in models)
+        else:
+            assert lengths == ([5, 13] if name.startswith("fdd") else [13, 25])
+        assert all(m.config.layers == 3 and m.fdd == ("fdd" in name) for m in models)
+
+
+def test_seeded_sampling_keeps_central_targets_aligned():
+    seq = torch.arange(48).reshape(6, 8, 1)
+    examples = train.Examples(seq, seq + 100, POWERS)
+    ctx = SpanContext(1, 4, 1)
+    x, y = examples.sample(ctx, 512, torch.Generator().manual_seed(7))
+    assert torch.equal(x, examples.sample(ctx, 512, torch.Generator().manual_seed(7))[0])
+    assert torch.equal(y, x[:, 1:-1] + 100)
+    assert torch.equal((x // 8)[:, :1].expand_as(x), x // 8)
+    assert x[:, 1, 0].unique().numel() > 36
+    with pytest.raises(ValueError, match="divisible"):
+        examples.sample(ctx, 7, torch.Generator())
+
+
+def test_validation_aggregates_energy_before_averaging_logs():
+    class Identity(SpanSurrogate):
+        def context(self):
+            return SpanContext(0, 1, 0)
+
+        def forward(self, x):
+            return x
+
+    targets = torch.tensor([1, 3, 1, 2, 2, 2], dtype=torch.float32).view(6, 1, 1)
+    errors = torch.tensor([1, 0, 2, 0, 1, 1], dtype=torch.float32).view(6, 1, 1)
+    val = train.Examples(targets + errors, targets, POWERS)
+    result = train.validate(Identity(None, 1), val, 4)
+    assert list(result["nmse"].values()) == pytest.approx([0.1, 0.8, 0.25])
+    assert result["score"] == pytest.approx(math.log10(0.1 * 0.8 * 0.25) / 3)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatch, name):
+    root, dataset_id, channel = teachers
+    loaded = []
+    load_split = data.load_span_split
+
+    def observe(dataset_id, power, split, **kwargs):
+        loaded.append((power, split))
+        return load_split(dataset_id, power, split, **kwargs)
+
+    monkeypatch.setattr(data, "load_span_split", observe)
+    spec = small_spec(name)
+    summary = train.run_training(
+        spec,
+        TINY,
+        dataset_id,
+        device="cpu",
+        root=tmp_path,
+        dataset_root=root,
+    )
+    assert loaded == [(p, split) for split in ("train", "val") for p in POWERS]
+    out = tmp_path / "common" / name
+    assert summary["exception"] is None
+    assert summary["updates"] == 24 and summary["stop_reason"] == "max_updates"
+    assert summary["epochs"] == pytest.approx(24 * 512 / (3 * 2 * 3 * 1024))
+    assert summary["possibly_unconverged"] and summary["wall_time_s"] > 0
+    assert len(summary["candidates"]) == 6
+    assert summary["selected"] == min(summary["candidates"], key=lambda c: c["validation"]["score"])
+    assert summary["reload_check"]["matched"]
+    assert summary["reload_check"]["validation"] == summary["best"]["validation"]
+    assert json.loads((out / "train_summary.json").read_text())["best"] == summary["best"]
+    logs = [json.loads(row) for row in (out / "train_log.jsonl").read_text().splitlines()]
+    scores = [row["validation"]["score"] for row in logs if row["stage"] != "candidate"]
+    assert min(scores) == summary["best"]["validation"]["score"]
+    assert (out / "last.pt").is_file() and not list((out / "tmp").glob("*.pt"))
+    model, info = train.load_best(out / "best.pt")
+    assert info == summary["best"] and not model.training
+    if name == "seq2seq_fdd":
+        first, second = summary["stages"]
+        assert [(s["block"], s["updates"]) for s in (first, second)] == [(4, 20), (32, 4)]
+        assert second["learning_rate"] == pytest.approx(first["learning_rate"] / 10)
+        assert all(row["validation_block"] == 32 for row in logs)
+        assert model.context().out == 32
+
+    # Check against physical fields using the independent F3 error accumulator.
+    split = load_split(dataset_id, 3.0, "val", root=root)
+    link = ForwardLink.build(channel, 3.0, split.n_symbols, "cpu")
+    factory = surrogate_factory(model, info["scale"])
+    errors = one_step_errors(factory, split, link)
+    physical = sum(s["sum_sq_error"] for s in errors) / sum(s["sum_sq_signal"] for s in errors)
+    assert physical == pytest.approx(info["validation"]["nmse"]["3.0"], rel=1e-6)
+
+
+def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatch):
+    root, dataset_id, _ = teachers
+    qcfg = replace(
+        data.load_forward_dataset_config("tiny"),
+        splits={"test": data.SplitSpec(1, 4096, POWERS, store_spans=False)},
+    )
+    q_id = data.generate(qcfg, root=root, device="cpu", log=lambda _: None)
+    spec = small_spec("seq2seq_fdd")
+    model_path = tmp_path / "seq2seq.yaml"
+    training_path = tmp_path / "training.yaml"
+    model_path.write_text(json.dumps(asdict(spec)))
+    training_path.write_text(json.dumps(asdict(TINY)))
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(root))
+    monkeypatch.setattr(train.runner, "outputs_root", lambda: tmp_path)
+    train.main(
+        [
+            "--config",
+            str(model_path),
+            "--training",
+            str(training_path),
+            "--dataset",
+            dataset_id,
+            "--device",
+            "cpu",
+            "--track",
+            "common",
+            "--evaluate",
+            "--q-dataset",
+            q_id,
+            "--no-timing",
+        ]
+    )
+    out = tmp_path / "common" / spec.name
+    summary = json.loads((out / "train_summary.json").read_text())
+    assert summary["reload_check"]["matched"]
+    for power in POWERS:
+        path = out / data.power_dir(power) / "metrics.json"
+        metrics = json.loads(path.read_text())
+        assert metrics["transmission_frames"]["dataset_id"] == q_id
+        assert metrics["provenance"]["validation"] == summary["best"]["validation"]
+        assert metrics["complexity"]["windows_per_span"] == 4096 // 32
+        assert len(metrics["chained"]) == 3 and "dbp" in metrics["transmission"]
+
+
+@pytest.mark.parametrize("stop", ["early_stopping", "time_limit"])
+def test_stopping_before_update_cap(teachers, tmp_path, monkeypatch, stop):
+    root, dataset_id, _ = teachers
+    cfg = replace(
+        TINY,
+        learning_rates=(1e-3,),
+        candidate_updates=1,
+        validation_interval=2,
+        patience=2,
+        time_limit_s=1e-9 if stop == "time_limit" else 60,
+    )
+
+    def constant_validation(model, val, batch_positions):
+        model.eval()
+        return {"score": 0.0, "nmse": {str(p): 1.0 for p in val.powers}}
+
+    monkeypatch.setattr(train, "validate", constant_validation)
+    summary = train.run_training(
+        small_spec("fdd_bilstm"), cfg, dataset_id, device="cpu", root=tmp_path, dataset_root=root
+    )
+    assert summary["stop_reason"] == stop
+    assert summary["updates"] == (1 if stop == "time_limit" else 6)
+    assert summary["best"]["updates"] == (1 if stop == "time_limit" else 2)
+    assert summary["possibly_unconverged"] == (stop == "time_limit")
+
+
+def test_reload_mismatch_prevents_test_and_records_error(teachers, tmp_path, monkeypatch):
+    root, dataset_id, _ = teachers
+    cfg = replace(TINY, learning_rates=(1e-3,), candidate_updates=1, max_updates=1)
+    spec = small_spec("fdd_bilstm")
+    load = train.load_best
+
+    def corrupted(path, device):
+        model, info = load(path, device)
+        with torch.no_grad():
+            model.head.bias.add_(10.0)
+        return model, info
+
+    monkeypatch.setattr(train, "load_best", corrupted)
+    monkeypatch.setattr(train.runner, "evaluate_method", lambda *a, **kw: pytest.fail("test leak"))
+    with pytest.raises(RuntimeError, match="reloaded best"):
+        train.run_training(
+            spec, cfg, dataset_id, device="cpu", root=tmp_path, dataset_root=root, evaluate=True
+        )
+    summary = json.loads((tmp_path / "common" / spec.name / "train_summary.json").read_text())
+    assert not summary["reload_check"]["matched"]
+    assert "reloaded best" in summary["exception"]

@@ -211,9 +211,12 @@ def symbol_metrics(
 
 
 def paired_difference(model: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any]:
-    """``Q_model − Q_ref`` and ``SNR_model − SNR_ref``; undefined when either Q is a bound."""
+    """Paired differences. Q can be a lower bound or undefined (BER >= 0.5)."""
     bound = bool(model["q_is_lower_bound"] or reference["q_is_lower_bound"])
-    dq = None if bound else float(model["q_db"] - reference["q_db"])
+    status = "zero_errors_lower_bound" if bound else "measured"
+    if model["q_db"] is None or reference["q_db"] is None:
+        status = "undefined_q"
+    dq = float(model["q_db"] - reference["q_db"]) if status == "measured" else None
     ds = (
         None
         if model["snr_db"] is None or reference["snr_db"] is None
@@ -222,7 +225,7 @@ def paired_difference(model: dict[str, Any], reference: dict[str, Any]) -> dict[
     return {
         "delta_q_db": dq,
         "abs_delta_q_db": None if dq is None else abs(dq),
-        "delta_q_status": "zero_errors_lower_bound" if bound else "measured",
+        "delta_q_status": status,
         "delta_snr_db": ds,
     }
 

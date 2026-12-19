@@ -1,0 +1,9 @@
+name: transformer
+model: transformer
+config: {fdd: false, layers: 3, width: 80, ffn: 320, heads: 4, norm_first: false}
+windows: [13, 25]
+changes_from_paper:
+  - "Shi et al. Table VI distributed Transformer, adapted to one carrier (16 features) and §4 windows."
+assumptions:
+  - "Four heads, fixed sinusoidal positions after embedding, post-norm, ReLU, dropout 0."
+  - "Encoder only. Concatenate all steps and apply one linear head."
