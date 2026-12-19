@@ -233,8 +233,9 @@ KNOWN_EXCEPTIONS: dict[str, tuple[str, frozenset[str]]] = {
         frozenset({"micro_batch_positions"}),
     ),
     "ltne_sc_derived": (
-        "context +-14 symbols (LTNE window 29); derived method, not the original LTNE",
-        frozenset({"context"}),
+        "context +-14 symbols (LTNE window 29); polarization swap (LTNE takes one "
+        "polarization's I/Q); derived method, not the original LTNE",
+        frozenset({"context", "polarization"}),
     ),
 }
 

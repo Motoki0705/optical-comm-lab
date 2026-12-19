@@ -228,9 +228,9 @@ def test_training_conditions_flag_protocol_deviations(report):
     check = dict(zip(table["run"], table["protocol_check"], strict=True))
     assert check["common_comparison/mlp__p+3.0dBm"] == "ok"
     assert check["common_comparison/bilstm__p+3.0dBm"] == "declared exception only"
-    ltne = check["common_comparison/ltne_sc_derived__p+3.0dBm"]
-    assert ltne.startswith("UNDECLARED") and "polarization swap" in ltne
-    assert any("ltne_sc_derived" in w for w in result["warnings"])
+    # context +-14 and the polarization swap are both declared in the protocol exceptions
+    assert check["common_comparison/ltne_sc_derived__p+3.0dBm"] == "declared exception only"
+    assert not any("ltne_sc_derived" in w and "UNDECLARED" in w for w in result["warnings"])
     mlp = _row(table, "common_comparison/mlp__p+3.0dBm")
     assert mlp["epochs_completed"] == 3 and mlp["optimizer_steps"] == 372
     assert mlp["same_dataset_as_dsp"] and mlp["same_test_bits_as_dsp"]
@@ -319,3 +319,19 @@ def test_performer_scaling_figure_from_saved_rows(tmp_path):
     ]
     path = performer_scaling(rows, tmp_path / "scaling.png")
     assert path.stat().st_size > 10_000
+
+
+def test_undeclared_deviation_is_flagged(tree, monkeypatch):
+    """A swap that the protocol does not declare for the run is reported as UNDECLARED."""
+    from optical_comm.reporting import focus
+    from optical_comm.reporting.records import load_records
+    from optical_comm.reporting.tables import References
+
+    records = load_records(tree["root"], tree["files"])
+    exceptions = dict(focus.KNOWN_EXCEPTIONS)
+    exceptions["ltne_sc_derived"] = ("context only", frozenset({"context"}))
+    monkeypatch.setattr(focus, "KNOWN_EXCEPTIONS", exceptions)
+    table = focus.training_conditions(records, References(records))
+    check = dict(zip(table["run"], table["protocol_check"], strict=True))
+    ltne = check["common_comparison/ltne_sc_derived__p+3.0dBm"]
+    assert ltne.startswith("UNDECLARED") and "polarization swap" in ltne
