@@ -47,9 +47,10 @@ paper,source,condition,method,metric,value,unit,note
 5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 masked,Q,8.73,dB,
 5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 unmasked,RMPS,2039000,real mult/symbol,
 5,Table VI,16QAM 32 GBd 40x80 km 2 dBm,b=16 masked,RMPS,1216000,real mult/symbol,
-6,user summary (papers.md),WDM PDM CO-OFDM,LTNE vs standard Transformer,inference speed-up,10,x,not verified in the source (inaccessible)
-6,user summary (papers.md),WDM PDM CO-OFDM,LTNE vs standard Transformer,parameter reduction,55.6,%,not verified in the source (inaccessible)
+6,Abstract (published version; via supplementary check),WDM PDM CO-OFDM,LTNE vs standard Transformer,inference speed-up,10,x,SSRN preprint abstract reports 2.5x; full text not obtained
+6,Abstract (published version; via supplementary check),WDM PDM CO-OFDM,LTNE vs standard Transformer,parameter reduction,55.6,%,full text not obtained
 7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,delta_Q,0.84,dB,+-0.04
 7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs BiLSTM,delta_Q,0.62,dB,+-0.05
 7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,parameter reduction,45.9,%,
 7,Abstract,100 GBd DP-16QAM 5x100 km,NLEformer vs conventional Transformer,FLOPs per symbol reduction,45.8,%,
+6,Abstract (published version; via supplementary check),50 GHz spacing 500 km linewidth 500 kHz,LTNE,BER,3.8e-3,,upper bound (BER below this value)

@@ -1,0 +1,125 @@
+"""End-to-end runner checks on the tiny physical test dataset (CPU)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+import torch
+import yaml
+
+from optical_comm.experiments.runner import run
+from optical_comm.experiments.spec import load_experiment
+from optical_comm.experiments.tracking import write_progress
+from optical_comm.experiments.verification import recheck_run
+from optical_comm.models.base import ContextSpec, Equalizer, OpCount
+from optical_comm.models.registry import register_model
+
+
+@dataclass(frozen=True)
+class _RunnerToyConfig:
+    half: int = 3
+    hidden: int = 8
+
+
+@register_model("_runner_toy", _RunnerToyConfig)
+class _RunnerToy(Equalizer):
+    output_mode = "distortion"
+
+    def __init__(self, config: _RunnerToyConfig) -> None:
+        super().__init__()
+        self.config = config
+        width = (2 * config.half + 1) * 4
+        self.net = torch.nn.Sequential(
+            torch.nn.Flatten(), torch.nn.Linear(width, config.hidden), torch.nn.Tanh(),
+            torch.nn.Linear(config.hidden, 4),
+        )  # fmt: skip
+
+    def context_spec(self) -> ContextSpec:
+        return ContextSpec(self.config.half, 1, self.config.half)
+
+    def forward_raw(self, x: torch.Tensor) -> torch.Tensor:
+        return self.net(x).unsqueeze(1)
+
+    def op_count(self) -> OpCount:
+        width = (2 * self.config.half + 1) * 4
+        mults = width * self.config.hidden + self.config.hidden * 4
+        return OpCount(mults, mults, 2 * mults, self.num_parameters(), 1)
+
+
+@pytest.fixture()
+def roots(tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "datasets"))
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
+    return tmp_path
+
+
+def _experiment(tmp_path) -> list:
+    model_file = tmp_path / "toy.yaml"
+    model_file.write_text(yaml.safe_dump({"model": "_runner_toy", "config": {"half": 3}}))
+    exp = {
+        "track": "common_comparison",
+        "defaults": {
+            "dataset": "tiny",
+            "training_overrides": {
+                "max_epochs": 2,
+                "lr_selection_epochs": 1,
+                "lr_candidates": [3e-3, 1e-3],
+                "batch_positions": 512,
+                "max_wall_time_s": 120,
+            },
+        },  # fmt: skip
+        "powers": [3.0],
+        "runs": [
+            {"name": "dsp_only", "method": "dsp_only"},
+            {"name": "linear", "method": "linear", "method_options": {"taps": 5}},
+            {
+                "name": "dbp",
+                "method": "dbp",
+                "method_options": {"steps_per_span": 2, "xi_grid": [0.5, 1.0]},
+            },
+            {"name": "toy", "method": "learned", "model_config": str(model_file), "papers": [2]},
+        ],
+    }
+    path = tmp_path / "exp.yaml"
+    path.write_text(yaml.safe_dump(exp))
+    return load_experiment(path)
+
+
+@pytest.mark.slow
+def test_runner_executes_all_methods_and_rechecks(roots):
+    specs = _experiment(roots)
+    assert [s.name for s in specs] == [
+        "dsp_only__p+3.0dBm", "linear__p+3.0dBm", "dbp__p+3.0dBm", "toy__p+3.0dBm",
+    ]  # fmt: skip
+    for spec in specs:
+        record = run(spec, device="cpu")
+        assert record["status"] == "complete"
+        d = spec.run_dir
+        for name in ("config.yaml", "provenance.json", "metrics/val.json", "metrics/test.json",
+                     "complexity.json", "predictions_sample.npz"):  # fmt: skip
+            assert (d / name).is_file(), name
+        test = json.loads((d / "metrics" / "test.json").read_text())
+        assert test["split"] == "test" and test["ber"]["total"]["bits"] > 0
+    toy = specs[-1]
+    summary = json.loads((toy.run_dir / "train_summary.json").read_text())
+    assert summary["reload_check"]["ok"]
+    assert (toy.run_dir / "lr_selection.json").is_file()
+    check = recheck_run(toy, device="cpu")
+    assert check["bit_errors_identical"]
+    # A completed run is not re-executed.
+    assert run(toy, device="cpu")["status"] == "complete"
+    table = write_progress()
+    assert set(table["status"]) <= {"complete", "not_run"}
+    sample = np.load(toy.run_dir / "predictions_sample.npz")
+    assert sample["recovered"].shape == sample["tx"].shape
+
+
+def test_unfinished_run_directory_is_not_overwritten(roots):
+    spec = _experiment(roots)[0]
+    spec.run_dir.mkdir(parents=True)
+    (spec.run_dir / "partial.txt").write_text("x")
+    with pytest.raises(FileExistsError):
+        run(spec, device="cpu")
