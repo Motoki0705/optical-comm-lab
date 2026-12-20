@@ -23,13 +23,9 @@ artifacts/transformer-nlc/principal-selection-20261025/selection-freeze.json.loc
 .venv-*/
 # Fixed datasets: payloads are regenerated from tracked manifests.
 datasets/**/*.h5
+datasets/**/*.hdf5
 datasets/**/*.npz
-datasets/**/.lock
-# Run outputs: keep compact records and the selected checkpoint only.
-outputs/**/last.pt
-outputs/**/bulk/
-outputs/**/tmp/
+datasets/**/*.lock
+# Working run directories and progress tables are mirrored to E:.
+outputs/
 .ipynb_checkpoints/
-outputs/**/lr_selection/**/*.pt
-outputs/.stale/
-outputs/**/.gpu.lock
