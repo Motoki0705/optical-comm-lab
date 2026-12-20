@@ -247,6 +247,38 @@ SWIGLU_ROPE_EXCEPTION = (
     "no wall-time cap (user request 2026-12-20), gradient accumulation 4 x 1024 positions"
 )
 
+SWIGLU_ROPE_REG400_RUNS = {
+    f"{ABLATION}/transformer_swiglu_rope_reg400__{power_tag(power)}" for power in (0.0, 3.0, 6.0)
+}
+# Compare against the unregularized Transformer and the common training defaults.
+REG400_PROTOCOL = {
+    **COMMON_PROTOCOL,
+    "weight_decay": 0.0,
+    "dropout": 0.0,
+    "betas": [0.9, 0.999],
+    "warmup_epochs": 1.0,
+    "min_lr_ratio": 0.0,
+    "min_delta": 0.0,
+    "eval_batch_positions": None,
+    "pad_mode": "valid",
+    "remainder": "error",
+    "precision": "fp32",
+    "confidence": 0.95,
+    "reload_rtol": 1e-4,
+    "learned_tolerance": 1e-3,
+}
+SWIGLU_ROPE_REG400_SETTINGS = {
+    **SWIGLU_ROPE_SETTINGS,
+    "max_epochs": 400,
+    "optimizer": "adamw",
+    "weight_decay": 0.1,
+    "dropout": 0.1,
+}
+SWIGLU_ROPE_REG400_EXCEPTION = (
+    "400 epochs, no wall-time cap, AdamW weight decay 0.1, dropout 0.1, "
+    "gradient accumulation 4 x 1024 positions (user request 2026-12-21)"
+)
+
 EXTENDED_BUDGET = {"max_epochs": 400, "max_wall_time_s": 28800.0}
 EXTENDED_EXCEPTION = (
     "derived run: 400 epochs including warm-up and cosine decay, 8 h cap, "
@@ -335,22 +367,23 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
     rows: list[dict[str, Any]] = []
     for record in records:
         swiglu_rope = record.key in SWIGLU_ROPE_RUNS
+        reg400 = record.key in SWIGLU_ROPE_REG400_RUNS
         if not record.learned_method or not record.expected:
             continue
-        if record.track not in (COMMON, EXTENDED) and not swiglu_rope:
+        if record.track not in (COMMON, EXTENDED) and not (swiglu_rope or reg400):
             continue
         tcfg = record.config.get("training_config") or {}
         overrides = record.training_overrides
-        planned = {**COMMON_PROTOCOL, **overrides, "seed": record.seed}
-        settings = {
-            k: tcfg.get(k, planned.get(k)) if tcfg else planned.get(k) for k in COMMON_PROTOCOL
-        }
+        protocol = REG400_PROTOCOL if reg400 else COMMON_PROTOCOL
+        settings = {**protocol, "seed": record.seed, **overrides, **tcfg}
+        if reg400:
+            settings["dropout"] = lookup(record.model_config, "dropout")
         context, polarization = _facts(record)
         summary = record.train_summary or {}
         log = record.train_log()
         ref = refs.get(record)
         deviations: list[tuple[str, str]] = []
-        for key, declared in COMMON_PROTOCOL.items():
+        for key, declared in protocol.items():
             if not _same(settings.get(key), declared):
                 deviations.append((key, f"{key} = {settings.get(key)} (protocol {declared})"))
         if context is not None and min(context["left"], context["right"]) < MIN_CONTEXT:
@@ -376,18 +409,36 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
                 deviations.append(("evaluation", "test bits differ from the DSP-only run"))
         declared_text, allowed = KNOWN_EXCEPTIONS.get(record.base_name, ("", frozenset()))
         original = original_run(record.track, record.name)
-        if swiglu_rope or original:
-            budget = SWIGLU_ROPE_SETTINGS if swiglu_rope else EXTENDED_BUDGET
-            exception = SWIGLU_ROPE_EXCEPTION if swiglu_rope else EXTENDED_EXCEPTION
+        if swiglu_rope or reg400 or original:
+            if reg400:
+                budget, exception = SWIGLU_ROPE_REG400_SETTINGS, SWIGLU_ROPE_REG400_EXCEPTION
+            elif swiglu_rope:
+                budget, exception = SWIGLU_ROPE_SETTINGS, SWIGLU_ROPE_EXCEPTION
+            else:
+                budget, exception = EXTENDED_BUDGET, EXTENDED_EXCEPTION
             declared_text = "; ".join(filter(None, (declared_text, exception)))
             allowed = allowed.union(budget)
             for key, value in budget.items():
                 if settings[key] != value:
                     deviations.append(("budget", f"expected {key} = {value}"))
+        lr = record.lr_selection or {}
+        if reg400 or original:
+            if settings.get("lr_schedule_epochs") not in (None, 400) or (
+                reg400 and lr and lr.get("schedule_epochs") != 400
+            ):
+                deviations.append(("schedule", "expected a 400-epoch schedule"))
+        if reg400 and lr:
+            if lr.get("trial_epochs") != COMMON_PROTOCOL["lr_selection_epochs"]:
+                deviations.append(("trial_epochs", "expected 5 epochs per learning rate"))
+            candidates = [trial.get("lr") for trial in lr.get("candidates", [])]
+            if not _same(candidates, COMMON_PROTOCOL["lr_candidates"]):
+                deviations.append(("lr_candidates", "unexpected learning-rate trials"))
+            if lr.get("selected_lr") not in candidates or (
+                "lr" in tcfg and lr.get("selected_lr") != tcfg["lr"]
+            ):
+                deviations.append(("selected_lr", "expected the selected learning rate"))
         if original:
             allowed = allowed.union({"lr_selection"})
-            if (tcfg or overrides).get("lr_schedule_epochs") not in (None, 400):
-                deviations.append(("schedule", "expected a 400-epoch schedule"))
             if (
                 not fixed
                 or lookup(record.config, "run.lr_selection") is True
@@ -403,7 +454,6 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
                 else "UNDECLARED: " + "; ".join(undeclared)
             )
         frames_cfg = lookup(record.config, "dataset_config.frames") or {}
-        lr = record.lr_selection or {}
         rows.append(
             {
                 "run": record.key,

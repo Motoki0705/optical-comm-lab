@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+from torch import nn
+
 from optical_comm.experiments.tracking import expected_runs, experiment_files
+from optical_comm.models.registry import build_model
 from optical_comm.reporting.ablation import ABLATION_PAIRS, ablation_pairs
 from optical_comm.reporting.focus import FOCUS_RUNS, KNOWN_EXCEPTIONS, training_conditions
 from optical_comm.reporting.paper_values import (
@@ -83,15 +86,26 @@ def test_rmps_is_read_per_polarization_symbol():
 def test_derived_transformer_is_paired_at_each_power_without_expanding_other_pairs(tmp_path):
     records = load_records(tmp_path, experiment_files())
     refs = References(records)
-    prefix = "ablation/transformer_swiglu_rope__"
+    prefix = "ablation/transformer_swiglu_rope"
+    reg400 = f"{prefix}_reg400__"
     before = ablation_pairs([r for r in records if not r.key.startswith(prefix)], refs)
     after = ablation_pairs(records, refs)
     added = after["run"].str.startswith(prefix)
     assert after[~added].reset_index(drop=True).equals(before)
-    assert list(after.loc[added, "power_dbm"]) == [0.0, 3.0, 6.0]
-    for row in after[added].itertuples():
-        assert row.partner == f"common_comparison/transformer__p{row.power_dbm:+.1f}dBm"
-        assert row.partner_status == "not_run"
+    pairs = after[added]
+    assert len(pairs) == 9
+    assert set(pairs.partner_status) == {"not_run"}
+    assert pairs.delta_q_vs_partner_db.isna().all()
+    for power in (0, 3, 6):
+        tag = f"p{power:+.1f}dBm"
+        base = f"{prefix}__{tag}"
+        common = f"common_comparison/transformer__{tag}"
+        group = pairs[pairs.power_dbm == power]
+        assert set(zip(group.run, group.partner, strict=True)) == {
+            (base, common),
+            (reg400 + tag, base),
+            (reg400 + tag, common),
+        }
 
 
 def test_swiglu_rope_training_and_protocol(tmp_path):
@@ -112,8 +126,74 @@ def test_swiglu_rope_training_and_protocol(tmp_path):
     assert set(table.loc[declared, "run"]) == keys
     assert set(table.loc[declared, "protocol_check"]) == {"declared exception only"}
     assert table.loc[declared, "max_wall_time_s"].isna().all()
-    assert set(table.loc[table.run.str.startswith("ablation/"), "run"]) == keys
+    regularized = {f"ablation/transformer_swiglu_rope_reg400__p{p:+.1f}dBm" for p in (0, 3, 6)}
+    assert set(table.loc[table.run.str.startswith("ablation/"), "run"]) == keys | regularized
+    declared = table.declared_exception.str.contains(
+        "user request 2026-12-21", regex=False, na=False
+    )
+    assert set(table.loc[declared, "run"]) == regularized
+    assert set(table.loc[declared, "protocol_check"]) == {"declared exception only"}
 
     derived[0].config["training_config"] = {"max_wall_time_s": 1800, "patience": 16}
     check = training_conditions(derived[:1], References([])).protocol_check.iloc[0]
     assert check.startswith("UNDECLARED") and "max_wall_time_s" in check and "patience" in check
+
+
+def test_reg400_resolves_common_defaults_and_all_dropout_modules(tmp_path):
+    records = load_records(tmp_path, experiment_files())
+    runs = [r for r in records if r.key.startswith("ablation/transformer_swiglu_rope_reg400__")]
+    assert sorted(r.power_dbm for r in runs) == [0, 3, 6]
+    expected = replace(
+        load_training_config(),
+        optimizer="adamw",
+        weight_decay=0.1,
+        max_epochs=400,
+        max_wall_time_s=None,
+        micro_batch_positions=1024,
+    )
+    for run in runs:
+        spec = run.spec
+        assert spec is not None and spec.seed == 0 and spec.lr_selection
+        assert spec.dataset == "sc_dp16qam_32gbd_20x80km" and spec.training == "default"
+        assert spec.model_config == "transformer_swiglu_rope"
+        assert spec.model_overrides == {"dropout": 0.1}
+        cfg = load_training_config(spec.training, spec.training_overrides)
+        assert cfg == expected and cfg.schedule_epochs == 400
+        model = build_model(run.model, run.model_config)
+        drops = [m.p for m in model.modules() if isinstance(m, nn.Dropout)]
+        assert drops == [0.1] * (1 + 6 * 4)  # input, then attention, SwiGLU and two residuals
+
+
+def test_reg400_exception_rejects_other_settings(tmp_path):
+    records = load_records(tmp_path, experiment_files())
+    run = next(r for r in records if r.key == "ablation/transformer_swiglu_rope_reg400__p+3.0dBm")
+    spec = run.spec
+    assert spec is not None
+    cfg = load_training_config(spec.training, spec.training_overrides)
+    run.config["training_config"] = cfg.to_dict()
+    run.config["model_config"] = run.model_config
+    run.lr_selection = {
+        "schedule_epochs": 400,
+        "trial_epochs": 5,
+        "candidates": [{"lr": x} for x in cfg.lr_candidates],
+        "selected_lr": cfg.lr,
+    }
+    other = replace(run, name="transformer_swiglu_rope_reg400__p+1.0dBm")
+    table = training_conditions([run, other], References([]))
+    assert list(table.run) == [run.key]
+    assert list(table.protocol_check) == ["declared exception only"]
+
+    run.config["training_config"] = {
+        "optimizer": "adam",
+        "weight_decay": 0.0,
+        "max_epochs": 100,
+        "max_wall_time_s": 1800,
+        "micro_batch_positions": 512,
+        "patience": 16,
+    }
+    run.config["model_config"] = {**run.model_config, "dropout": 0.0}
+    run.lr_selection = {"schedule_epochs": 100, "trial_epochs": 3}
+    check = training_conditions([run], References([])).protocol_check.iloc[0]
+    assert check.startswith("UNDECLARED")
+    assert all(key in check for key in run.config["training_config"])
+    assert "dropout" in check and "400-epoch schedule" in check and "5 epochs" in check
