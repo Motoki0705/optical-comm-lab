@@ -97,8 +97,8 @@ class ForwardDatasetConfig:
     source: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
-        if set(self.splits) != set(SPLITS):
-            raise ValueError(f"splits must be exactly {SPLITS}")
+        if not self.splits or set(self.splits) - set(SPLITS):
+            raise ValueError(f"splits must be a non-empty subset of {SPLITS}")
 
     @classmethod
     def from_mapping(
@@ -139,7 +139,7 @@ class ForwardDatasetConfig:
 
     def files(self) -> list[tuple[float, str]]:
         """``(power, split)`` of every file, in generation order."""
-        return [(p, s) for s in SPLITS for p in self.splits[s].powers_dbm]
+        return [(p, s) for s in SPLITS if s in self.splits for p in self.splits[s].powers_dbm]
 
 
 def load_forward_dataset_config(path_or_name: str | Path) -> ForwardDatasetConfig:
@@ -266,11 +266,11 @@ class SpanSplit:
 
     @property
     def n_frames(self) -> int:
-        return int(self.x.shape[0])
+        return len(self.meta["frames"])
 
     @property
     def n_spans(self) -> int:
-        return int(self.x.shape[1])
+        return int(self.meta["n_spans"])
 
     @property
     def n_symbols(self) -> int:
@@ -404,6 +404,7 @@ def load_span_split(
         "channel_hash": manifest["channel_hash"],
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],
+        "n_spans": int(manifest["channel"]["fiber"]["n_spans"]),
     }
     return SpanSplit(
         x=data.get("x", empty),

@@ -1,0 +1,272 @@
+"""Accuracy of a span surrogate against the precise SSFM (docs/forward/README.md §6).
+
+Three levels, always on the same frames and the same ASE draws as the reference:
+
+1. one-step: the teacher input ``x_k`` -> ``ŷ_k``; NMSE against ``y_k`` and the
+   nonlinear-residual NMSE ``Σ|ŷ−y|² / Σ|y−L(x)|²`` (``L``: same span with γ = 0);
+2. chained: the surrogate's own output feeds the next span (with the reference's
+   ASE ``n_k``); NMSE of ``ŷ_k`` per span, also without any ASE;
+3. transmission: the chained received field goes through the shared front-end,
+   a **fixed** DBP (or CDC only) and the common DSP; BER, Q and SNR at the
+   evaluation positions are compared with the precise SSFM's, frame by frame.
+
+Decisions, BER, Q and SNR use the compensation study's functions
+(``symbols_to_bits``, ``ber_report``, ``q_from_ber``, ``snr_db``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+import numpy as np
+import torch
+
+from optical_comm.baselines.dbp import DbpConfig, dbp_equalize
+from optical_comm.dsp.chain import common_dsp
+from optical_comm.evaluation.metrics import ber_report, q_from_ber, snr_db
+from optical_comm.forward.data import SpanSplit
+from optical_comm.forward.link import ForwardLink, reference_steps
+from optical_comm.forward.physics import SpanFnFactory, linear_span
+from optical_comm.simulation.config import ChannelConfig
+from optical_comm.simulation.transmitter.modulation import symbols_to_bits
+
+GUARD_SYMBOLS = 1024  # same evaluation positions as the compensation study
+NL_RESIDUAL_FLOOR = 1e-6  # Σ|y−L(x)|² below this fraction of Σ|y|²: residual NMSE withheld
+PAPER_TARGET_BER = 4e-2  # Shi et al. (arXiv:2501.07830v3) Sec. IV-A noise loading
+
+
+def seed_of(record: dict[str, Any]) -> np.random.SeedSequence:
+    """``SeedSequence`` of a frame from its manifest record."""
+    return np.random.SeedSequence(int(record["entropy"]), spawn_key=tuple(record["spawn_key"]))
+
+
+def fixed_dbp(channel: ChannelConfig, launch_power_dbm: float) -> DbpConfig:
+    """The fixed DBP of the vertical axis: as many equal-phase steps per span as the
+    reference SSFM uses at this power, ξ = 1, no intensity filter, at ``sps_sim``.
+
+    It depends only on the channel and the power, never on the surrogate.
+    """
+    steps = int(reference_steps(channel, launch_power_dbm).size)
+    return DbpConfig(steps_per_span=steps, xi=1.0, sps=channel.signal.sps_sim)
+
+
+def _sum_sq(a: torch.Tensor) -> float:
+    return float((a.real**2 + a.imag**2).sum())
+
+
+@dataclass
+class ErrorSums:
+    """Accumulated ``Σ|ŷ−y|²``, ``Σ|y|²`` and ``Σ|y−L(x)|²`` of one span over frames."""
+
+    error: float = 0.0
+    signal: float = 0.0
+    nonlinear: float = 0.0
+
+    def add(self, error: float, signal: float, nonlinear: float = 0.0) -> None:
+        self.error += error
+        self.signal += signal
+        self.nonlinear += nonlinear
+
+    def report(self) -> dict[str, Any]:
+        nmse = self.error / self.signal if self.signal > 0 else None
+        withheld = self.nonlinear < NL_RESIDUAL_FLOOR * self.signal
+        return {
+            "nmse": nmse,
+            "nl_residual_nmse": None
+            if withheld or self.nonlinear == 0
+            else self.error / self.nonlinear,
+            "nl_residual_withheld": bool(withheld),
+            "sum_sq_error": self.error,
+            "sum_sq_signal": self.signal,
+            "sum_sq_nonlinear": self.nonlinear,
+        }
+
+
+def one_step_errors(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink
+) -> list[dict[str, Any]]:
+    """Per-span one-step errors with teacher inputs, summed over the frames of ``split``."""
+    span_fn, lin = factory(link), linear_span(link)
+    sums = [ErrorSums() for _ in range(split.n_spans)]
+    with torch.no_grad():
+        for frame in range(split.n_frames):
+            for k in range(split.n_spans):
+                x = link.propagator.to_tensor(split.x[frame, k].astype(np.complex128))
+                y = link.propagator.to_tensor(split.y[frame, k].astype(np.complex128))
+                y_hat = span_fn(x, k)
+                sums[k].add(_sum_sq(y_hat - y), _sum_sq(y), _sum_sq(y - lin(x, k)))
+    return [{"span": k + 1, **s.report()} for k, s in enumerate(sums)]
+
+
+def chain(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink
+) -> tuple[list[dict[str, Any]], list[np.ndarray]]:
+    """Chained errors with the reference ASE; returns per-span reports and the received fields."""
+    span_fn = factory(link)
+    sums = [ErrorSums() for _ in range(split.n_spans)]
+    received: list[np.ndarray] = []
+    with torch.no_grad():
+        for frame in range(split.n_frames):
+            seed = seed_of(split.meta["frames"][frame]["seed"])
+            x = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
+
+            def record(k: int, x_k: torch.Tensor, y_k: torch.Tensor, frame: int = frame) -> None:
+                y = link.propagator.to_tensor(split.y[frame, k].astype(np.complex128))
+                sums[k].add(_sum_sq(y_k - y), _sum_sq(y))
+
+            out = link.propagate(x, seed, span_fn=span_fn, on_span=record)
+            received.append(out.cpu().numpy())
+    return [{"span": k + 1, **s.report()} for k, s in enumerate(sums)], received
+
+
+def received_fields(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink
+) -> list[np.ndarray]:
+    """Chained received fields of every frame (launch from the stored ``x_0`` or the seed)."""
+    span_fn = factory(link)
+    received: list[np.ndarray] = []
+    with torch.no_grad():
+        for frame in range(split.n_frames):
+            seed = seed_of(split.meta["frames"][frame]["seed"])
+            if split.x.size:
+                x = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
+            else:
+                _, symbols, x = link.launch(seed)
+                if not np.array_equal(symbols, split.tx_symbols[frame]):
+                    raise ValueError(
+                        f"frame {frame}: the seed does not reproduce the stored symbols"
+                    )
+            received.append(link.propagate(x, seed, span_fn=span_fn).cpu().numpy())
+    return received
+
+
+def chain_without_ase(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, spans: Sequence[int]
+) -> list[dict[str, Any]]:
+    """Chained NMSE against the precise SSFM when neither chain has any ASE."""
+    quiet = replace(link, channel=link.channel.with_overrides({"amplifier": {"ase": False}}))
+    span_fn = factory(quiet)
+    sums = {k: ErrorSums() for k in spans}
+    with torch.no_grad():
+        for frame in range(split.n_frames):
+            seed = seed_of(split.meta["frames"][frame]["seed"])
+            ref = model = quiet.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
+            for k in range(max(spans)):
+                y_ref = quiet.reference_span(ref, k)
+                y_model = span_fn(model, k)
+                if k + 1 in sums:
+                    sums[k + 1].add(_sum_sq(y_model - y_ref), _sum_sq(y_ref))
+                ref, model = quiet.amplify(y_ref, seed, k), quiet.amplify(y_model, seed, k)
+    return [{"span": k, **sums[k].report()} for k in spans]
+
+
+def eval_positions(n_symbols: int, guard: int = GUARD_SYMBOLS) -> slice:
+    if not 0 <= 2 * guard < n_symbols:
+        raise ValueError("guard too large for the frame")
+    return slice(guard, n_symbols - guard)
+
+
+def recovered_symbols(
+    received: np.ndarray, tx_symbols: np.ndarray, link: ForwardLink, receiver: str
+) -> np.ndarray:
+    """Symbols ``[2, N]`` after the shared front-end and ``receiver`` ('dbp' or 'cdc')."""
+    rx_predsp = link.receive(received)
+    if receiver == "cdc":
+        return common_dsp(rx_predsp, tx_symbols, link.channel).symbols
+    if receiver == "dbp":
+        config = fixed_dbp(link.channel, link.launch_power_dbm)
+        return dbp_equalize(rx_predsp, tx_symbols, link.channel, config, str(link.device)).symbols
+    raise ValueError(f"unknown receiver {receiver!r}")
+
+
+def symbol_metrics(
+    symbols: Sequence[np.ndarray], split: SpanSplit, guard: int = GUARD_SYMBOLS
+) -> dict[str, Any]:
+    """BER/Q/SNR over the evaluation positions of all frames, with per-frame values."""
+    order = 2 ** split.tx_bits.shape[-1]
+    window = eval_positions(split.n_symbols, guard)
+    errors, bits, err_sq, sig_sq = [], [], 0.0, 0.0
+    per_frame_snr = []
+    for frame, y in enumerate(symbols):
+        y = np.asarray(y)[:, window]
+        x = split.tx_symbols[frame][:, window]
+        decided = symbols_to_bits(y, order)
+        wrong = decided != split.tx_bits[frame][:, window]
+        errors.append(int(wrong.sum()))
+        bits.append(int(wrong.size))
+        err_sq += float(np.sum(np.abs(y - x) ** 2))
+        sig_sq += float(np.sum(np.abs(x) ** 2))
+        per_frame_snr.append(snr_db(y, x))
+    report = ber_report(sum(errors), sum(bits))
+    return {
+        "ber": report,
+        "q_db": report["q_db"],
+        "q_is_lower_bound": report["q_is_lower_bound"],
+        "snr_db": float(10 * np.log10(sig_sq / err_sq)) if err_sq > 0 else None,
+        "per_frame": {"errors": errors, "bits": bits, "snr_db": per_frame_snr},
+        "guard_symbols": guard,
+    }
+
+
+def paired_difference(model: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any]:
+    """``Q_model − Q_ref`` and ``SNR_model − SNR_ref``; undefined when either Q is a bound."""
+    bound = bool(model["q_is_lower_bound"] or reference["q_is_lower_bound"])
+    dq = None if bound else float(model["q_db"] - reference["q_db"])
+    ds = (
+        None
+        if model["snr_db"] is None or reference["snr_db"] is None
+        else float(model["snr_db"] - reference["snr_db"])
+    )
+    return {
+        "delta_q_db": dq,
+        "abs_delta_q_db": None if dq is None else abs(dq),
+        "delta_q_status": "zero_errors_lower_bound" if bound else "measured",
+        "delta_snr_db": ds,
+    }
+
+
+def loaded_noise_q_error(
+    model: Sequence[np.ndarray],
+    reference: Sequence[np.ndarray],
+    split: SpanSplit,
+    seed: int = 4,
+    target_ber: float = PAPER_TARGET_BER,
+    guard: int = GUARD_SYMBOLS,
+) -> dict[str, Any]:
+    """Shi et al.'s auxiliary metric: add the same complex Gaussian noise to both symbol sets
+    so that the reference BER is ``target_ber``; report the Q difference at that loading."""
+    window = eval_positions(split.n_symbols, guard)
+    rng = np.random.default_rng(seed)
+    unit = [
+        (rng.standard_normal(r[:, window].shape) + 1j * rng.standard_normal(r[:, window].shape))
+        / np.sqrt(2)
+        for r in reference
+    ]
+    order = 2 ** split.tx_bits.shape[-1]
+
+    def ber(symbols: Sequence[np.ndarray], sigma: float) -> float:
+        wrong = total = 0
+        for frame, y in enumerate(symbols):
+            noisy = np.asarray(y)[:, window] + sigma * unit[frame]
+            w = symbols_to_bits(noisy, order) != split.tx_bits[frame][:, window]
+            wrong += int(w.sum())
+            total += int(w.size)
+        return wrong / total
+
+    lo, hi = 0.0, 1.0
+    for _ in range(40):  # bisection on the reference BER (monotone in sigma)
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if ber(reference, mid) < target_ber else (lo, mid)
+    sigma = 0.5 * (lo + hi)
+    b_ref, b_model = ber(reference, sigma), ber(model, sigma)
+    q_ref, q_model = q_from_ber(b_ref), q_from_ber(b_model)
+    return {
+        "target_ber": target_ber,
+        "noise_sigma": sigma,
+        "ber_reference": b_ref,
+        "ber_model": b_model,
+        "delta_q_db": None if q_ref is None or q_model is None else float(q_model - q_ref),
+        "noise_seed": seed,
+    }

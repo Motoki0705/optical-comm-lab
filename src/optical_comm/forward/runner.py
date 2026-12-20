@@ -1,0 +1,258 @@
+"""Evaluate one span method at one launch power on the test split and save the record.
+
+``outputs/forward/<track>/<method>/<power>/metrics.json`` holds the one-step,
+chained (with and without ASE) and transmission metrics, the paired differences
+to the precise SSFM after the same fixed DBP and after CDC only, the auxiliary
+noise-loaded Q error, the complexity count and the GPU timing. The precise
+SSFM's recovered symbols are cached once per (dataset, power, receiver) under
+``outputs/forward/reference/<dataset>/<power>/bulk/`` (ignored by git).
+
+Usage (physics baselines)::
+
+    python -m optical_comm.forward.runner --dataset <id> --methods precise linear ssfm1 \
+        --powers 0 3 6 --device cuda
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import platform
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+from optical_comm.data.storage import repo_root
+from optical_comm.forward import complexity, physics, timing
+from optical_comm.forward.data import SpanSplit, load_span_split, power_dir
+from optical_comm.forward.evaluate import (
+    GUARD_SYMBOLS,
+    chain,
+    chain_without_ase,
+    fixed_dbp,
+    loaded_noise_q_error,
+    one_step_errors,
+    paired_difference,
+    received_fields,
+    recovered_symbols,
+    seed_of,
+    symbol_metrics,
+)
+from optical_comm.forward.link import ForwardLink
+from optical_comm.forward.physics import SpanFnFactory
+from optical_comm.simulation.config import load_channel_config
+
+RECEIVERS = ("dbp", "cdc")
+QUIET_SPANS = (1, 5, 10, 20)
+
+
+def outputs_root() -> Path:
+    return repo_root() / "outputs" / "forward"
+
+
+def _git() -> dict[str, Any]:
+    def run(*args: str) -> str | None:
+        try:
+            return subprocess.run(
+                ["git", *args], cwd=repo_root(), capture_output=True, text=True, check=True
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    status = run("status", "--porcelain", "--", "src", "configs/forward")
+    return {
+        "git_commit": run("rev-parse", "HEAD"),
+        "git_dirty_src": bool(status) if status else False,
+    }
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=float) + "\n")
+    tmp.replace(path)
+
+
+def reference_symbols(
+    split: SpanSplit, link: ForwardLink, receiver: str, *, root: Path | None = None
+) -> list[np.ndarray]:
+    # The cache key is the dataset, power and receiver; the fixed DBP depends on nothing else.
+    """Precise-SSFM symbols after ``receiver``, from the stored received fields (cached)."""
+    base = (root or outputs_root()) / "reference" / split.meta["dataset_id"]
+    path = base / power_dir(split.meta["power_dbm"]) / "bulk" / f"symbols_{receiver}.npz"
+    if path.is_file():
+        cached = np.load(path)
+        return [cached[f"f{i}"] for i in range(split.n_frames)]
+    symbols = [
+        recovered_symbols(split.x_rx[f].astype(np.complex128), split.tx_symbols[f], link, receiver)
+        for f in range(split.n_frames)
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    arrays: dict[str, Any] = {f"f{i}": s for i, s in enumerate(symbols)}
+    np.savez(path, **arrays)
+    return symbols
+
+
+def evaluate_method(
+    name: str,
+    factory: SpanFnFactory,
+    dataset_id: str,
+    power_dbm: float,
+    *,
+    track: str,
+    count: dict[str, Any],
+    device: str = "cuda",
+    provenance: dict[str, Any] | None = None,
+    measure_time: bool = True,
+    root: Path | None = None,
+    dataset_root: Path | None = None,
+    guard: int = GUARD_SYMBOLS,
+    q_dataset_id: str | None = None,
+) -> dict[str, Any]:
+    """Full evaluation of one method; writes and returns ``metrics.json``.
+
+    Waveform errors use the test split of ``dataset_id``; the transmission metrics
+    use the counting-only test frames of ``q_dataset_id`` when given (§6).
+    """
+    started = time.perf_counter()
+    split = load_span_split(dataset_id, power_dbm, "test", root=dataset_root)
+    channel = load_channel_config(split.meta["channel"])
+    if channel.config_hash() != split.meta["channel_hash"]:
+        raise ValueError("channel config changed since the dataset was generated")
+    link = ForwardLink.build(channel, power_dbm, split.n_symbols, device)
+    record: dict[str, Any] = {
+        "method": name,
+        "track": track,
+        "dataset_id": dataset_id,
+        "split": "test",
+        "power_dbm": float(power_dbm),
+        "n_frames": split.n_frames,
+        "n_symbols_per_frame": split.n_symbols,
+        "n_spans": split.n_spans,
+        "fixed_dbp": fixed_dbp(channel, power_dbm).to_dict(),
+        "complexity": count,
+        "provenance": {
+            **(provenance or {}),
+            **_git(),
+            "python": sys.version.split()[0],
+            "torch": torch.__version__,
+            "platform": platform.platform(),
+            "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        },
+    }
+    record["one_step"] = one_step_errors(factory, split, link)
+    per_span, received = chain(factory, split, link)
+    record["chained"] = per_span
+    record["chained_without_ase"] = chain_without_ase(factory, split, link, QUIET_SPANS)
+    q_split, q_link = split, link
+    if q_dataset_id is not None:  # transmission metrics on the counting-only test frames
+        q_split = load_span_split(
+            q_dataset_id,
+            power_dbm,
+            "test",
+            root=dataset_root,
+            arrays=("x_rx", "tx_symbols", "tx_bits"),
+        )
+        if q_split.meta["channel_hash"] != split.meta["channel_hash"]:
+            raise ValueError("the counting dataset uses another channel")
+        q_link = ForwardLink.build(channel, power_dbm, q_split.n_symbols, device)
+        received = received_fields(factory, q_split, q_link)
+    record["transmission_frames"] = {
+        "dataset_id": q_split.meta["dataset_id"],
+        "n_frames": q_split.n_frames,
+        "n_symbols_per_frame": q_split.n_symbols,
+    }
+    transmission: dict[str, Any] = {}
+    for receiver in RECEIVERS:
+        ref = reference_symbols(q_split, q_link, receiver, root=root)
+        mine = [
+            recovered_symbols(r, q_split.tx_symbols[f], q_link, receiver)
+            for f, r in enumerate(received)
+        ]
+        m_ref, m_model = symbol_metrics(ref, q_split, guard), symbol_metrics(mine, q_split, guard)
+        transmission[receiver] = {
+            "reference": m_ref,
+            "model": m_model,
+            "paired": paired_difference(m_model, m_ref),
+            "noise_loaded": loaded_noise_q_error(mine, ref, q_split, guard=guard),
+        }
+    record["transmission"] = transmission
+    if measure_time:
+        seed = seed_of(split.meta["frames"][0]["seed"])
+        record["timing"] = timing.measure(factory, link, seed)
+    record["runtime_s"] = time.perf_counter() - started
+    out = (root or outputs_root()) / track / name / power_dir(power_dbm) / "metrics.json"
+    _write_json(out, record)
+    return record
+
+
+def physics_count(method: str, link: ForwardLink) -> dict[str, Any]:
+    return complexity.ssfm_link_count(
+        link.n_symbols,
+        link.channel.signal.sps_sim,
+        physics.steps_per_span(method, link),
+        link.n_spans,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Evaluate physics span methods on the test split")
+    parser.add_argument("--dataset", required=True)
+    parser.add_argument("--methods", nargs="+", required=True, help="precise linear ssfm<K> ...")
+    parser.add_argument("--powers", nargs="+", type=float, default=[0.0, 3.0, 6.0])
+    parser.add_argument("--track", default="common/physics")
+    parser.add_argument("--q-dataset", default=None, help="counting-only test frames for Q")
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--no-timing", action="store_true")
+    args = parser.parse_args(argv)
+    lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext
+    if args.device.startswith("cuda"):
+        from optical_comm.experiments.runner import gpu_lock
+
+        lock = gpu_lock
+    for method in args.methods:
+        factory = physics.factory_for(method)
+        for power in args.powers:
+            with lock():  # one job per (method, power); the GPU is released in between
+                split = load_span_split(args.dataset, power, "test", arrays=("tx_symbols",))
+                channel = load_channel_config(split.meta["channel"])
+                link = ForwardLink.build(channel, power, split.n_symbols, "cpu")
+                rec = evaluate_method(
+                    method,
+                    factory,
+                    args.dataset,
+                    power,
+                    track=args.track,
+                    count=physics_count(method, link),
+                    device=args.device,
+                    provenance={"command": " ".join(sys.argv)},
+                    measure_time=not args.no_timing,
+                    q_dataset_id=args.q_dataset,
+                )
+            dbp = rec["transmission"]["dbp"]
+            print(
+                json.dumps(
+                    {
+                        "method": method,
+                        "power_dbm": power,
+                        "q_ref": dbp["reference"]["q_db"],
+                        "q_model": dbp["model"]["q_db"],
+                        "paired": dbp["paired"],
+                        "chained_nmse_20": rec["chained"][-1]["nmse"],
+                    }
+                ),
+                flush=True,
+            )
+
+
+if __name__ == "__main__":
+    main()
