@@ -1,0 +1,11 @@
+name: learned_ssfm
+model: learned_ssfm
+config: {fdd: false, taps: 17, block: 512, pad: 64}
+steps: [1, 2]
+changes_from_paper:
+  - "Zheng et al. 2025, Opt. Commun. 591, 132116, Introduction and Fig. 1(a) preview. Single-channel step 80 km, teacher 0.1 km."
+  - "Train on span pairs with shared weights, replacing end-to-end supervision at the last span. Compare to ssfm1 and ssfm2."
+assumptions:
+  - "Symmetric equal-phase initialization. Learn one dispersion length fraction and one normalized Manakov phase coefficient per step independently. Keep physical loss fixed."
+  - "Tap count and detailed equation unavailable. Apply 17 real taps per step to total DP intensity, ±2 symbols at 4 sps, initialized to a central impulse."
+  - "Loss on central 512 of each cyclic 64+512+64 crop. Validate and propagate whole frames."

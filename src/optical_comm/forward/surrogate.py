@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -11,11 +12,13 @@ from torch import Tensor
 from optical_comm.forward import complexity
 from optical_comm.forward.link import ForwardLink, SpanFn
 from optical_comm.forward.models.base import (
+    FieldSpan,
     SpanSurrogate,
     cyclic_windows,
     field_to_steps,
     steps_to_field,
 )
+from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.physics import SpanFnFactory
 
 
@@ -30,6 +33,22 @@ def predict_steps(model: SpanSurrogate, steps: Tensor, batch_positions: int) -> 
     """Tile each sequence exactly once, batching by output symbols (at least one block)."""
     if batch_positions < 1:
         raise ValueError("batch_positions must be positive")
+    predict = model.inference_map(steps.shape[1])
+    if model.kind == "field":
+        result = torch.empty_like(steps)
+        for row, frame in enumerate(steps):
+            predicted = predict(steps_to_field(frame, model.sps).to(model.input_dtype))
+            result[row] = field_to_steps(predicted, model.sps)
+        return result
+    return _predict_windows(model, predict, steps, batch_positions)
+
+
+def _predict_windows(
+    model: SpanSurrogate,
+    predict: Callable[[Tensor], Tensor],
+    steps: Tensor,
+    batch_positions: int,
+) -> Tensor:
     sequences, symbols, features = steps.shape
     ctx = model.context()
     per_sequence = _blocks(symbols, ctx.out)
@@ -38,7 +57,7 @@ def predict_steps(model: SpanSurrogate, steps: Tensor, batch_positions: int) -> 
     for first in range(0, len(result), batch):
         ids = torch.arange(first, min(first + batch, len(result)), device=steps.device)
         starts = torch.stack((ids // per_sequence, ids % per_sequence * ctx.out), dim=1)
-        block = model(cyclic_windows(steps, starts, ctx))
+        block = predict(cyclic_windows(steps, starts, ctx))
         if block.shape != (len(ids), ctx.out, features):
             raise ValueError(f"unexpected model output shape {block.shape}")
         result[first : first + batch] = block
@@ -62,26 +81,36 @@ def from_target(link: ForwardLink, target: Tensor, fdd: bool) -> Tensor:
 def surrogate_factory(
     model: SpanSurrogate, scale: float, batch_positions: int = 4096
 ) -> SpanFnFactory:
-    """Run the network in float32 and keep propagation in the precision of the channel."""
+    """Run each map at its declared precision and restore the channel dtype."""
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError("scale must be finite and positive")
+    if batch_positions < 1:
+        raise ValueError("batch_positions must be positive")
     model.eval()
 
     def factory(link: ForwardLink) -> SpanFn:
         if model.sps != link.channel.signal.sps_sim:
             raise ValueError("model and channel disagree on samples per symbol")
+        if hasattr(model.config, "physics") and model.config.physics != span_parameters(
+            link.channel, scale
+        ):
+            raise ValueError("model and link disagree on span physics or normalization")
+        with torch.no_grad():
+            predict = model.inference_map(link.n_symbols)
+        output_scale = scale if model.fdd else scale / link.amplitude_gain
 
         @torch.no_grad()
         def span(field: Tensor, index: int) -> Tensor:
             del index
-            x = (field / scale).to(torch.complex64)
+            x = (field / scale).to(model.input_dtype)
             if model.kind == "field":
-                target = model(x)
+                target = predict(x)
             else:
                 steps = field_to_steps(x, model.sps).unsqueeze(0)
-                predicted = predict_steps(model, steps, batch_positions)
+                predicted = _predict_windows(model, predict, steps, batch_positions)
                 target = steps_to_field(predicted[0], model.sps)
-            return from_target(link, target.to(field.dtype) * scale, model.fdd)
+            unscaled = target.to(field.dtype) * output_scale
+            return from_target(link, unscaled, True) if model.fdd else unscaled
 
         return span
 
@@ -97,7 +126,12 @@ def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) ->
     if sps != model.sps or min(n_symbols, sps, n_spans) < 1:
         raise ValueError("invalid link dimensions or model sps mismatch")
     n = n_symbols * sps
-    ops = model.op_count()
+    training = model.training
+    try:
+        model.eval()
+        ops = model.op_count(n_symbols) if isinstance(model, FieldSpan) else model.op_count()
+    finally:
+        model.train(training)
     windows = 1 if model.kind == "field" else _blocks(n_symbols, ops.out)
     span = {
         "network": windows * ops.real_mults,

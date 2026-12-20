@@ -16,6 +16,8 @@ from optical_comm.forward.surrogate import surrogate_factory
 from optical_comm.simulation.config import load_channel_config
 
 NAMES = ("bilstm", "fdd_bilstm", "transformer", "fdd_transformer", "seq2seq_fdd")
+FIELDS = ("learned_ssfm", "ssfm_fno", "kno", "fno")
+ADDITIONAL = (*FIELDS, "deeponet", "co_lstm")
 COMMON = train.load_training_config()
 POWERS = tuple(COMMON.powers_dbm)
 TINY = replace(
@@ -54,6 +56,15 @@ def teachers(tmp_path_factory):
 
 def small_spec(name):
     spec = train.load_model_spec(name)
+    if name in FIELDS:
+        config = dict(spec.config, block=128, pad=16)
+        if name != "learned_ssfm":
+            config.update(width=4, layers=2)
+        return replace(spec, config=config)
+    if name == "deeponet":
+        return replace(spec, config=dict(spec.config, trunk_width=8))
+    if name == "co_lstm":
+        return replace(spec, config=dict(spec.config, hidden=8, block=32))
     config = dict(spec.config, layers=1)
     if spec.model == "transformer":
         config.update(width=8, heads=2, ffn=16)
@@ -114,7 +125,7 @@ def test_validation_aggregates_energy_before_averaging_logs():
     assert result["score"] == pytest.approx(math.log10(0.1 * 0.8 * 0.25) / 3)
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", NAMES + ADDITIONAL)
 def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatch, name):
     root, dataset_id, channel = teachers
     loaded = []
@@ -140,7 +151,8 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
     assert summary["updates"] == 24 and summary["stop_reason"] == "max_updates"
     assert summary["epochs"] == pytest.approx(24 * 512 / (3 * 2 * 3 * 1024))
     assert summary["possibly_unconverged"] and summary["wall_time_s"] > 0
-    assert len(summary["candidates"]) == 6
+    expected = 3 if name in ("ssfm_fno", "kno", "fno") else 6
+    assert len(summary["candidates"]) == expected
     assert summary["selected"] == min(summary["candidates"], key=lambda c: c["validation"]["score"])
     assert summary["reload_check"]["matched"]
     assert summary["reload_check"]["validation"] == summary["best"]["validation"]
@@ -157,6 +169,11 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
         assert second["learning_rate"] == pytest.approx(first["learning_rate"] / 10)
         assert all(row["validation_block"] == 32 for row in logs)
         assert model.context().out == 32
+    if name in FIELDS or name == "co_lstm":
+        train_block, val_block = (128, 1024) if name in FIELDS else (1, 32)
+        assert all(row["block"] == train_block for row in logs)
+        assert all(row["validation_block"] == val_block for row in logs)
+        assert info["context"]["out"] == val_block
 
     # Check against physical fields using the independent F3 error accumulator.
     split = load_split(dataset_id, 3.0, "val", root=root)

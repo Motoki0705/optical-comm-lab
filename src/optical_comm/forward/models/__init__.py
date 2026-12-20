@@ -12,12 +12,27 @@ from typing import Any
 
 from optical_comm.forward.models.base import SpanSurrogate
 from optical_comm.forward.models.bilstm import BiLSTMConfig, BiLSTMSpan, Seq2SeqConfig, Seq2SeqSpan
+from optical_comm.forward.models.co_lstm import CoLSTMConfig, CoLSTMSpan
+from optical_comm.forward.models.deeponet import DeepONetConfig, DeepONetSpan
+from optical_comm.forward.models.operators import FNOConfig, FNOSpan, KNOConfig, KNOSpan
+from optical_comm.forward.models.ssfm import (
+    LearnedSSFMConfig,
+    LearnedSSFMSpan,
+    SSFMFNOConfig,
+    SSFMFNOSpan,
+)
 from optical_comm.forward.models.transformer import TransformerConfig, TransformerSpan
 
 MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "bilstm": (BiLSTMSpan, BiLSTMConfig),
     "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),
     "transformer": (TransformerSpan, TransformerConfig),
+    "learned_ssfm": (LearnedSSFMSpan, LearnedSSFMConfig),
+    "ssfm_fno": (SSFMFNOSpan, SSFMFNOConfig),
+    "kno": (KNOSpan, KNOConfig),
+    "fno": (FNOSpan, FNOConfig),
+    "deeponet": (DeepONetSpan, DeepONetConfig),
+    "co_lstm": (CoLSTMSpan, CoLSTMConfig),
 }
 
 

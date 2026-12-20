@@ -17,13 +17,14 @@ Coordinates (both in units of the fixed scale ``s = sqrt(P̄/2)``):
 A *field* surrogate (``kind = "field"``, e.g. Learned SSFM) maps the whole
 normalized frame ``[2, n]`` (complex) to the target instead of windows.
 
-``op_count()`` returns the real multiplications of **one window** of the
+``op_count()`` returns the real multiplications of **one window or frame** of the
 network itself under the rules of :mod:`optical_comm.forward.complexity`; the
 FDD linear step, scaling and gain are added by the surrogate wrapper.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any, ClassVar, Literal
 
@@ -52,7 +53,7 @@ class SpanContext:
 
 @dataclass(frozen=True)
 class WindowOps:
-    """Operation counts of one window (network only)."""
+    """Operation counts of one window or one full frame (network only)."""
 
     real_mults: float  # counted multiplications (matmul MACs + element-wise products)
     nonlinear_evals: float  # sigmoid/tanh/GELU/exp evaluations (not multiplications)
@@ -69,6 +70,7 @@ class SpanSurrogate(nn.Module):
 
     kind: ClassVar[Kind] = "window"
     name: ClassVar[str] = ""
+    input_dtype: ClassVar[torch.dtype] = torch.complex64
 
     def __init__(self, config: Any, sps: int) -> None:
         super().__init__()
@@ -93,8 +95,40 @@ class SpanSurrogate(nn.Module):
     def op_count(self) -> WindowOps:
         raise NotImplementedError
 
+    def inference_map(self, n_symbols: int) -> Callable[[Tensor], Tensor]:
+        """Freeze any input-independent factors before propagation and timing."""
+        return self
+
     def n_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
+
+
+@dataclass(frozen=True)
+class FieldConfig:
+    """Train on padded pieces. Evaluation always uses one full, periodic frame."""
+
+    fdd: bool = False
+    block: int = 512
+    pad: int = 64
+
+
+class FieldSpan(SpanSurrogate):
+    kind: ClassVar[Kind] = "field"
+
+    def context(self) -> SpanContext:
+        """Training crop. The inference length comes from the actual input field."""
+        return SpanContext(self.config.pad, self.config.block, self.config.pad)
+
+    def op_count(self, n_symbols: int = 65_536) -> WindowOps:
+        """Count one inference frame, defaulting to the common test length (§3).
+
+        The padded training crops need not be radix-2. The link always passes
+        the actual inference length here, independently of the training crop.
+        """
+        return self._frame_ops(n_symbols)
+
+    def _frame_ops(self, n_symbols: int) -> WindowOps:
+        raise NotImplementedError
 
 
 # ----------------------------------------------------------------------- features

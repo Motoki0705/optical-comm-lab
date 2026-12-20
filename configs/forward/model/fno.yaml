@@ -1,0 +1,10 @@
+name: fno
+model: fno
+config: {fdd: false, layers: 4, width: 16, block: 512, pad: 64}
+changes_from_paper:
+  - "He et al. 2023 via Wang et al. 2025 §3.6 Eqs. (6)-(8) and Fig. 9(a). Adapt to DP, 32 GBd and shared 80 km span pairs."
+  - "Shi et al. comparison Table VI (wide.txt:835-840,486-489) gives four layers, width 16 and 6600 modes on 13200 flattened WDM features. Use one physical sample axis and four real DP channels."
+assumptions:
+  - "Independent spectral and pointwise linear maps per layer followed by GELU. Linear lift and readout."
+  - "For N symbols, retain 1+floor(0.55 N) nonnegative bins through the RRC edge. Learn 353 matrices per layer for 640 symbols, reuse nearest physical frequency on longer frames."
+  - "One architecture, only the three common learning rates compete. Loss on central 512 of each cyclic 64+512+64 crop. Validate and propagate whole frames."
