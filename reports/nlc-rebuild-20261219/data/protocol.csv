@@ -1,0 +1,36 @@
+group,key,label_ja,symbol,value,unit,source,derived,formula
+学習,loss,損失（両偏波の複素MSE）,,mse,,configs/training/default.yaml:loss,false,
+学習,optimizer,最適化手法,,adam,,configs/training/default.yaml:optimizer,false,
+学習,betas,Adamの減衰率,β,"[0.9,0.999]",,configs/training/default.yaml:betas,false,
+学習,weight_decay,重み減衰,,0.0,,configs/training/default.yaml:weight_decay,false,
+学習,grad_clip,勾配ノルムの上限,,1.0,,configs/training/default.yaml:grad_clip,false,
+学習,batch_positions,1更新の復元位置数（末尾は端数可）,,4096,位置,configs/training/default.yaml:batch_positions,false,
+学習,micro_batch_positions,勾配蓄積時の分割幅（例外はmodels参照）,,,位置,configs/training/default.yaml:micro_batch_positions,false,
+学習,lr_candidates,学習率候補,η,"[0.003,0.001,0.0003]",,configs/training/default.yaml:lr_candidates,false,
+学習,lr_selection_epochs,候補ごとの試行長,,5,epoch,configs/training/default.yaml:lr_selection_epochs,false,
+学習,max_epochs,本学習の最大長,,100,epoch,configs/training/default.yaml:max_epochs,false,
+学習,patience,検証MSEが改善しないときの待機長,,15,epoch,configs/training/default.yaml:patience,false,
+学習,min_delta,改善判定の最小差,,0.0,,configs/training/default.yaml:min_delta,false,
+学習,max_wall_time_s,本学習の制限時間,,1800.0,s,configs/training/default.yaml:max_wall_time_s,false,
+学習,warmup_epochs,線形ウォームアップ,,1.0,epoch,configs/training/default.yaml:warmup_epochs,false,
+学習,min_lr_ratio,最終学習率と初期学習率の比,,0.0,,configs/training/default.yaml:min_lr_ratio,false,
+学習,seed,学習用シード,,0,,configs/training/default.yaml:seed,false,
+学習,precision,学習精度,,fp32,,configs/training/default.yaml:precision,false,
+学習,reload_rtol,最良重み再読込時の検証MSE相対許容差,,0.0001,,configs/training/default.yaml:reload_rtol,false,
+学習,learned_tolerance,学習成立の余裕（最良検証MSE比 < 1−余裕）,,0.001,,configs/training/default.yaml:learned_tolerance,false,
+学習,min_context,左右それぞれの最小文脈（例外はmodels参照）,,64,symbol,src/optical_comm/reporting/focus.py:MIN_CONTEXT,false,
+学習,normalization,入力の尺度,,train受信信号のみから推定,,src/optical_comm/training/trainer.py:217,false,
+学習,train_windows,窓の抽出,,行ごとに開始位置をずらし、端の不完全ブロックを除外,,src/optical_comm/data/windowing.py:237-245,false,
+学習,lr_selection,学習率の選択,,試行中の最小検証MSEで選択,,src/optical_comm/training/lr_selection.py:77,false,
+学習,schedule,学習率の推移,,更新ごとに線形増加後、余弦減衰,,src/optical_comm/training/schedulers.py:25-31,false,
+学習,schedule_epochs,予備選択と本学習に共通の減衰期間,,100,epoch,configs/training/default.yaml:lr_schedule_epochs,true,lr_schedule_epochs または max_epochs
+学習,best_weights,最良重み,,検証MSE最小のbest.ptを再読込し、検証後にtestを評価,,docs/architecture/experiment-protocol.md:87-88,false,
+評価,gain_correction,判定前の利得補正,,偏波別にvalでa=Σyx*/Σ|x|²を推定し、valとtestをaで割る,,src/optical_comm/experiments/runner.py:165-205,false,
+評価,claim_threshold_db,DSPのみとの差を主張する絶対値の下限,|ΔQ|,0.1,dB,src/optical_comm/reporting/tables.py:SIGNIFICANT_DELTA_Q_DB,false,
+評価,eval_mask,評価位置（0起点・右端を除く）,,"[1024,64512]",位置,src/optical_comm/data/generation.py:177,true,"[g, Nsym−g)"
+評価,confidence,Clopper–Pearson信頼水準,C,0.95,,configs/evaluation/default.yaml:confidence,false,
+送信,bits_per_symbol,偏波シンボル当たりのビット数,b,4,bit,src/optical_comm/simulation/config.py:85,true,log₂ M
+評価,positions_per_frame,1フレームの評価位置数,Neval,63488,位置,src/optical_comm/data/generation.py:177,true,Nsym−2g
+評価,val_bits,valの評価ビット数,n_val,1015808,bit,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.val,true,Neval × frames.val × Npol × b
+評価,test_bits,testの評価ビット数,n_test,2031616,bit,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.test,true,Neval × frames.test × Npol × b
+評価,zero_error_q_db,testで誤り0のときのQ下限,Qmin,13.394392243136224,dB,src/optical_comm/evaluation/metrics/ber.py:38,true,"p=1−(1−C)^(1/n_test), Q=20 log₁₀(√2 erfcinv(2p))"

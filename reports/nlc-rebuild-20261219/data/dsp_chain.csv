@@ -1,0 +1,10 @@
+order,key,label_ja,parameters,source
+1,frontend,理想コヒーレント受信・帯域制限,片側32 GHz、4→2 sps、complex64で保存,src/optical_comm/simulation/pipeline.py:269-274
+2,cdc,波長分散補償,残留1600 kmを周波数領域で補償。DBPは逆伝搬,src/optical_comm/dsp/chain.py:137-147
+3,rrc,RRC整合フィルタ,ロールオフ率0.1、周波数領域の巡回処理,src/optical_comm/dsp/chain.py:95-96
+4,decimation,間引き,オフセット0、1 spsへ,src/optical_comm/dsp/chain.py:96-98
+5,sync,偏波ごとの遅延同期,送信シンボルとの巡回相互相関の絶対値が最大の遅延を補償,src/optical_comm/dsp/chain.py:104-105
+6,phase,定数位相推定,フレーム・偏波ごとに4乗法で推定,src/optical_comm/dsp/chain.py:106
+7,quadrant,位相の象限決定,送信シンボルとの相関でπ/2の不定性を解消,src/optical_comm/dsp/chain.py:107-108
+8,refinement,位相の微調整,16QAMの判定帰還で残差を補償,src/optical_comm/dsp/chain.py:109-110
+9,normalization,振幅正規化,判定補助M2M4で推定した信号電力の平方根で割る,src/optical_comm/dsp/chain.py:111-112
