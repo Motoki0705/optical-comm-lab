@@ -2,6 +2,9 @@
 
 > **再構築前の成果物（過去の参考）**: このディレクトリの run は 2026-12-19 の再構築より前の旧実装で作られました。本文中のコード・設定・コマンド（`scripts/`、`experiments/*.py`、`configs/`、`src/optical_comm/*.py`）は現在のブランチにはなく、再構築前の main 04cdd1d62232174341563f82bff9c16596e696f4（ローカルタグ `legacy/pre-nlc-rebuild-20261219`）にあります。ESN 最終 run の監査・再生成は 8a14756 の隔離 worktree で行います（[手順](../experiments/esn_longhaul/README.md)）。`transformer-nlc/` の結果索引・生成元 SHA・再生成手順は [experiments/transformer_nlc/README.md](../experiments/transformer_nlc/README.md) にあります。新しい run はここではなく `outputs/` に保存します。
 
+> 旧研究の記録にある `.work/` は、2026-12-20 に削除した旧一時ファイルと旧 worktree の保存先です。旧コードは `04cdd1d`（ローカルタグ `legacy/pre-nlc-rebuild-20261219`）にあります。`origin` の旧ブランチは次の9本です。
+> `refactor/experiment-workspaces`、`docs/paper-metric-reproduction`、`feat/transformer-data`、`integration/transformer-foundation`、`feat/transformer-model`、`docs/transformer-primary-spec`、`feat/transformer-report`、`feat/transformer-results`、`feat/transformer-training`。
+
 Each run is a `pilot-*` or `final-*` directory. Pilot scores are exploratory and
 are not mixed into held-out final scores. Raw waveforms can be regenerated from
 the resolved channel configuration and frame seeds; bulk traces and temporary

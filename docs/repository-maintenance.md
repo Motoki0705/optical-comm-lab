@@ -20,7 +20,7 @@
 
 親は開始前に、作業ディレクトリ、対象 commit、対象パス、管理 Issue/PR、各担当者の所有範囲と進行中の変更を揃える。`git status --short` と対象パスの一覧に加え、追跡済み差分および nonignored untracked ファイルの内容ハッシュを保存する。移動前後のパス、削除も一覧に残す。これは軽量な調査時点の記録であり、validator 用の全成果物固定を代替しない。
 
-対象は原則として `git ls-files` の追跡ファイルと `git ls-files --others --exclude-standard` の未追跡ファイル。無視されたキャッシュや一時出力を網羅するために ignore 設定を外さない。`.git/`、`.venv/`、依存パッケージ、Python/各種ツールのキャッシュ、`.work/`、ignore 対象の raw/bulk/temporary traces を除外する。大量データやモデル配列の全読み込みは不要で、対応する README・設定・マニフェスト・参照経路を調べる。対象を絞った場合は、調べていない範囲も記録する。
+対象は原則として `git ls-files` の追跡ファイルと `git ls-files --others --exclude-standard` の未追跡ファイル。無視されたキャッシュや一時出力を網羅するために ignore 設定を外さない。`.git/`、`.venv/`、依存パッケージ、Python/各種ツールのキャッシュ、`.worktrees/`、`outputs/`、ignore 対象の raw/bulk/temporary traces を除外する。大量データやモデル配列の全読み込みは不要で、対応する README・設定・マニフェスト・参照経路を調べる。対象を絞った場合は、調べていない範囲も記録する。
 
 並行作業中の対象が調査中に変わったら、親に知らせて影響範囲を保留するか、安定した版で読み直す。変更前後の観察を単一の確定した版として記録しない。
 
@@ -76,7 +76,7 @@ Related PR and issues: controlling PR, existing related issues, scan record
 節目・対象版: [start / structural change / pre-review], [base commit]
 dirty snapshot: [tracked diff, added/moved/deleted paths and content hashes]
 対象範囲: [directories/files and changes; tracked + nonignored untracked]
-除外範囲: [.git/.venv/dependencies/caches/.work/ignored bulk traces; other exclusions]
+除外範囲: [.git/, .venv/, dependencies, caches, .worktrees/, outputs/, ignored bulk traces, other exclusions]
 進行中の作業と所有者: [who owns which paths, unfinished work and completion checkpoint]
 既知事項・入力: [requirements/plan/READMEs, prior scan link, manifests]
 既存 Issue: [open + closed issue list, relevant bodies/comments and recurrence history]

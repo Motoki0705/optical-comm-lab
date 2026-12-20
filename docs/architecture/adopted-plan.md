@@ -1,5 +1,7 @@
 # 光ファイバー非線形補償の再構築と全モデルの実験
 
+> 本文は採用時の原文のままです。文中の `.work/` は 2026-12-20 にユーザーの指示で削除しました。「隣の papers.md」は [docs/papers/source-papers.md](../papers/source-papers.md) にあります。現在の規則は [AGENTS.md](../../AGENTS.md#worktrees-runs-and-outputs) を参照してください。
+
 ユーザーが採用した構成案。隣の papers.md はユーザー提供の9論文のMarkdown原文。論文の報告値・今後の比較案と、今回の測定値を区別する。原論文の図表・式・公開実装も確認して根拠を残す。
 
 ## 進め方

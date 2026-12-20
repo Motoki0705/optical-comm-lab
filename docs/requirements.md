@@ -91,6 +91,8 @@ Codex relayed the following user-approved request to Claude Code, which acts as 
 
 The two referenced files are tracked verbatim as [papers/source-papers.md](papers/source-papers.md) (papers.md) and [architecture/adopted-plan.md](architecture/adopted-plan.md) (implementation.md).
 
+> The two files now exist only at the tracked paths above. At the user’s request, the former `.work/` scratch area was deleted on 2026-12-20, so the quoted paths no longer exist. See [AGENTS.md](../AGENTS.md#worktrees-runs-and-outputs) for the current rules.
+
 Confirmed decisions for this task:
 
 - Preservation: old main 04cdd1d is kept in the local annotated tag `legacy/pre-nlc-rebuild-20261219`; an extracted copy matched all 693 tracked files. Work proceeds on `feat/nlc-rebuild-20261219`; main is not changed or merged.

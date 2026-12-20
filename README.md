@@ -10,12 +10,13 @@
 
 ## 環境
 
-Python 3.12 と [uv](https://docs.astral.sh/uv/) を使います。既存の `.venv` を変更しないよう、新しい環境は `.venv-nlc` に作ります。RTX 50 系 GPU では CUDA 12.8 版の PyTorch が必要で、`pyproject.toml` の uv 設定がそれを選びます。
+Python 3.12 と [uv](https://docs.astral.sh/uv/) を使います。メインのチェックアウトに共有環境 `.venv-nlc` を用意します。RTX 50 系 GPU では CUDA 12.8 版の PyTorch が必要で、`pyproject.toml` の uv 設定がそれを選びます。
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-nlc uv sync --python 3.12 --locked --group dev
-.venv-nlc/bin/python -m pytest -m "not slow"
 ```
+
+開発とテストは [AGENTS.md の手順](AGENTS.md#worktrees-runs-and-outputs) に従い、専用の worktree から共有環境を使います。
 
 ## ディレクトリ
 
@@ -38,7 +39,7 @@ UV_PROJECT_ENVIRONMENT=.venv-nlc uv sync --python 3.12 --locked --group dev
 - Kerr 効果の [物理シミュレーション映像](reports/animations/kerr_physics/index.html)、[空間 Kerr の解説](reports/animations/spatial_kerr/index.html)。
 - 旧研究の文書は [experiments/](experiments/README.md) と `docs/` の旧方法文書（[docs/README.md](docs/README.md) に一覧）。
 
-旧版を取り出すときは `git worktree add --detach .work/legacy-04cdd1d 04cdd1d` のように `.work/` に隔離し、保存済み成果物を上書きしないでください。
+旧版の参照用には、メインのチェックアウトから `git worktree add --detach .worktrees/legacy-04cdd1d 04cdd1d` で隔離した worktree を作ります。保存済み成果物を上書きせず、参照後は `git worktree remove .worktrees/legacy-04cdd1d` で片付けてください。
 
 ## 開発
 

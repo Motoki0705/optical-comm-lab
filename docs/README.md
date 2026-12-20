@@ -16,7 +16,7 @@
 
 ## 再構築前の研究の文書（過去の参考）
 
-次の文書は旧実装（再構築前の main 04cdd1d、ローカルタグ `legacy/pre-nlc-rebuild-20261219`）を説明します。保存済みの報告書・映像からリンクされているため、元の位置のまま変更せずに残します。文中のコード・設定・コマンドは現在のブランチにはありません。
+次の文書は旧実装（再構築前の main 04cdd1d、ローカルタグ `legacy/pre-nlc-rebuild-20261219`）を説明します。保存済みの報告書・映像からリンクされているため、元の位置のまま変更せずに残します。文中のコード・設定・コマンドは現在のブランチにはありません。旧一時領域の削除日と旧ブランチの一覧は [成果物の注記](../artifacts/README.md) を参照してください。
 
 - ESN 研究: [channel-methods.md](channel-methods.md)、[numerical-qualification.md](numerical-qualification.md)、[experiment-plan.md](experiment-plan.md)・[learning-methods.md](learning-methods.md)（正本は [experiments/esn_longhaul/docs/](../experiments/README.md)）
 - Kerr 映像: [kerr-physics.md](kerr-physics.md)、[kerr-rendering.md](kerr-rendering.md)、[spatial-kerr.md](spatial-kerr.md)、[spatial-kerr-rendering.md](spatial-kerr-rendering.md)
