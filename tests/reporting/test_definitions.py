@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from optical_comm.experiments.tracking import expected_runs, experiment_files
 from optical_comm.reporting.ablation import ABLATION_PAIRS, ablation_pairs
-from optical_comm.reporting.focus import FOCUS_RUNS, KNOWN_EXCEPTIONS
+from optical_comm.reporting.focus import FOCUS_RUNS, KNOWN_EXCEPTIONS, training_conditions
 from optical_comm.reporting.paper_values import (
     COMPARISONS,
     KEY_COLUMNS,
@@ -16,6 +17,7 @@ from optical_comm.reporting.paper_values import (
 )
 from optical_comm.reporting.records import RunRecord, load_records
 from optical_comm.reporting.tables import References, rmps_per_pol
+from optical_comm.training.config import load_training_config
 
 
 def _entries() -> set[tuple[str, str]]:
@@ -90,3 +92,28 @@ def test_derived_transformer_is_paired_at_each_power_without_expanding_other_pai
     for row in after[added].itertuples():
         assert row.partner == f"common_comparison/transformer__p{row.power_dbm:+.1f}dBm"
         assert row.partner_status == "not_run"
+
+
+def test_swiglu_rope_training_and_protocol(tmp_path):
+    records = load_records(tmp_path, experiment_files())
+    keys = {f"ablation/transformer_swiglu_rope__p{p:+.1f}dBm" for p in (0, 3, 6)}
+    derived = [r for r in records if r.key.startswith("ablation/transformer_swiglu_rope__")]
+    assert {r.key for r in derived} == keys
+    expected = replace(load_training_config(), micro_batch_positions=1024, max_wall_time_s=None)
+    for record in derived:
+        spec = record.spec
+        assert spec is not None and spec.seed == 0 and spec.lr_selection
+        assert load_training_config(spec.training, spec.training_overrides) == expected
+
+    table = training_conditions(records, References(records))
+    declared = table.declared_exception.str.contains(
+        "no wall-time cap (user request 2026-12-20)", regex=False, na=False
+    )
+    assert set(table.loc[declared, "run"]) == keys
+    assert set(table.loc[declared, "protocol_check"]) == {"declared exception only"}
+    assert table.loc[declared, "max_wall_time_s"].isna().all()
+    assert set(table.loc[table.run.str.startswith("ablation/"), "run"]) == keys
+
+    derived[0].config["training_config"] = {"max_wall_time_s": 1800, "patience": 16}
+    check = training_conditions(derived[:1], References([])).protocol_check.iloc[0]
+    assert check.startswith("UNDECLARED") and "max_wall_time_s" in check and "patience" in check

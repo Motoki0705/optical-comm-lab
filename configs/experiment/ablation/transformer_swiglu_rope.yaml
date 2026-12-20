@@ -1,5 +1,7 @@
-# User-requested derived experiment. Compare with common_comparison/transformer
-# at the same power. The four changes cannot be attributed individually.
+# Compare the four architecture changes together at equal power. The standard
+# common_comparison/transformer had a 30 min cap but reached 100 epochs at all
+# three powers. Also compare its queued common_extended rerun (400 epochs, 8 h)
+# once available.
 track: ablation
 defaults:
   dataset: sc_dp16qam_32gbd_20x80km
@@ -12,5 +14,6 @@ runs:
     model_config: transformer_swiglu_rope
     # FP32 saved tensors + Adam state are estimated at ~3 GiB before workspaces
     # for 4096 positions. Accumulate 4 x 1024 to fit alongside other GPU workloads.
-    training_overrides: {micro_batch_positions: 1024}
+    # User request (2026-12-20): no wall-time cap. Keep 100 epochs and early stopping.
+    training_overrides: {micro_batch_positions: 1024, max_wall_time_s: null}
     notes: "Derived experiment combining SwiGLU, RoPE, increased width and depth."

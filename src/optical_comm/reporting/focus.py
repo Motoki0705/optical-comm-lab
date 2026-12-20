@@ -239,6 +239,14 @@ KNOWN_EXCEPTIONS: dict[str, tuple[str, frozenset[str]]] = {
     ),
 }
 
+SWIGLU_ROPE_RUNS = {
+    f"{ABLATION}/transformer_swiglu_rope__{power_tag(power)}" for power in (0.0, 3.0, 6.0)
+}
+SWIGLU_ROPE_SETTINGS = {"micro_batch_positions": 1024, "max_wall_time_s": None}
+SWIGLU_ROPE_EXCEPTION = (
+    "no wall-time cap (user request 2026-12-20), gradient accumulation 4 x 1024 positions"
+)
+
 EXTENDED_BUDGET = {"max_epochs": 400, "max_wall_time_s": 28800.0}
 EXTENDED_EXCEPTION = (
     "derived run: 400 epochs including warm-up and cosine decay, 8 h cap, "
@@ -326,11 +334,10 @@ def _same(a: Any, b: Any) -> bool:
 def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for record in records:
-        if (
-            record.track not in (COMMON, EXTENDED)
-            or not record.learned_method
-            or not record.expected
-        ):
+        swiglu_rope = record.key in SWIGLU_ROPE_RUNS
+        if not record.learned_method or not record.expected:
+            continue
+        if record.track not in (COMMON, EXTENDED) and not swiglu_rope:
             continue
         tcfg = record.config.get("training_config") or {}
         overrides = record.training_overrides
@@ -369,12 +376,16 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
                 deviations.append(("evaluation", "test bits differ from the DSP-only run"))
         declared_text, allowed = KNOWN_EXCEPTIONS.get(record.base_name, ("", frozenset()))
         original = original_run(record.track, record.name)
-        if original:
-            declared_text = "; ".join(filter(None, (declared_text, EXTENDED_EXCEPTION)))
-            allowed = allowed.union(EXTENDED_BUDGET, {"lr_selection"})
-            for key, value in EXTENDED_BUDGET.items():
+        if swiglu_rope or original:
+            budget = SWIGLU_ROPE_SETTINGS if swiglu_rope else EXTENDED_BUDGET
+            exception = SWIGLU_ROPE_EXCEPTION if swiglu_rope else EXTENDED_EXCEPTION
+            declared_text = "; ".join(filter(None, (declared_text, exception)))
+            allowed = allowed.union(budget)
+            for key, value in budget.items():
                 if settings[key] != value:
                     deviations.append(("budget", f"expected {key} = {value}"))
+        if original:
+            allowed = allowed.union({"lr_selection"})
             if (tcfg or overrides).get("lr_schedule_epochs") not in (None, 400):
                 deviations.append(("schedule", "expected a 400-epoch schedule"))
             if (
