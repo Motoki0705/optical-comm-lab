@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify and mirror optical-comm-lab datasets and run outputs to E:
+Documentation=file://%h/projects/optical-comm-lab/.agents/ops/storage_mirror/README.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/optical-comm-lab
+ExecStart=%h/projects/optical-comm-lab/.venv-nlc/bin/python -B .agents/ops/storage_mirror/mirror.py cycle
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=infinity

@@ -123,7 +123,9 @@ class Equalizer(nn.Module):
 
 `configs/experiment/{paper_reproduction,common_comparison,ablation}/*.yaml` が channel・dataset・model・training・evaluation の設定名を組み合わせる。`runner` は「データ確保 → 学習 → best 固定・再読込 → val/test 評価 → 計算量・速度」を行い、`outputs/<track>/<run_name>/` に次を保存する。
 
-`config.yaml`（解決済み）、`provenance.json`（論文番号・図表・原論文からの変更点・dataset_id・seed・コマンド・git 版・環境・機器）、`train_log.jsonl`、`train_summary.json`（停止理由、学習成立の判定と余裕、best の再読込照合）、`best.pt`（＋`last.pt` と学習率予備試行の重みは git 管理外）、`metrics/{val,test}.json`、`complexity.json`、`predictions_sample.npz`（星座図用の小標本）、`figures/`。
+`config.yaml`（解決済み）、`provenance.json`（論文番号・図表・原論文からの変更点・dataset_id・seed・コマンド・git 版・環境・機器）、`train_log.jsonl`、`train_summary.json`（停止理由、学習成立の判定と余裕、best の再読込照合）、`best.pt`、`last.pt`、学習率予備試行の重み、`metrics/{val,test}.json`、`complexity.json`、`predictions_sample.npz`（星座図用の小標本）、`figures/`。
+
+`outputs/` 全体は Git 管理外。`outputs/` と `datasets/` は D: の作業用ファイルを保持し、毎時 E: に複製する。[ミラーの設定・検証・復元手順](../../.agents/ops/storage_mirror/README.md)を参照。
 
 3系統は名前空間で分ける: `paper_reproduction`（原論文条件）、`common_comparison`（共通伝送路・同一データ）、`ablation`（要素別検証・派生実験）。原論文の報告値は `docs/papers/reported_values.csv` に別保存し、実測値と同じ列に混ぜない。
 

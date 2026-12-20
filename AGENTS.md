@@ -16,8 +16,8 @@ Keep this `AGENTS.md` at the repository root; do not proliferate nested copies. 
 | --- | --- |
 | `src/optical_comm/` | Reusable simulation (transmitter, fiber, amplifier, receiver, OFDM), DSP, fixed-data, model, baseline, training, evaluation, visualization, experiment-runner and CLI packages. Add a model as `models/<name>/` with its own model, config, registration and tests; shared numerical mechanisms are not duplicated. |
 | `configs/` | Named channel, dataset, model, training and evaluation settings, and experiment settings under `configs/experiment/{paper_reproduction,common_comparison,common_extended,ablation}/`. |
-| `datasets/` | Generated fixed datasets. HDF5 payloads are ignored; manifests with seeds, content hashes and regeneration commands are tracked. |
-| `outputs/` | Named run directories: resolved config, provenance, logs, selected checkpoint, metrics, complexity and compact samples. Bulk traces and `last` checkpoints are ignored. |
+| `datasets/` | 固定データは D: に生成し、E: にミラーする。seed・ハッシュ・再生成コマンドを含む manifest は Git で追跡し、HDF5・NPZ・ロックは除外する。 |
+| `outputs/` | 実行ごとの設定・由来・ログ・重み・評価値・計算量・標本と進捗表は全て Git 管理外。D: に保持し、[毎時のミラー](.agents/ops/storage_mirror/README.md)で E: に複製する。 |
 | `tests/` | Analytic limits, data isolation, reproducibility, and substantive regression tests. Do not mirror implementation internals. |
 | `docs/` | Requirements, architecture contracts, physics, dataset, evaluation, paper sources, and research decisions. Consolidate related investigation notes. Pre-rebuild method documents are kept as historical references. |
 | `reports/` | Reader-facing reports and figures; the rebuild report lives in its own subdirectory. Explain axes, units, uncertainty, and the scope of each conclusion. Existing reports are preserved historical results. |
