@@ -1,0 +1,350 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+.nr { font-family: var(--font-anthropic-sans); color: var(--color-fg); display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+.nr h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0 0 var(--cds-gap-sm); line-height: 1.3; }
+.nr h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-sm); }
+.nr h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.nr h4 { font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); margin: var(--cds-gap-md) 0 var(--cds-gap-xs); color: var(--color-fg-muted); }
+.nr p, .nr li { line-height: 1.75; }
+.nr p { margin: 0 0 var(--cds-gap-sm); max-width: 62em; }
+.nr ul, .nr ol { margin: 0 0 var(--cds-gap-sm); padding-left: 1.4em; max-width: 62em; }
+.nr code { font-size: 0.92em; overflow-wrap: anywhere; }
+.nr-section { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+.nr-muted { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.nr-take { font-size: var(--cds-font-size-body); }
+.nr-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.nr-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--cds-gap-md); }
+.nr-tile-label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-xs); }
+.nr-big { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nr-unit { font-size: var(--cds-font-size-body); color: var(--color-fg-muted); margin-left: 0.2em; }
+.nr-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nr-chart { position: relative; width: 100%; min-height: 360px; }
+.nr-chart-sm { min-height: 170px; }
+.nr-chart svg { display: block; overflow: visible; }
+.nr-chart svg text { font-size: var(--cds-font-size-caption); fill: var(--cds-text-secondary); }
+.nr-chart .tick line { stroke: var(--cds-chart-grid); }
+.nr-chart .domain { stroke: var(--cds-chart-axis); }
+.nr-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--color-border-line); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); font-size: var(--cds-font-size-caption); color: var(--color-fg); line-height: 1.6; max-width: 280px; z-index: 3; }
+.nr-tip b { font-weight: var(--cds-font-weight-medium); }
+.nr-controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm) var(--cds-gap-lg); align-items: center; margin: 0 0 var(--cds-gap-sm); }
+.nr-controls label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); display: inline-flex; gap: var(--cds-gap-xs); align-items: center; }
+.nr-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-sm); margin: var(--cds-gap-sm) 0 0; }
+.nr-key { font: inherit; font-size: var(--cds-font-size-caption); color: var(--color-fg); background: transparent; border: 1px solid var(--color-border-line); border-radius: 999px; padding: 2px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.nr-key:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.nr-key[aria-pressed="true"] { text-decoration: underline; border-color: var(--color-fg); }
+.nr-sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--color-fg-muted); }
+.nr-shape { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nr-table-wrap { overflow-x: auto; }
+.nr table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); }
+.nr th, .nr td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--color-border-line); vertical-align: top; }
+.nr th { font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); white-space: nowrap; }
+.nr th.r, .nr td.r { text-align: right; }
+.nr td.nr-src { color: var(--color-fg-muted); overflow-wrap: anywhere; min-width: 12em; }
+.nr td.nr-small { color: var(--color-fg-muted); }
+.nr td.nr-bound::after { content: " 以上"; color: var(--color-fg-muted); }
+.nr td.nr-cap { color: var(--color-warn); }
+.nr-flow { display: flex; flex-direction: column; gap: 0; container-type: inline-size; }
+.nr-flow-row { display: flex; flex-direction: column; align-items: stretch; }
+.nr-node { background: var(--color-bg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md); min-width: 0; }
+.nr-node h3 { margin-bottom: var(--cds-gap-xs); }
+.nr-node ul, .nr-node ol { font-size: var(--cds-font-size-caption); margin: 0; padding-left: 1.2em; }
+.nr-node li { line-height: 1.6; }
+.nr-node-repeat { box-shadow: 4px 4px 0 -1px var(--color-bg), 4px 4px 0 0 var(--color-border-line), 8px 8px 0 -1px var(--color-bg), 8px 8px 0 0 var(--color-border-line); margin-right: 8px; margin-bottom: 8px; }
+.nr-arrow { align-self: center; color: var(--color-fg-muted); font-size: 18px; line-height: 1; padding: 6px; }
+.nr-arrow::before { content: "↓"; }
+@container (min-width: 860px) {
+  .nr-flow-row { flex-direction: row; align-items: stretch; }
+  .nr-flow-row > .nr-node { flex: 1 1 0; }
+  .nr-arrow::before { content: "→"; }
+}
+.nr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--cds-gap-md); }
+.nr-caveats li { margin-bottom: var(--cds-gap-xs); }
+.nr details summary { cursor: pointer; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+@media print { .nr-card { break-inside: avoid; } }
+</style>
+
+<div class="nr" lang="ja" data-read>
+
+<header id="top" class="nr-section">
+  <div>
+    <h1>非線形補償 共通条件の比較結果</h1>
+    <p>単一チャネルの DP-16QAM 信号を 80 km × 20 スパン伝送する共通の伝送路で、学習不要の基準 5 方式と学習型 11 方式を、同じデータ・同じ学習規約・同じ評価ビットで比べました。学習型は検証データで最良の重みを選んで固定し、別に取り分けたテストデータで評価しています。ΔQ は、同じ入射電力・同じテストデータでの「共通 DSP のみ」との Q の差です。</p>
+    <p class="nr-take" id="takeaway">
+      <span id="take-win">単段 DBP（フィルタあり）は、0・+3・+6 dBm のすべてで学習型の最良を上回りました。</span>
+      <span id="take-mixed" hidden>単段 DBP（フィルタあり）を学習型の最良が上回った電力があります。</span>
+      <span data-draw="takepick"></span>
+      +3 dBm では、学習型で最良の <b data-draw="v" data-source="best_learned" data-field="label_ja" data-where="power_dbm=3" data-fmt="text">—</b> が ΔQ <b class="nr-num" data-draw="v" data-source="best_learned" data-field="delta_q_db" data-where="power_dbm=3" data-fmt="dq">—</b> dB、単段 DBP（フィルタあり）は <b class="nr-num" data-draw="v" data-source="best_learned" data-field="dbp1_delta_q_db" data-where="power_dbm=3" data-fmt="dq">—</b> dB でした。単段 DBP の乗算数は偏波シンボルあたり <b class="nr-num" data-draw="v" data-source="runs" data-field="rmps_theoretical_per_pol_symbol" data-where="run=dbp_1step_filtered__p%2B3.0dBm" data-fmt="int">—</b> 回です。
+    </p>
+    <p class="nr-muted">この版は、予算の上限（100 エポックまたは 30 分）で止まった学習 run も、止まった時点の結果のまま載せています。予算を広げた再学習は別に実施し、終わり次第追記します。原論文条件の再現と要素別検証は、このページの範囲外です。</p>
+  </div>
+
+  <div class="nr-tiles">
+    <div class="nr-card" id="kpi-best" data-embeddable>
+      <p class="nr-tile-label">+3 dBm で最良の学習型（ΔQ）</p>
+      <div><span class="nr-big" data-draw="v" data-source="best_learned" data-field="delta_q_db" data-where="power_dbm=3" data-fmt="dq">—</span><span class="nr-unit">dB</span></div>
+      <p class="nr-muted"><span data-draw="v" data-source="best_learned" data-field="label_ja" data-where="power_dbm=3" data-fmt="text">—</span>・乗算 <span class="nr-num" data-draw="v" data-source="best_learned" data-field="rmps" data-where="power_dbm=3" data-fmt="int">—</span> 回／偏波シンボル</p>
+    </div>
+    <div class="nr-card" id="kpi-dbp" data-embeddable>
+      <p class="nr-tile-label">+3 dBm の単段 DBP（フィルタあり）（ΔQ）</p>
+      <div><span class="nr-big" data-draw="v" data-source="runs" data-field="delta_q_db" data-where="run=dbp_1step_filtered__p%2B3.0dBm" data-fmt="dq">—</span><span class="nr-unit">dB</span></div>
+      <p class="nr-muted">乗算 <span class="nr-num" data-draw="v" data-source="runs" data-field="rmps_theoretical_per_pol_symbol" data-where="run=dbp_1step_filtered__p%2B3.0dBm" data-fmt="int">—</span> 回／偏波シンボル・学習なし</p>
+    </div>
+    <div class="nr-card" id="kpi-budget" data-embeddable>
+      <p class="nr-tile-label">予算の上限で止まった学習 run</p>
+      <div><span class="nr-big" data-draw="v" data-source="summary" data-field="n_capped" data-row="0" data-fmt="int">—</span><span class="nr-unit">/ <span data-draw="v" data-source="summary" data-field="n_learned" data-row="0" data-fmt="int">—</span> run</span></div>
+      <p class="nr-muted">100 エポック上限 <span class="nr-num" data-draw="v" data-source="summary" data-field="n_max_epochs" data-row="0" data-fmt="int">—</span> run・30 分上限 <span class="nr-num" data-draw="v" data-source="summary" data-field="n_time_limit" data-row="0" data-fmt="int">—</span> run</p>
+    </div>
+    <div class="nr-card" id="kpi-bits" data-embeddable>
+      <p class="nr-tile-label">テストの評価ビット数（各 run 共通）</p>
+      <div><span class="nr-big" data-draw="v" data-source="link" data-field="value" data-where="key=test_bits" data-fmt="int">—</span><span class="nr-unit">bit</span></div>
+      <p class="nr-muted">誤り 0 件のときは Q が <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=zero_error_q_db" data-fmt="q">—</span> dB 以上としか言えない</p>
+    </div>
+  </div>
+</header>
+
+<section id="link" class="nr-section">
+  <h2>伝送路</h2>
+  <p>全方式が同じ送信信号・伝送路・受信処理を共有し、違うのは「共通 DSP の後（DBP は分散補償の代わり）に入れる補償器」だけです。</p>
+
+  <div class="nr-card" id="link-flow" data-embeddable>
+    <h3>構成</h3>
+    <div class="nr-flow">
+      <div class="nr-flow-row">
+        <div class="nr-node" id="node-tx">
+          <h3>送信</h3>
+          <ul>
+            <li>DP-<span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=signal.modulation_order" data-fmt="auto">—</span>QAM（2 偏波・<span data-draw="v" data-source="link" data-field="value" data-where="key=mapping" data-fmt="text">—</span> 符号）</li>
+            <li><span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=signal.symbol_rate_gbaud" data-fmt="auto">—</span> GBd、RRC ロールオフ <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=signal.rolloff" data-fmt="auto">—</span></li>
+            <li>波長 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=signal.wavelength_nm" data-fmt="auto">—</span> nm、<span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=signal.n_channels" data-fmt="auto">—</span> チャネル</li>
+            <li>入射電力 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=launch_powers_dbm" data-fmt="range">—</span> dBm（両偏波合計）</li>
+          </ul>
+        </div>
+        <div class="nr-arrow" aria-hidden="true"></div>
+        <div class="nr-node nr-node-repeat" id="node-span">
+          <h3>ファイバ ＋ EDFA × <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=fiber.n_spans" data-fmt="auto">—</span> スパン</h3>
+          <ul>
+            <li>SSMF <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=fiber.span_length_km" data-fmt="auto">—</span> km：損失 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=fiber.alpha_db_per_km" data-fmt="auto">—</span> dB/km、分散 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=fiber.dispersion_ps_per_nm_km" data-fmt="auto">—</span> ps/(nm·km)、γ <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=fiber.gamma_per_w_km" data-fmt="auto">—</span> 1/(W·km)</li>
+            <li>EDFA：利得 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=gain_db" data-fmt="auto">—</span> dB、雑音指数 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=amplifier.noise_figure_db" data-fmt="auto">—</span> dB、ASE を付加</li>
+            <li>全長 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=link_length_km" data-fmt="int">—</span> km、累積分散 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=dispersion_ps_per_nm" data-fmt="int">—</span> ps/nm、送信側の分散補償なし</li>
+            <li>Manakov SSFM（1 刻みの非線形位相 ≤ <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=ssfm.max_nonlinear_phase_deg" data-fmt="auto">—</span>°、刻み長 ≤ <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=ssfm.max_step_km" data-fmt="auto">—</span> km）</li>
+          </ul>
+        </div>
+        <div class="nr-arrow" aria-hidden="true"></div>
+        <div class="nr-node" id="node-rx">
+          <h3>受信</h3>
+          <ul>
+            <li><span data-draw="v" data-source="link" data-field="value" data-where="key=detection" data-fmt="text">—</span></li>
+            <li>帯域 ±<span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=cutoff_ghz" data-fmt="auto">—</span> GHz、<span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=signal.sps_store" data-fmt="auto">—</span> 標本／シンボルで保存</li>
+            <li>分散による広がり 約 <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=cd_memory_symbols" data-fmt="int">—</span> シンボル</li>
+          </ul>
+        </div>
+      </div>
+      <div class="nr-arrow" aria-hidden="true" style="align-self:flex-end;margin-right:12%"></div>
+      <div class="nr-flow-row">
+        <div class="nr-node" id="node-dsp">
+          <h3>共通 DSP（全方式で同じ）</h3>
+          <ol data-draw="dsplist" data-source="dsp_chain"></ol>
+          <p class="nr-muted" style="margin:6px 0 0">DBP は分散補償の位置で逆伝搬を行い、残りの段は共通です。</p>
+        </div>
+        <div class="nr-arrow" aria-hidden="true"></div>
+        <div class="nr-node" id="node-eq">
+          <h3>比べる補償器</h3>
+          <ul>
+            <li>基準：DSP のみ、線形 FIR、DBP（多段・単段フィルタあり・単段フィルタなし）</li>
+            <li>学習型 11 方式：DSP 出力（1 標本／シンボル）の窓から中央の歪みを推定</li>
+            <li>学習型の入力電力は 0・+3・+6 dBm、基準は −3〜+7 dBm の 1 dB 刻み</li>
+          </ul>
+        </div>
+        <div class="nr-arrow" aria-hidden="true"></div>
+        <div class="nr-node" id="node-eval">
+          <h3>評価</h3>
+          <ul>
+            <li>判定の前に、偏波ごとの複素利得を検証データで推定して補正</li>
+            <li>テスト <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=test_bits" data-fmt="int">—</span> bit の硬判定 → BER → Q</li>
+            <li>誤り 0 件なら Q ≥ <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=zero_error_q_db" data-fmt="q">—</span> dB（片側 95 %）</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nr-card" id="link-profile" data-embeddable>
+    <h3>距離に沿った信号電力・累積分散・累積非線形位相</h3>
+    <p class="nr-muted">入射電力 0・+3・+6 dBm（両偏波合計）の公称値。信号電力は ASE を含まず、非線形位相は平均電力から求めた目安です。</p>
+    <div class="nr-legend" aria-label="入射電力の凡例">
+      <span class="nr-key" data-power="0"><span class="nr-sw" data-power="0"></span>0 dBm</span>
+      <span class="nr-key" data-power="3"><span class="nr-sw" data-power="3"></span>+3 dBm</span>
+      <span class="nr-key" data-power="6"><span class="nr-sw" data-power="6"></span>+6 dBm</span>
+    </div>
+    <div class="nr-chart" data-draw="profile" data-source="link_profile" style="min-height:470px"></div>
+  </div>
+
+  <div class="nr-card" id="link-params">
+    <h3>パラメータ一覧</h3>
+    <p class="nr-muted">設定ファイルの値と、そこから導いた量（式つき）。出典はファイルとキー、または実装の行です。</p>
+    <h4>送信</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="送信"></tbody></table></div>
+    <h4>ファイバ</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="ファイバ"></tbody></table></div>
+    <h4>増幅</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="増幅"></tbody></table></div>
+    <h4>受信</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="受信"></tbody></table></div>
+    <h4>数値計算</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="数値計算"></tbody></table></div>
+    <h4>データ分割</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="データ分割"></tbody></table></div>
+    <h4>評価</h4>
+    <div class="nr-table-wrap"><table data-source="link" data-row-key="key"><thead><tr><th data-field="label_ja">項目</th><th data-field="symbol">記号</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="formula">式</th><th data-field="source">出典</th></tr></thead><tbody data-draw="ptable" data-group="評価"></tbody></table></div>
+  </div>
+
+  <div class="nr-card" id="dsp-chain">
+    <h3>共通 DSP の各段</h3>
+    <div class="nr-table-wrap"><table data-source="dsp_chain" data-row-key="key"><thead><tr><th data-field="order" class="r">順</th><th data-field="label_ja">段</th><th data-field="parameters">条件</th><th data-field="source">実装</th></tr></thead><tbody data-draw="dsptable"></tbody></table></div>
+  </div>
+</section>
+
+<section id="protocol" class="nr-section">
+  <h2>比較の規約</h2>
+  <p>学習型はすべて同じ損失・更新あたりの位置数・学習率候補・停止規則・seed で学習し、検証 MSE が最小のエポックの重みを読み戻してからテストしました。方式ごとに事前に宣言した例外は、方式一覧の右端の列にあります。</p>
+  <div class="nr-card" id="protocol-rules">
+    <h3>学習と評価の規則</h3>
+    <div class="nr-table-wrap"><table data-source="protocol" data-row-key="key"><thead><tr><th data-field="group">区分</th><th data-field="label_ja">項目</th><th data-field="value" class="r">値</th><th data-field="unit">単位</th><th data-field="source">出典</th></tr></thead><tbody data-draw="prtable"></tbody></table></div>
+  </div>
+  <div class="nr-card" id="method-list">
+    <h3>方式一覧</h3>
+    <p class="nr-muted">乗算数は出力の 1 偏波シンボルあたりの実数乗算回数（共通 DSP を除く、複素乗算 1 回 = 実数乗算 4 回）。理論値は式による計数、実装の計数は実際に行う乗算です。DBP は Hamgini らの式（9）による偏波あたりの値で、実装の計数はありません。文脈は入力窓の左・出力・右の位置数です。</p>
+    <div class="nr-table-wrap"><table data-source="models" data-row-key="method"><thead><tr><th data-field="label_ja">方式</th><th data-field="family">系統</th><th data-field="architecture_ja">構成</th><th data-field="origin">出典</th><th data-field="context_left" class="r">左</th><th data-field="context_out" class="r">出力</th><th data-field="context_right" class="r">右</th><th data-field="params" class="r">パラメータ数</th><th data-field="rmps_theoretical_per_pol_symbol" class="r">乗算（理論）</th><th data-field="rmps_executed_per_pol_symbol" class="r">乗算（実装）</th><th data-field="lookahead_positions" class="r">先読み</th><th data-field="declared_exception">宣言した例外</th></tr></thead><tbody data-draw="mtable"></tbody></table></div>
+  </div>
+</section>
+
+<section id="results" class="nr-section">
+  <h2>結果</h2>
+  <div class="nr-card" id="scatter" data-embeddable>
+    <h3>乗算数と ΔQ（0・+3・+6 dBm、テスト）</h3>
+    <p class="nr-muted">横軸は出力の 1 偏波シンボルあたりの実数乗算回数（対数）、縦軸は同じ電力の「共通 DSP のみ」との Q の差。点の形が入射電力、色が系統です。白抜きは誤り 0 件で Q が下限値のため、ΔQ もそれ以上という意味です。灰色の帯（±0.1 dB）の中の差は主張しません。同じ方式の点は細い線で結んでいます。</p>
+    <div class="nr-controls">
+      <label>ΔQ <select class="dash-select" id="sc-mode" aria-label="ΔQ の種類"><option value="corr">利得補正後（主指標）</option><option value="raw">利得補正前</option></select></label>
+      <label>横軸 <select class="dash-select" id="sc-x" aria-label="乗算数の種類"><option value="th">理論値</option><option value="ex">実装の計数</option></select></label>
+      <span class="nr-shape">● 0 dBm　▲ +3 dBm　■ +6 dBm</span>
+    </div>
+    <div class="nr-chart" data-draw="scatter" data-source="runs" style="min-height:420px"></div>
+    <p class="nr-muted" data-draw="scnote" data-source="summary"></p>
+    <div class="nr-legend" id="sc-legend" aria-label="方式の凡例（押すと強調）">
+      <button type="button" class="nr-key" data-method="linear" aria-pressed="false"><span class="nr-sw" data-family="FIR"></span>線形等化</button>
+      <button type="button" class="nr-key" data-method="dbp_ideal" aria-pressed="false"><span class="nr-sw" data-family="DBP"></span>多段DBP</button>
+      <button type="button" class="nr-key" data-method="dbp_1step_filtered" aria-pressed="false"><span class="nr-sw" data-family="DBP"></span>単段DBP（フィルタあり）</button>
+      <button type="button" class="nr-key" data-method="dbp_1step_unfiltered" aria-pressed="false"><span class="nr-sw" data-family="DBP"></span>単段DBP（フィルタなし）</button>
+      <button type="button" class="nr-key" data-method="mlp" aria-pressed="false"><span class="nr-sw" data-family="MLP"></span>全結合NN</button>
+      <button type="button" class="nr-key" data-method="triplet_nn" aria-pressed="false"><span class="nr-sw" data-family="MLP"></span>三重積NN</button>
+      <button type="button" class="nr-key" data-method="cnn" aria-pressed="false"><span class="nr-sw" data-family="CNN"></span>畳み込みNN</button>
+      <button type="button" class="nr-key" data-method="bilstm" aria-pressed="false"><span class="nr-sw" data-family="RNN"></span>双方向LSTM</button>
+      <button type="button" class="nr-key" data-method="cnn_bilstm" aria-pressed="false"><span class="nr-sw" data-family="RNN"></span>CNN＋双方向LSTM</button>
+      <button type="button" class="nr-key" data-method="transformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>標準Transformer</button>
+      <button type="button" class="nr-key" data-method="masked_transformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>物理マスクTransformer</button>
+      <button type="button" class="nr-key" data-method="nleformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>NLEformer</button>
+      <button type="button" class="nr-key" data-method="performer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>Performer</button>
+      <button type="button" class="nr-key" data-method="preformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>Preformer</button>
+      <button type="button" class="nr-key" data-method="ltne_sc_derived" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>LTNE派生版（単一搬送波）</button>
+    </div>
+  </div>
+
+  <div class="nr-card" id="dq-table" data-embeddable>
+    <h3>方式ごとの ΔQ（テスト、利得補正後）</h3>
+    <p class="nr-muted">「以上」は誤り 0 件による下限。灰色の数値は ±0.1 dB 未満で、差を主張しないものです。</p>
+    <div class="nr-table-wrap"><table data-source="by_method" data-row-key="method"><thead><tr><th data-field="label_ja">方式</th><th data-field="family">系統</th><th data-field="rmps_th" class="r">乗算（理論）</th><th data-field="params" class="r">パラメータ数</th><th data-field="dq_0" class="r">0 dBm</th><th data-field="dq_3" class="r">+3 dBm</th><th data-field="dq_6" class="r">+6 dBm</th></tr></thead><tbody data-draw="dqtable"></tbody></table></div>
+  </div>
+
+  <div class="nr-card" id="q-power" data-embeddable>
+    <h3>入射電力とテスト Q</h3>
+    <p class="nr-muted">基準 5 方式は −3〜+7 dBm の 11 点、学習型は 0・+3・+6 dBm の 3 点。破線は誤り 0 件のときの下限で、そこに並ぶ白抜きの点は実際にはそれ以上です。凡例を押すと方式を強調します（上の散布図と連動）。</p>
+    <div class="nr-controls"><span class="nr-muted" data-draw="qpmode"></span></div>
+    <div class="nr-chart" data-draw="qpower" data-source="runs link" style="min-height:400px"></div>
+    <div class="nr-legend" id="qp-legend" aria-label="方式の凡例（押すと強調）">
+      <button type="button" class="nr-key" data-method="dsp_only" aria-pressed="false"><span class="nr-sw" data-family="DSP"></span>共通DSPのみ</button>
+      <button type="button" class="nr-key" data-method="linear" aria-pressed="false"><span class="nr-sw" data-family="FIR"></span>線形等化</button>
+      <button type="button" class="nr-key" data-method="dbp_ideal" aria-pressed="false"><span class="nr-sw" data-family="DBP"></span>多段DBP</button>
+      <button type="button" class="nr-key" data-method="dbp_1step_filtered" aria-pressed="false"><span class="nr-sw" data-family="DBP"></span>単段DBP（フィルタあり）</button>
+      <button type="button" class="nr-key" data-method="dbp_1step_unfiltered" aria-pressed="false"><span class="nr-sw" data-family="DBP"></span>単段DBP（フィルタなし）</button>
+      <button type="button" class="nr-key" data-method="mlp" aria-pressed="false"><span class="nr-sw" data-family="MLP"></span>全結合NN</button>
+      <button type="button" class="nr-key" data-method="triplet_nn" aria-pressed="false"><span class="nr-sw" data-family="MLP"></span>三重積NN</button>
+      <button type="button" class="nr-key" data-method="cnn" aria-pressed="false"><span class="nr-sw" data-family="CNN"></span>畳み込みNN</button>
+      <button type="button" class="nr-key" data-method="bilstm" aria-pressed="false"><span class="nr-sw" data-family="RNN"></span>双方向LSTM</button>
+      <button type="button" class="nr-key" data-method="cnn_bilstm" aria-pressed="false"><span class="nr-sw" data-family="RNN"></span>CNN＋双方向LSTM</button>
+      <button type="button" class="nr-key" data-method="transformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>標準Transformer</button>
+      <button type="button" class="nr-key" data-method="masked_transformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>物理マスクTransformer</button>
+      <button type="button" class="nr-key" data-method="nleformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>NLEformer</button>
+      <button type="button" class="nr-key" data-method="performer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>Performer</button>
+      <button type="button" class="nr-key" data-method="preformer" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>Preformer</button>
+      <button type="button" class="nr-key" data-method="ltne_sc_derived" aria-pressed="false"><span class="nr-sw" data-family="Transformer"></span>LTNE派生版（単一搬送波）</button>
+    </div>
+  </div>
+</section>
+
+<section id="training" class="nr-section">
+  <h2>学習の経過</h2>
+  <p>学習型 <span class="nr-num" data-draw="v" data-source="summary" data-field="n_learned" data-row="0" data-fmt="int">—</span> run のうち、検証 MSE の改善が 15 エポック止まって終わった（早期終了）のは <span class="nr-num" data-draw="v" data-source="summary" data-field="n_early" data-row="0" data-fmt="int">—</span> run です。残る <span class="nr-num" data-draw="v" data-source="summary" data-field="n_capped" data-row="0" data-fmt="int">—</span> run は予算の上限で止まり、最良のエポックが最後かその直前だった run は <span class="nr-num" data-draw="v" data-source="summary" data-field="n_best_at_end" data-row="0" data-fmt="int">—</span> 本あります。学習率は 100 エポックかけて下がり切る設計なので、100 エポックで止まった run は学習率を下げ切った状態で終わっています。</p>
+  <div class="nr-legend" aria-label="入射電力の凡例">
+    <span class="nr-key" data-power="0"><span class="nr-sw" data-power="0"></span>0 dBm</span>
+    <span class="nr-key" data-power="3"><span class="nr-sw" data-power="3"></span>+3 dBm</span>
+    <span class="nr-key" data-power="6"><span class="nr-sw" data-power="6"></span>+6 dBm</span>
+    <span class="nr-shape">縦軸：検証 MSE ÷ 補償なしの MSE（対数）・点：採用したエポック・×：予算の上限で停止</span>
+  </div>
+  <div class="nr-grid" id="curves">
+    <figure class="nr-card" id="curve-triplet_nn" style="margin:0"><h3>三重積NN</h3><p class="nr-muted" data-draw="curvenote" data-method="triplet_nn" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="triplet_nn" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-mlp" style="margin:0"><h3>全結合NN</h3><p class="nr-muted" data-draw="curvenote" data-method="mlp" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="mlp" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-cnn" style="margin:0"><h3>畳み込みNN</h3><p class="nr-muted" data-draw="curvenote" data-method="cnn" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="cnn" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-bilstm" style="margin:0"><h3>双方向LSTM</h3><p class="nr-muted" data-draw="curvenote" data-method="bilstm" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="bilstm" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-cnn_bilstm" style="margin:0"><h3>CNN＋双方向LSTM</h3><p class="nr-muted" data-draw="curvenote" data-method="cnn_bilstm" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="cnn_bilstm" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-transformer" style="margin:0"><h3>標準Transformer</h3><p class="nr-muted" data-draw="curvenote" data-method="transformer" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="transformer" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-masked_transformer" style="margin:0"><h3>物理マスクTransformer</h3><p class="nr-muted" data-draw="curvenote" data-method="masked_transformer" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="masked_transformer" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-nleformer" style="margin:0"><h3>NLEformer</h3><p class="nr-muted" data-draw="curvenote" data-method="nleformer" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="nleformer" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-performer" style="margin:0"><h3>Performer</h3><p class="nr-muted" data-draw="curvenote" data-method="performer" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="performer" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-preformer" style="margin:0"><h3>Preformer</h3><p class="nr-muted" data-draw="curvenote" data-method="preformer" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="preformer" data-source="curves runs"></div></figure>
+    <figure class="nr-card" id="curve-ltne_sc_derived" style="margin:0"><h3>LTNE派生版（単一搬送波）</h3><p class="nr-muted" data-draw="curvenote" data-method="ltne_sc_derived" data-source="runs"></p><div class="nr-chart nr-chart-sm" data-draw="curve" data-method="ltne_sc_derived" data-source="curves runs"></div></figure>
+  </div>
+  <div class="nr-card" id="train-table">
+    <h3>学習 run の一覧</h3>
+    <p class="nr-muted">停止理由が予算の上限のものは色を変えています。検証 ΔQ は検証データでの DSP のみとの差、テスト ΔQ が主指標です。再読込は最良重みを読み戻したときに検証 MSE が一致したかどうかです。</p>
+    <div class="nr-table-wrap"><table data-source="runs" data-row-key="run"><thead><tr><th data-field="label_ja">方式</th><th data-field="power_dbm" class="r">電力 [dBm]</th><th data-field="stop_reason">停止理由</th><th data-field="epochs_completed" class="r">エポック</th><th data-field="best_epoch" class="r">採用エポック</th><th data-field="selected_lr" class="r">学習率</th><th data-field="wall_time_s" class="r">学習時間 [s]</th><th data-field="val_delta_q_db" class="r">検証 ΔQ</th><th data-field="delta_q_db" class="r">テスト ΔQ</th><th data-field="reload_ok">再読込</th></tr></thead><tbody data-draw="ttable"></tbody></table></div>
+  </div>
+</section>
+
+<section id="caveats" class="nr-section">
+  <h2>読むときの注意</h2>
+  <div class="nr-card">
+    <ul class="nr-caveats">
+      <li><b>誤り 0 件の上限。</b>テストで誤りが 0 件だった <span class="nr-num" data-draw="v" data-source="summary" data-field="n_bound" data-row="0" data-fmt="int">—</span> run は、Q が <span class="nr-num" data-draw="v" data-source="link" data-field="value" data-where="key=zero_error_q_db" data-fmt="q">—</span> dB 以上としか言えません。多段 DBP の +1〜+7 dBm がこれにあたり、その ΔQ は下限です。</li>
+      <li><b>予算の上限。</b>学習型 <span class="nr-num" data-draw="v" data-source="summary" data-field="n_learned" data-row="0" data-fmt="int">—</span> run のうち <span class="nr-num" data-draw="v" data-source="summary" data-field="n_capped" data-row="0" data-fmt="int">—</span> run は上限で止まった時点の結果です。予算を広げた再学習（400 エポック・8 時間、学習率は今回選んだ値）を別に実施します。</li>
+      <li><b>0.1 dB 未満の差。</b>学習型のうち <span class="nr-num" data-draw="v" data-source="summary" data-field="n_small" data-row="0" data-fmt="int">—</span> run は DSP のみとの差が ±0.1 dB 未満で、優劣を主張しません。</li>
+      <li><b>利得補正の影響。</b>判定前の利得補正の有無で ΔQ の符号が変わる run が <span class="nr-num" data-draw="v" data-source="summary" data-field="n_sign_differs" data-row="0" data-fmt="int">—</span> 件、0.1 dB 基準の判定が変わる run が <span class="nr-num" data-draw="v" data-source="summary" data-field="n_claim_differs" data-row="0" data-fmt="int">—</span> 件あります。散布図で補正前に切り替えると確認できます。</li>
+      <li><b>DBP に有利な条件。</b>単一チャネル（チャネル間の非線形なし）で、受信は理想コヒーレント（レーザ位相雑音・周波数偏差なし）です。DBP が伝送路の決定論的な歪みをほぼ逆にたどれる条件で、WDM の結論にはそのまま使えません。</li>
+      <li><b>検証 MSE は ΔQ の代わりになりません。</b>出力ブロックを一括で推定する Transformer 系では、検証 MSE 比が大きく下がっても ΔQ がほぼ 0 の run があります。例えば標準 Transformer の 0 dBm は、テストの SNR が <span class="nr-num" data-draw="v" data-source="runs" data-field="snr_db" data-where="run=transformer__p%2B0.0dBm" data-fmt="q">—</span> dB（DSP のみは <span class="nr-num" data-draw="v" data-source="runs" data-field="snr_db" data-where="run=dsp_only__p%2B0.0dBm" data-fmt="q">—</span> dB）なのに、ビット誤りは <span class="nr-num" data-draw="v" data-source="runs" data-field="bit_errors" data-where="run=transformer__p%2B0.0dBm" data-fmt="int">—</span> 対 <span class="nr-num" data-draw="v" data-source="runs" data-field="bit_errors" data-where="run=dsp_only__p%2B0.0dBm" data-fmt="int">—</span> でほぼ同じです。出力が最も近い信号点に寄っただけで、判定は変わっていないと解釈しています（出力の分布はまだ確かめていません）。このため SNR・EVM はこのページの比較に使っていません。</li>
+      <li><b>seed は 1 つ。</b>学習・初期化の seed は 0 だけで、seed によるばらつきは見ていません。</li>
+      <li><b>乗算数は計数値。</b>理論値は式による計数で、ハードウェアでの実測ではありません。DBP の実装の計数と、DSP のみ・DBP の推論時間は記録していません。</li>
+      <li><b>実行時のコード。</b>88 run のうち 53 run は、作業ツリーにコードや設定の未コミット変更がある状態で実行されました。各 run の保存設定と測定結果は残っていますが、現在のコードで同じ値が出るかは未確認です。</li>
+      <li><b>Performer の仮説。</b>「約 10 万乗算で DSP 比 +2〜3 dB」の判断は、窓長・特徴数・区間長の要素別検証が終わってから行います。このページの値は共通条件での 1 点だけです。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="evidence" class="nr-section">
+  <h2>根拠と再現</h2>
+  <div class="nr-card">
+    <ul>
+      <li>各 run の記録：<code>outputs/common_comparison/&lt;方式&gt;__p&lt;電力&gt;dBm/</code>（設定 <code>config.yaml</code>、評価 <code>metrics/{val,test,val_raw,test_raw}.json</code>、学習 <code>train_log.jsonl</code>・<code>train_summary.json</code>・<code>lr_selection.json</code>、計算量 <code>complexity.json</code>）。表の各行の run 名がディレクトリ名です。</li>
+      <li>書き出したデータ：<code>reports/nlc-rebuild-20261219/data/</code>（runs・curves・models・link・link_profile・dsp_chain・protocol の CSV と JSON、説明は同じ場所の README.md）。</li>
+      <li>このページが読む表示用の抜粋：<code>reports/nlc-rebuild-20261219/page/data/</code>（列の選択と丸めだけ）。</li>
+      <li>作り直し：<code>python -m optical_comm.reporting.export_common --out reports/nlc-rebuild-20261219/data</code> の後に <code>python reports/nlc-rebuild-20261219/page/make_page_data.py reports/nlc-rebuild-20261219/data reports/nlc-rebuild-20261219/page/data</code>。どちらも CPU だけで、学習や伝搬は行いません。</li>
+      <li>実験の宣言：<code>configs/experiment/common_comparison/{baselines,learned}.yaml</code>。伝送路 <code>configs/channel/sc_dp16qam_32gbd_20x80km.yaml</code>、データ <code>configs/dataset/sc_dp16qam_32gbd_20x80km.yaml</code>、学習 <code>configs/training/default.yaml</code>、評価 <code>configs/evaluation/default.yaml</code>。</li>
+      <li>ブランチ <code>feat/nlc-rebuild-20261219</code>、書き出しのコミット <code>71bf153</code>。</li>
+    </ul>
+  </div>
+</section>
+
+</div>
+<script src="nr-core.js"></script>
+<script src="nr-link.js"></script>
+<script src="nr-results.js"></script>
+<script src="nr-train.js"></script>

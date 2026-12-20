@@ -1,0 +1,17 @@
+method,label_ja,kind,family,track,origin,architecture_ja,model_config,context_left,context_out,context_right,params,lookahead_positions,rmps_theoretical_per_pol_symbol,rmps_executed_per_pol_symbol,declared_exception
+dsp_only,共通DSPのみ,baseline,DSP,common,共通比較の基準方式,受信DSPの出力をそのまま使う。全方式の比較基準。,,,,,0,0,0,0,
+linear,線形等化,baseline,FIR,common,共通比較の基準方式,2×2複素FIRをtrainで最小二乗推定し、正則化をvalで選ぶ。,,15,1,15,248,15,248,248,
+dbp_ideal,多段DBP,baseline,DBP,common,共通比較の基準方式（関連論文 [7] Shi et al. (NLEformer)）,細かく分割したスパンを逆伝搬する。多段の比較基準。,,,,,0,,235520,,
+dbp_1step_filtered,単段DBP（フィルタあり）,baseline,DBP,common,共通比較の基準方式（関連論文 [1] Zhang et al. (2019)） / Zhang et al. Fig. 9 (single-step filtered DBP)、Du & Lowery 2010,各スパンで強度を低域通過させ、帯域と非線形係数をvalで選ぶ。,,,,,0,,3680,,
+dbp_1step_unfiltered,単段DBP（フィルタなし）,baseline,DBP,common,共通比較の基準方式,各スパンで強度を直接使い、非線形係数をvalで選ぶ。,,,,,0,,3680,,
+mlp,全結合NN,learned,MLP,common,"[2] Freire et al. (Caveats, 2022)、[1] Zhang et al. (2019)",両偏波の入力窓を平坦化し、全結合層で中央の歪みを推定する。,mlp,64,1,64,273091,64,136156,136156,
+triplet_nn,三重積NN,learned,MLP,common,[1] Zhang et al. (2019),近傍の三重積を特徴量にして偏波ごとに歪みを推定する。,triplet_nn,76,1,76,7770,76,30904,30904,window 76+1+76; polarization swap (triplet features are defined per polarization)
+cnn,畳み込みNN,learned,CNN,common,[3] Freire et al. (OFC 2022),一次元畳み込みとLeakyReLUの出力を平坦化し全結合層に渡す。,cnn,64,1,64,116708,64,591360,591360,
+bilstm,双方向LSTM,learned,RNN,common,"[2] Freire et al. (Caveats, 2022)",順方向と逆方向の全時刻の隠れ状態をまとめて読み出す。,bilstm,64,1,64,652692,64,27025758,27025758,gradient accumulation 4 x 1024 positions (same 4096-position update)
+cnn_bilstm,CNN＋双方向LSTM,learned,RNN,common,[3] Freire et al. (OFC 2022),畳み込み後の系列を双方向LSTMと全結合層で処理する。,cnn_bilstm,64,1,64,1043364,64,49543440,49543440,gradient accumulation 4 x 1024 positions (same 4096-position update)
+transformer,標準Transformer,learned,Transformer,common,[4] Gautam et al. (2023),全位置の自己注意で中央のブロックを一括補償する。,transformer,64,128,64,69572,64,140396,140416,
+masked_transformer,物理マスクTransformer,learned,Transformer,common,[5] Behinaein Hamgini et al. (2023/2024),非線形相互作用に基づくマスクで注意先を制限する。,masked_transformer,64,128,64,69572,64,93546,140416,
+nleformer,NLEformer,learned,Transformer,common,[7] Shi et al. (NLEformer),複数の注意ヘッドが鍵と値を共有し、ゲート付きFFNを使う。,nleformer,64,128,64,77892,64,148844,148864,
+performer,Performer,learned,Transformer,common,[8] Choromanski et al. (2021),FAVOR+の直交ランダム特徴で自己注意を近似する。,performer,64,128,64,69572,64,103404,104704,
+preformer,Preformer,learned,Transformer,common,[9] Du et al. (2022),長さの異なる区間の相関を重ねて使う。予測なし。,preformer,64,128,64,69572,64,102636,102656,
+ltne_sc_derived,LTNE派生版（単一搬送波）,learned,Transformer,derived,[6] Fang et al. (LTNE),単一搬送波の片偏波を局所窓で処理し、中央のシンボルを推定する。,ltne,14,1,14,102146,14,3132592,3132592,"context +-14 symbols (LTNE window 29); polarization swap (LTNE takes one polarization's I/Q); derived method, not the original LTNE"

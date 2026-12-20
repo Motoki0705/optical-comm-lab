@@ -1,0 +1,70 @@
+group,key,label_ja,symbol,value,unit,source,derived,formula
+送信,channel_name,伝送路名,,sc_dp16qam_32gbd_20x80km,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:name,false,
+送信,description,伝送路の概要,,"Single-channel DP-16QAM, 32 GBd, RRC roll-off 0.1, 20 x 80 km SSMF with EDFAs (NF 5 dB), no pre-compensation; Manakov SSFM with a 0.05 deg nonlinear-phase step rule.",,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:description,false,
+送信,signal.modulation_order,正方QAMの変調多値数,M,16,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.modulation_order,false,
+送信,signal.symbol_rate_gbaud,シンボルレート,Rs,32.0,GBd,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.symbol_rate_gbaud,false,
+送信,signal.rolloff,RRCロールオフ率,ρ,0.1,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.rolloff,false,
+送信,signal.rrc_span_symbols,RRC長（nullは周波数領域の巡回処理）,,,symbol,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.rrc_span_symbols,false,
+送信,signal.wavelength_nm,中心波長,λ,1550.0,nm,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.wavelength_nm,false,
+送信,signal.precompensation_fraction,送信側の分散補償率,f,0.0,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.precompensation_fraction,false,
+送信,signal.n_channels,チャネル数,Nch,1,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.n_channels,false,
+送信,signal.channel_spacing_ghz,チャネル間隔（単一波では未使用）,Δf,50.0,GHz,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.channel_spacing_ghz,false,
+ファイバ,fiber.n_spans,スパン数,N,20,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:fiber.n_spans,false,
+ファイバ,fiber.span_length_km,スパン長,L,80.0,km,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:fiber.span_length_km,false,
+ファイバ,fiber.alpha_db_per_km,電力損失,αdB,0.2,dB/km,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:fiber.alpha_db_per_km,false,
+ファイバ,fiber.dispersion_ps_per_nm_km,波長分散係数,D,17.0,ps/(nm·km),configs/channel/sc_dp16qam_32gbd_20x80km.yaml:fiber.dispersion_ps_per_nm_km,false,
+ファイバ,fiber.beta3_ps3_per_km,3次分散係数,β₃,0.0,ps³/km,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:fiber.beta3_ps3_per_km,false,
+ファイバ,fiber.gamma_per_w_km,非線形係数,γ,1.3,1/(W·km),configs/channel/sc_dp16qam_32gbd_20x80km.yaml:fiber.gamma_per_w_km,false,
+増幅,amplifier.noise_figure_db,EDFA雑音指数,NF,5.0,dB,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:amplifier.noise_figure_db,false,
+増幅,amplifier.ase,各EDFAでASEを付加,,true,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:amplifier.ase,false,
+受信,signal.sps_store,受信波形の標本数,s_store,2,sample/symbol,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.sps_store,false,
+数値計算,signal.sps_sim,伝搬計算の標本数,s_sim,4,sample/symbol,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.sps_sim,false,
+数値計算,ssfm.max_nonlinear_phase_deg,1刻みの平均非線形位相上限,Δφmax,0.05,°,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:ssfm.max_nonlinear_phase_deg,false,
+数値計算,ssfm.max_step_km,刻み長上限,hmax,1.0,km,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:ssfm.max_step_km,false,
+数値計算,ssfm.precision,伝搬の複素数精度,,complex128,,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:ssfm.precision,false,
+データ分割,dataset_name,データセット名,,sc_dp16qam_32gbd_20x80km,,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:name,false,
+データ分割,channel,伝送路設定名,,sc_dp16qam_32gbd_20x80km,,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:channel,false,
+データ分割,launch_powers_dbm,入射電力（両偏波合計）,P₀,"[-3.0,-2.0,-1.0,0.0,1.0,2.0,3.0,4.0,5.0,6.0,7.0]",dBm,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:launch_powers_dbm,false,
+データ分割,frames.train,学習フレーム数,,8,frame,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.train,false,
+データ分割,frames.val,検証フレーム数,,2,frame,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.val,false,
+データ分割,frames.test,テストフレーム数,,4,frame,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.test,false,
+データ分割,symbols_per_frame,フレーム長,Nsym,65536,symbol/偏波,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:symbols_per_frame,false,
+データ分割,guard_symbols,片端の除外幅,g,1024,symbol,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:guard_symbols,false,
+データ分割,root_seed,生成用の親シード,,20261219,,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:root_seed,false,
+データ分割,store_rx_predsp,分散補償前の受信波形を保存する分割,,"[""val"",""test""]",,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:store_rx_predsp,false,
+評価,confidence,Clopper–Pearson信頼水準,C,0.95,,configs/evaluation/default.yaml:confidence,false,
+評価,predict_batch_positions,予測バッチ長,,4096,位置,configs/evaluation/default.yaml:predict_batch_positions,false,
+評価,benchmark_device,推論計測のデバイス,,cuda,,configs/evaluation/default.yaml:benchmark_device,false,
+評価,benchmark_precision,推論計測の精度,,fp32,,configs/evaluation/default.yaml:benchmark_precision,false,
+評価,benchmark_batch_positions,推論計測のバッチ長,,4096,位置,configs/evaluation/default.yaml:benchmark_batch_positions,false,
+評価,benchmark_warmup,推論計測前の予行,,20,回,configs/evaluation/default.yaml:benchmark_warmup,false,
+評価,benchmark_iters,推論計測回数,,100,回,configs/evaluation/default.yaml:benchmark_iters,false,
+送信,polarizations,偏波数,Npol,2,,src/optical_comm/simulation/pipeline.py:84,false,
+送信,mapping,ビット割当,,Gray,,src/optical_comm/simulation/transmitter/modulation.py:33,false,
+送信,bits_per_symbol,偏波シンボル当たりのビット数,b,4,bit,src/optical_comm/simulation/config.py:85,true,log₂ M
+送信,symbol_period_ps,シンボル周期,Ts,31.25,ps,configs/channel/sc_dp16qam_32gbd_20x80km.yaml:signal.symbol_rate_gbaud,true,1/Rs
+送信,carrier_thz,光搬送周波数,ν,193.41448903225802,THz,src/optical_comm/simulation/config.py:158,true,c/λ
+ファイバ,link_length_km,全長,Ltot,1600.0,km,src/optical_comm/simulation/config.py:190,true,N L
+ファイバ,alpha_per_km,電力減衰係数,α,0.046051701859880924,1/km,src/optical_comm/simulation/config.py:163,true,αdB ln(10)/10
+ファイバ,effective_length_km,1スパンの実効長,Leff,21.169274886976453,km,src/optical_comm/simulation/fiber/ssfm.py:59,true,(1−exp(−αL))/α
+ファイバ,beta2_ps2_per_km,群速度分散,β₂,-21.682619391414903,ps²/km,src/optical_comm/simulation/config.py:168,true,−D λ²/(2πc)
+ファイバ,dispersion_length_km,分散長（基準幅はシンボル周期）,LD,45.03895412132097,km,src/optical_comm/simulation/config.py:168,true,Ts²/|β₂|
+ファイバ,dispersion_ps_per_nm,総累積分散,Dtot,27200.0,ps/nm,src/optical_comm/simulation/config.py:200,true,D N L
+ファイバ,manakov_factor,Manakov係数,κ,0.8888888888888888,,src/optical_comm/simulation/config.py:25,false,
+増幅,gain_db,各EDFAの電力利得,GdB,16.0,dB,src/optical_comm/simulation/config.py:195,true,αdB L
+増幅,ase_psd,EDFA 1台・1偏波当たりのASE電力密度,Sase,8.002976484343688e-18,W/Hz,src/optical_comm/simulation/amplifier/edfa.py:24,true,(10^((NF+GdB)/10)−1) h ν/2
+受信,detection,検波方式,,理想コヒーレント（局発雑音・周波数偏差なし）,,src/optical_comm/simulation/pipeline.py:307,false,
+受信,cutoff_ghz,受信帯域の片側上限,fc,32.0,GHz,src/optical_comm/simulation/receiver/coherent.py:16,true,Rs s_store/2
+受信,cd_memory_symbols,分散による時間広がり,Mcd,245.5298164972516,symbol,src/optical_comm/simulation/config.py:225,true,|β₂| Ltot 2π(1+ρ) Rs²
+数値計算,scheme,伝搬法と境界条件,,対称Manakov SSFM・周期境界,,src/optical_comm/simulation/pipeline.py:199,false,
+数値計算,sample_rate_ghz,伝搬時の標本化周波数,fs,128.0,GHz,src/optical_comm/simulation/pipeline.py:168,true,Rs s_sim
+ファイバ,nonlinear_length_0_km,非線形長（0 dBm）,LNL,865.3846153846151,km,src/optical_comm/simulation/fiber/ssfm.py:55,true,"1/(κ γ P₀), P₀ [W]"
+数値計算,steps_0_per_span,1スパンの刻み数（0 dBm）,K,81,step,src/optical_comm/simulation/fiber/ssfm.py:77,true,"κ γ P₀ exp(−αz) Leff(h) ≤ Δφmax [rad], h ≤ min(hmax, L−z) の最大hで反復"
+ファイバ,nonlinear_length_3_km,非線形長（3 dBm）,LNL,433.7197214082164,km,src/optical_comm/simulation/fiber/ssfm.py:55,true,"1/(κ γ P₀), P₀ [W]"
+数値計算,steps_3_per_span,1スパンの刻み数（3 dBm）,K,95,step,src/optical_comm/simulation/fiber/ssfm.py:77,true,"κ γ P₀ exp(−αz) Leff(h) ≤ Δφmax [rad], h ≤ min(hmax, L−z) の最大hで反復"
+ファイバ,nonlinear_length_6_km,非線形長（6 dBm）,LNL,217.3747873421752,km,src/optical_comm/simulation/fiber/ssfm.py:55,true,"1/(κ γ P₀), P₀ [W]"
+数値計算,steps_6_per_span,1スパンの刻み数（6 dBm）,K,137,step,src/optical_comm/simulation/fiber/ssfm.py:77,true,"κ γ P₀ exp(−αz) Leff(h) ≤ Δφmax [rad], h ≤ min(hmax, L−z) の最大hで反復"
+評価,positions_per_frame,1フレームの評価位置数,Neval,63488,位置,src/optical_comm/data/generation.py:177,true,Nsym−2g
+評価,val_bits,valの評価ビット数,n_val,1015808,bit,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.val,true,Neval × frames.val × Npol × b
+評価,test_bits,testの評価ビット数,n_test,2031616,bit,configs/dataset/sc_dp16qam_32gbd_20x80km.yaml:frames.test,true,Neval × frames.test × Npol × b
+評価,zero_error_q_db,testで誤り0のときのQ下限,Qmin,13.394392243136224,dB,src/optical_comm/evaluation/metrics/ber.py:38,true,"p=1−(1−C)^(1/n_test), Q=20 log₁₀(√2 erfcinv(2p))"
