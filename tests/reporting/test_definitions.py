@@ -22,6 +22,9 @@ from optical_comm.reporting.records import RunRecord, load_records
 from optical_comm.reporting.tables import References, rmps_per_pol
 from optical_comm.training.config import load_training_config
 
+REG400_0 = "ablation/transformer_swiglu_rope_reg400__p+0.0dBm"
+RETRY = "ablation/transformer_swiglu_rope_reg400_retry__p+0.0dBm"
+
 
 def _entries() -> set[tuple[str, str]]:
     return {(s.track, s.name.split("__")[0]) for s in expected_runs(experiment_files())}
@@ -93,7 +96,7 @@ def test_derived_transformer_is_paired_at_each_power_without_expanding_other_pai
     added = after["run"].str.startswith(prefix)
     assert after[~added].reset_index(drop=True).equals(before)
     pairs = after[added]
-    assert len(pairs) == 9
+    assert len(pairs) == 12
     assert set(pairs.partner_status) == {"not_run"}
     assert pairs.delta_q_vs_partner_db.isna().all()
     for power in (0, 3, 6):
@@ -101,11 +104,14 @@ def test_derived_transformer_is_paired_at_each_power_without_expanding_other_pai
         base = f"{prefix}__{tag}"
         common = f"common_comparison/transformer__{tag}"
         group = pairs[pairs.power_dbm == power]
-        assert set(zip(group.run, group.partner, strict=True)) == {
+        expected = {
             (base, common),
             (reg400 + tag, base),
             (reg400 + tag, common),
         }
+        if power == 0:
+            expected.update((RETRY, partner) for partner in (base, common, REG400_0))
+        assert set(zip(group.run, group.partner, strict=True)) == expected
 
 
 def test_swiglu_rope_training_and_protocol(tmp_path):
@@ -127,7 +133,9 @@ def test_swiglu_rope_training_and_protocol(tmp_path):
     assert set(table.loc[declared, "protocol_check"]) == {"declared exception only"}
     assert table.loc[declared, "max_wall_time_s"].isna().all()
     regularized = {f"ablation/transformer_swiglu_rope_reg400__p{p:+.1f}dBm" for p in (0, 3, 6)}
-    assert set(table.loc[table.run.str.startswith("ablation/"), "run"]) == keys | regularized
+    assert set(table.loc[table.run.str.startswith("ablation/"), "run"]) == keys | regularized | {
+        RETRY
+    }
     declared = table.declared_exception.str.contains(
         "user request 2026-12-21", regex=False, na=False
     )
@@ -197,3 +205,74 @@ def test_reg400_exception_rejects_other_settings(tmp_path):
     assert check.startswith("UNDECLARED")
     assert all(key in check for key in run.config["training_config"])
     assert "dropout" in check and "400-epoch schedule" in check and "5 epochs" in check
+
+
+def test_reg400_retry_only_changes_lr_policy_at_zero_dbm(tmp_path):
+    records = load_records(tmp_path, experiment_files())
+    source = next(r for r in records if r.key == REG400_0)
+    retries = [r for r in records if r.base_name == "transformer_swiglu_rope_reg400_retry"]
+    assert [r.key for r in retries] == [RETRY]
+    retry = retries[0]
+    spec = retry.spec
+    assert spec is not None and source.spec is not None
+    assert spec == replace(
+        source.spec,
+        name=retry.name,
+        notes=retry.notes,
+        training_overrides={**source.training_overrides, "lr": 0.001},
+        lr_selection=False,
+    )
+    cfg = load_training_config(spec.training, retry.training_overrides)
+    assert cfg == replace(
+        load_training_config(source.spec.training, source.training_overrides), lr=0.001
+    )
+    assert retry.model_config == source.model_config
+
+    other = replace(retry, name=retry.name.replace("+0.0", "+3.0"))
+    table = training_conditions([source, retry, other], References([])).set_index("run")
+    assert list(table.index) == [REG400_0, RETRY]
+    assert "retry" not in table.at[REG400_0, "declared_exception"]
+    exception = table.at[RETRY, "declared_exception"]
+    assert REG400_0 in exception and "next-best" in exception and "1e-3" in exception
+    assert table.at[RETRY, "protocol_check"] == "declared exception only"
+    assert table.at[RETRY, "lr_selection_epochs"] == 0
+
+
+def test_reg400_retry_rejects_changes_in_spec_or_saved_settings(tmp_path):
+    records = load_records(tmp_path, experiment_files())
+    retry = next(r for r in records if r.key == RETRY)
+    spec = retry.spec
+    assert spec is not None
+    cfg = load_training_config(spec.training, retry.training_overrides).to_dict()
+    retry.config = {
+        "run": spec.to_dict(),
+        "training_config": cfg,
+        "model_config": retry.model_config,
+        "lr_selection": None,
+        "selected_lr": 0.001,
+    }
+
+    def check(record):
+        return training_conditions([record], References([])).protocol_check.iloc[0]
+
+    assert check(retry) == "declared exception only"
+    for changed in (
+        replace(spec, lr_selection=True),
+        replace(spec, seed=1),
+        replace(spec, training_overrides={**retry.training_overrides, "lr": 0.003}),
+    ):
+        assert check(replace(retry, spec=changed)).startswith("UNDECLARED")
+    assert check(replace(retry, lr_selection={"selected_lr": 0.001})).startswith("UNDECLARED")
+    for field, value in (
+        ("run", {**spec.to_dict(), "lr_selection": True}),
+        ("selected_lr", 0.003),
+        ("lr_selection", [{"lr": 0.001}]),
+        ("model_config", {**retry.model_config, "dropout": 0.0}),
+        ("model_config", {**retry.model_config, "n_layers": 4}),
+        ("training_config", {**cfg, "lr": 0.003}),
+        ("training_config", {**cfg, "weight_decay": 0.0}),
+        ("training_config", {**cfg, "patience": 16}),
+        ("training_config", {**cfg, "lr_schedule_epochs": 100}),
+    ):
+        result = check(replace(retry, config={**retry.config, field: value}))
+        assert result.startswith("UNDECLARED"), (field, value, result)

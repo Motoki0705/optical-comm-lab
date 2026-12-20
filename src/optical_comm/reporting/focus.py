@@ -21,7 +21,7 @@ from typing import Any
 
 import pandas as pd
 
-from optical_comm.experiments.spec import EXTENDED, original_run, power_tag
+from optical_comm.experiments.spec import EXTENDED, load_model_file, original_run, power_tag
 from optical_comm.reporting.records import RunRecord, lookup
 from optical_comm.reporting.styles import label_for
 from optical_comm.reporting.tables import (
@@ -267,16 +267,26 @@ REG400_PROTOCOL = {
     "reload_rtol": 1e-4,
     "learned_tolerance": 1e-3,
 }
-SWIGLU_ROPE_REG400_SETTINGS = {
+REG400_TRAINING = {
     **SWIGLU_ROPE_SETTINGS,
     "max_epochs": 400,
     "optimizer": "adamw",
     "weight_decay": 0.1,
-    "dropout": 0.1,
 }
+SWIGLU_ROPE_REG400_SETTINGS = {**REG400_TRAINING, "dropout": 0.1}
 SWIGLU_ROPE_REG400_EXCEPTION = (
     "400 epochs, no wall-time cap, AdamW weight decay 0.1, dropout 0.1, "
     "gradient accumulation 4 x 1024 positions (user request 2026-12-21)"
+)
+
+REG400_SOURCE = f"{ABLATION}/transformer_swiglu_rope_reg400__{power_tag(0.0)}"
+REG400_RETRY = f"{ABLATION}/transformer_swiglu_rope_reg400_retry__{power_tag(0.0)}"
+REG400_RETRY_LR = 1e-3
+REG400_RETRY_EXCEPTION = (
+    f"declared retry after divergence of {REG400_SOURCE} at lr 3e-3 "
+    "(validation MSE ratio returned to ~1.0 by epoch 18), fixed lr 1e-3 from the "
+    "next-best 5-epoch validation trial, otherwise as transformer_swiglu_rope_reg400 "
+    "(user decision 2026-12-21)"
 )
 
 EXTENDED_BUDGET = {"max_epochs": 400, "max_wall_time_s": 28800.0}
@@ -363,12 +373,63 @@ def _same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
+def _retry_deviations(record: RunRecord, source: RunRecord | None) -> list[tuple[str, str]]:
+    """Check both the declaration and saved run, even when resolved values mask overrides."""
+    config = record.config
+    expected = {
+        "track": record.track,
+        "name": record.name,
+        "method": "learned",
+        "method_options": {},
+        "power_dbm": 0.0,
+        "seed": 0,
+        "dataset": "sc_dp16qam_32gbd_20x80km",
+        "training": "default",
+        "evaluation": "default",
+        "model_config": "transformer_swiglu_rope",
+        "model_overrides": {"dropout": 0.1},
+        "training_overrides": {**REG400_TRAINING, "lr": REG400_RETRY_LR},
+        "lr_selection": False,
+    }
+    errors = []
+    spec = record.spec.to_dict() if record.spec else {}
+    saved = config.get("run") or {}
+    for key, value in expected.items():
+        if spec.get(key) != value or saved.get(key, value) != value:
+            errors.append(("retry", f"expected {key} = {value}"))
+    if record.lr_selection is not None or config.get("lr_selection") is not None:
+        errors.append(("retry", "unexpected lr_selection trials"))
+    if any(
+        values.get(key, REG400_RETRY_LR) != REG400_RETRY_LR
+        for values, key in (
+            (config, "selected_lr"),
+            (config.get("training_config") or {}, "lr"),
+            (record.train_summary or {}, "lr"),
+            (config.get("train_result") or {}, "lr"),
+        )
+    ):
+        errors.append(("retry", "expected fixed lr = 0.001"))
+    model = load_model_file("transformer_swiglu_rope")
+    if record.model != model["model"] or record.model_config != {**model["config"], "dropout": 0.1}:
+        errors.append(("retry", "unexpected reg400 model configuration"))
+    if source is not None:
+        for key in ("dataset_id", "dataset_config", "evaluation_config", "model_config"):
+            if key in source.config and key in config and config[key] != source.config[key]:
+                errors.append(("retry", f"{key} differs from {REG400_SOURCE}"))
+        prior = source.config.get("training_config") or {}
+        for key, value in (config.get("training_config") or {}).items():
+            if key != "lr" and key in prior and not _same(value, prior[key]):
+                errors.append(("retry", f"training.{key} differs from {REG400_SOURCE}"))
+    return errors
+
+
 def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for record in records:
         swiglu_rope = record.key in SWIGLU_ROPE_RUNS
-        reg400 = record.key in SWIGLU_ROPE_REG400_RUNS
-        if not record.learned_method or not record.expected:
+        retry = record.key == REG400_RETRY
+        reg400 = record.key in SWIGLU_ROPE_REG400_RUNS or retry
+        if not record.expected or (not record.learned_method and not retry):
             continue
         if record.track not in (COMMON, EXTENDED) and not (swiglu_rope or reg400):
             continue
@@ -410,7 +471,12 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
         declared_text, allowed = KNOWN_EXCEPTIONS.get(record.base_name, ("", frozenset()))
         original = original_run(record.track, record.name)
         if swiglu_rope or reg400 or original:
-            if reg400:
+            if retry:
+                budget, exception = SWIGLU_ROPE_REG400_SETTINGS, REG400_RETRY_EXCEPTION
+                allowed = allowed.union({"lr_selection"})
+                source = next((r for r in records if r.key == REG400_SOURCE), None)
+                deviations.extend(_retry_deviations(record, source))
+            elif reg400:
                 budget, exception = SWIGLU_ROPE_REG400_SETTINGS, SWIGLU_ROPE_REG400_EXCEPTION
             elif swiglu_rope:
                 budget, exception = SWIGLU_ROPE_SETTINGS, SWIGLU_ROPE_EXCEPTION
@@ -427,7 +493,7 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
                 reg400 and lr and lr.get("schedule_epochs") != 400
             ):
                 deviations.append(("schedule", "expected a 400-epoch schedule"))
-        if reg400 and lr:
+        if reg400 and not retry and lr:
             if lr.get("trial_epochs") != COMMON_PROTOCOL["lr_selection_epochs"]:
                 deviations.append(("trial_epochs", "expected 5 epochs per learning rate"))
             candidates = [trial.get("lr") for trial in lr.get("candidates", [])]

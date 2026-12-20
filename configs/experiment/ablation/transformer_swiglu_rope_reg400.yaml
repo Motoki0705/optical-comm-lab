@@ -6,12 +6,13 @@ defaults:
   seed: 0
 powers: [0.0, 3.0, 6.0]
 runs:
-  - name: transformer_swiglu_rope_reg400
+  - &reg400
+    name: transformer_swiglu_rope_reg400
     method: learned
     model_config: transformer_swiglu_rope
     model_overrides: {dropout: 0.1}
     lr_selection: true
-    training_overrides:
+    training_overrides: &reg400_training
       # AdamW decays all trainable parameters, including biases and LayerNorm.
       optimizer: adamw
       weight_decay: 0.1
@@ -19,3 +20,16 @@ runs:
       max_wall_time_s: null
       micro_batch_positions: 1024
     notes: "Joint effect of up to 400 epochs, dropout and AdamW vs transformer_swiglu_rope."
+
+  # User decision 2026-12-21, 0 dBm only. If the main validation MSE ratio falls
+  # below 0.5, returns to >= 0.99 and does not recover before early stopping,
+  # retry once at the next-best 5-epoch validation LR in that run's lr_selection.json.
+  # Keep the diverged run in the record and tables. No automatic retry or test-based choice.
+  - <<: *reg400
+    name: transformer_swiglu_rope_reg400_retry
+    powers: [0.0]
+    lr_selection: false
+    training_overrides:
+      <<: *reg400_training
+      lr: 0.001
+    notes: "Declared retry after divergence at 3e-3. Fixed 1e-3 from the second-best validation trial."

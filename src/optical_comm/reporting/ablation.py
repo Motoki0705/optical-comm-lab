@@ -37,6 +37,7 @@ from optical_comm.reporting.tables import (
 CC, AB = "common_comparison", "ablation"
 _DERIVED_TRANSFORMER = "transformer_swiglu_rope"
 _REG400 = "transformer_swiglu_rope_reg400"
+_REG400_RETRY = f"{_REG400}_retry"
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,19 @@ ABLATION_PAIRS: tuple[Pair, ...] = (
         _REG400,
         f"{CC}/transformer",
     ),
+    _p(
+        "transformer",
+        "400 epochs + dropout + AdamW, retry at 1e-3",
+        _REG400_RETRY,
+        _DERIVED_TRANSFORMER,
+    ),
+    _p(
+        "transformer",
+        "SwiGLU + RoPE + width + depth + 400 epochs + dropout + AdamW, retry at 1e-3",
+        _REG400_RETRY,
+        f"{CC}/transformer",
+    ),
+    _p("transformer", "retry at 1e-3 vs diverged 3e-3", _REG400_RETRY, _REG400),
     _p("preformer", "segment length L0 = 1", "preformer_l0_1", f"{CC}/preformer"),
     _p("preformer", "segment length L0 = 16", "preformer_l0_16", f"{CC}/preformer"),
     _p("preformer", "predictive variant", "preformer_predictive", f"{CC}/preformer"),
@@ -262,7 +276,7 @@ def ablation_pairs(
         for r in records
         if r.track == AB
         and r.power_dbm is not None
-        and r.base_name not in (_DERIVED_TRANSFORMER, _REG400)
+        and r.base_name not in (_DERIVED_TRANSFORMER, _REG400, _REG400_RETRY)
     }
     for pair in pairs:
         runs = [
