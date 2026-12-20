@@ -1,0 +1,34 @@
+"""Registry of learned span surrogates (``build_model(name, config, sps)``).
+
+Add a model as ``forward/models/<file>.py`` with a frozen config dataclass and a
+:class:`SpanSurrogate` subclass, then register it in ``MODELS``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Mapping
+from typing import Any
+
+from optical_comm.forward.models.base import SpanSurrogate
+from optical_comm.forward.models.bilstm import BiLSTMConfig, BiLSTMSpan, Seq2SeqConfig, Seq2SeqSpan
+from optical_comm.forward.models.transformer import TransformerConfig, TransformerSpan
+
+MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
+    "bilstm": (BiLSTMSpan, BiLSTMConfig),
+    "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),
+    "transformer": (TransformerSpan, TransformerConfig),
+}
+
+
+def build_model(name: str, config: Mapping[str, Any] | Any, sps: int) -> SpanSurrogate:
+    if name not in MODELS:
+        raise ValueError(f"unknown surrogate {name!r}; known: {sorted(MODELS)}")
+    cls, cfg_cls = MODELS[name]
+    if not dataclasses.is_dataclass(config):
+        known = {f.name for f in dataclasses.fields(cfg_cls)}
+        unknown = set(config) - known
+        if unknown:
+            raise ValueError(f"unknown {name} config keys: {sorted(unknown)}")
+        config = cfg_cls(**dict(config))
+    return cls(config, sps)

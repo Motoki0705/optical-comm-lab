@@ -1,0 +1,8 @@
+name: fdd_bilstm
+model: bilstm
+config: {fdd: true, layers: 3, hidden: 80}
+windows: [5, 13]
+changes_from_paper:
+  - "Shi et al. Table VI width, adapted to one carrier (16 features) and §4 windows."
+  - "Yang et al. 2022 used window 13, first span only and smooth L1. Here all spans and MSE."
+assumptions: []

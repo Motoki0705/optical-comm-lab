@@ -1,0 +1,10 @@
+name: fdd_transformer
+model: transformer
+config: {fdd: true, layers: 3, width: 80, ffn: 320, heads: 4, norm_first: false}
+windows: [5, 13]
+changes_from_paper:
+  - "Shi et al. Table VI, adapted to one carrier (16 features) and §4 windows."
+  - "The original 2023 FDD-Transformer used WDM. Full architecture details are unconfirmed."
+assumptions:
+  - "Four heads, fixed sinusoidal positions after embedding, post-norm, ReLU, dropout 0."
+  - "Encoder only. Concatenate all steps and apply one linear head."

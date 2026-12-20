@@ -88,6 +88,9 @@ def test_paired_difference_flags_bounds():
     flagged = paired_difference(measured, bound)
     assert flagged["delta_q_db"] is None and flagged["delta_q_status"] == "zero_errors_lower_bound"
     assert flagged["delta_snr_db"] == pytest.approx(-5.0)
+    undefined = paired_difference({**measured, "q_db": None, "snr_db": -2.0}, measured)
+    assert undefined["delta_q_db"] is None and undefined["delta_q_status"] == "undefined_q"
+    assert undefined["delta_snr_db"] == pytest.approx(-17.0)
 
 
 def test_fixed_dbp_depends_only_on_channel_and_power():

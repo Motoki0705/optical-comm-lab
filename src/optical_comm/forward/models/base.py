@@ -1,0 +1,165 @@
+"""Contract of learned span surrogates (docs/forward/README.md §4).
+
+A *windowed* surrogate sees ``left + out + right`` symbol time steps of the span
+input and returns the ``out`` central symbol time steps of its target. One time
+step is one symbol: ``sps`` samples x (Re X, Im X, Re Y, Im Y) = ``4 sps`` real
+features (Shi et al., arXiv:2501.07830v3, Eq. (11)). Windows are cyclic within a
+frame (the reference is periodic) and never cross frames or splits.
+
+Coordinates (both in units of the fixed scale ``s = sqrt(P̄/2)``):
+
+* ``fdd = False`` (pure data-driven): target ``sqrt(G) y_k / s``;
+* ``fdd = True``: target ``L⁻¹(y_k) / s`` for the lossy linear operator in
+  ``ForwardLink``. Equivalently, invert dispersion on ``sqrt(G) y_k``. The
+  physical output is ``L(s target)`` (one linear step), computed by
+  :mod:`optical_comm.forward.surrogate`.
+
+A *field* surrogate (``kind = "field"``, e.g. Learned SSFM) maps the whole
+normalized frame ``[2, n]`` (complex) to the target instead of windows.
+
+``op_count()`` returns the real multiplications of **one window** of the
+network itself under the rules of :mod:`optical_comm.forward.complexity`; the
+FDD linear step, scaling and gain are added by the surrogate wrapper.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any, ClassVar, Literal
+
+import torch
+from torch import Tensor, nn
+
+Kind = Literal["window", "field"]
+
+
+@dataclass(frozen=True)
+class SpanContext:
+    """Symbol time steps a windowed surrogate needs around the block it outputs."""
+
+    left: int
+    out: int
+    right: int
+
+    def __post_init__(self) -> None:
+        if min(self.left, self.right) < 0 or self.out < 1:
+            raise ValueError("need left, right >= 0 and out >= 1")
+
+    @property
+    def length(self) -> int:
+        return self.left + self.out + self.right
+
+
+@dataclass(frozen=True)
+class WindowOps:
+    """Operation counts of one window (network only)."""
+
+    real_mults: float  # counted multiplications (matmul MACs + element-wise products)
+    nonlinear_evals: float  # sigmoid/tanh/GELU/exp evaluations (not multiplications)
+    params: int
+    out: int
+    notes: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class SpanSurrogate(nn.Module):
+    """Base class of learned span maps; subclasses set ``config`` and implement the maps."""
+
+    kind: ClassVar[Kind] = "window"
+    name: ClassVar[str] = ""
+
+    def __init__(self, config: Any, sps: int) -> None:
+        super().__init__()
+        self.config = config
+        self.sps = sps
+
+    @property
+    def features(self) -> int:
+        return 4 * self.sps
+
+    @property
+    def fdd(self) -> bool:
+        return bool(getattr(self.config, "fdd", False))
+
+    def context(self) -> SpanContext:  # windowed surrogates
+        raise NotImplementedError
+
+    def forward(self, x: Tensor) -> Tensor:
+        """``[B, L, 4 sps] -> [B, out, 4 sps]`` (window) or ``[2, n] -> [2, n]`` complex (field)."""
+        raise NotImplementedError
+
+    def op_count(self) -> WindowOps:
+        raise NotImplementedError
+
+    def n_params(self) -> int:
+        return sum(p.numel() for p in self.parameters())
+
+
+# ----------------------------------------------------------------------- features
+def field_to_steps(field: Tensor, sps: int) -> Tensor:
+    """Complex ``[..., 2, N sps]`` -> real ``[..., N, 4 sps]``.
+
+    Per symbol: ``sps`` samples x (Re X, Im X, Re Y, Im Y), sample-major.
+    """
+    *lead, pols, n = field.shape
+    if pols != 2 or n % sps:
+        raise ValueError("field must be [..., 2, N * sps]")
+    parts = torch.stack(
+        (
+            field[..., 0, :].real,
+            field[..., 0, :].imag,
+            field[..., 1, :].real,
+            field[..., 1, :].imag,
+        ),
+        dim=-1,
+    )  # [..., N sps, 4]
+    return parts.reshape(*lead, n // sps, 4 * sps)
+
+
+def steps_to_field(steps: Tensor, sps: int) -> Tensor:
+    """Inverse of :func:`field_to_steps` (complex64 for float32 input)."""
+    *lead, n_sym, feat = steps.shape
+    if feat != 4 * sps:
+        raise ValueError("last dimension must be 4 * sps")
+    parts = steps.reshape(*lead, n_sym * sps, 4)
+    x = torch.complex(parts[..., 0], parts[..., 1])
+    y = torch.complex(parts[..., 2], parts[..., 3])
+    return torch.stack((x, y), dim=-2)
+
+
+def cyclic_windows(steps: Tensor, starts: Tensor, ctx: SpanContext) -> Tensor:
+    """Windows ``[B, L, F]`` of ``steps`` ``[S, N, F]`` at ``starts`` ``[B, 2]`` (sequence, start).
+
+    ``starts[:, 1]`` is the first *output* time step; the window begins ``ctx.left``
+    earlier and wraps around within the same sequence (frame and span).
+    """
+    n = steps.shape[1]
+    offsets = torch.arange(-ctx.left, ctx.out + ctx.right, device=steps.device)
+    index = (starts[:, 1:2] + offsets) % n
+    return steps[starts[:, 0:1], index]
+
+
+# ----------------------------------------------------------------------- op counting
+def lstm_ops(
+    length: int, inputs: int, hidden: int, layers: int, bidirectional: bool
+) -> tuple[float, float]:
+    """(multiplications, nonlinear evaluations) of a stacked LSTM over ``length`` steps.
+
+    Per step and direction: gates ``4h (in + h)`` MACs, ``c = f c + i g`` and
+    ``h = o tanh(c)`` (3h products); 3h sigmoid and 2h tanh evaluations.
+    """
+    directions = 2 if bidirectional else 1
+    mults = evals = 0.0
+    size = inputs
+    for _ in range(layers):
+        mults += directions * length * (4 * hidden * (size + hidden) + 3 * hidden)
+        evals += directions * length * 5 * hidden
+        size = directions * hidden
+    return mults, evals
+
+
+def linear_ops(rows: int, inputs: int, outputs: int) -> float:
+    """MACs of a dense layer applied to ``rows`` vectors."""
+    return float(rows * inputs * outputs)
