@@ -1,0 +1,38 @@
+{
+  "selection": "minimum validation MSE within the trial epochs",
+  "trial_epochs": 5,
+  "schedule_epochs": 100,
+  "seed": 0,
+  "selected_lr": 0.003,
+  "candidates": [
+    {
+      "lr": 0.003,
+      "best_val_mse": 0.048585926820722276,
+      "best_val_ratio": 0.9694628359342882,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 21.597273822990246,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm/lr_selection/lr_0.003"
+    },
+    {
+      "lr": 0.001,
+      "best_val_mse": 0.04907421478668504,
+      "best_val_ratio": 0.9792059254915084,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 21.35989076795522,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm/lr_selection/lr_0.001"
+    },
+    {
+      "lr": 0.0003,
+      "best_val_mse": 0.04895065831850793,
+      "best_val_ratio": 0.9767405324883246,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 21.183248202083632,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm/lr_selection/lr_0.0003"
+    }
+  ],
+  "dataset_id": "hamgini_16qam_32gbd_40x80km_pre50-91baf7489c0e",
+  "power_dbm": 2.0
+}

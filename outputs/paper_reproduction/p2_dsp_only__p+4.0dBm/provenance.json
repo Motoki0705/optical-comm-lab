@@ -1,0 +1,52 @@
+{
+  "track": "paper_reproduction",
+  "run": "p2_dsp_only__p+4.0dBm",
+  "method": "dsp_only",
+  "papers": [
+    2
+  ],
+  "references": [
+    "Table I reference column"
+  ],
+  "changes_from_paper": [],
+  "notes": "",
+  "experiment_file": "configs/experiment/paper_reproduction/p2_freire_caveats.yaml",
+  "seed": 0,
+  "command": ".venv-nlc/bin/nlc sweep configs/experiment/paper_reproduction/p2_freire_caveats.yaml",
+  "git_commit": "65c8756de59baa06cf2bfe645041e3f6e56efd50",
+  "git_dirty_paths": [
+    "M AGENTS.md",
+    " M CLAUDE.md",
+    "?? datasets/",
+    "?? outputs/common_comparison/",
+    "?? outputs/paper_reproduction/",
+    "?? outputs/progress.csv",
+    "?? outputs/progress.md",
+    "?? outputs/qualification/ofdm_dp16qam_32gsps_20x80km/",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/checks.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/convergence.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/dbp_selection.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_checks.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_convergence.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_sweep.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_timing.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/sweep.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/sweep.png"
+  ],
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "torch": "2.7.1+cu128",
+    "cuda": "12.8",
+    "numpy": "2.5.4",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti",
+    "cudnn_deterministic": false
+  },
+  "dataset_id": "freire_dp16qam_28gbd_15x100km-2f1380c08f3e",
+  "dataset_manifest": "datasets/freire_dp16qam_28gbd_15x100km-2f1380c08f3e/manifest.json",
+  "dataset_manifest_sha256": "199022a7607d3282d9571e04618243105361ccd6b497bc87b7fb69bfdc10e488",
+  "device": "cuda",
+  "started": "2026-12-20T06:35:13+00:00",
+  "finished": "2026-12-20T06:35:24+00:00",
+  "wall_time_s": 11.274005352053791
+}

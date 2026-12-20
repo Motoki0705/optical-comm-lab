@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 620,
+  "best_epoch": 5,
+  "best_val_mse": 0.04913988017145882,
+  "val_zero_comp_mse": 0.0501163376457842,
+  "best_val_ratio": 0.9805161845379274,
+  "learned": true,
+  "learned_margin": 0.019483815462072562,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 27.547475882107392,
+  "best_val_metrics": {
+    "mse": 0.04913988017145882,
+    "zero_comp_mse": 0.0501163376457842,
+    "mse_ratio": 0.9805161845379274,
+    "ber": 0.01895043157762097,
+    "bit_errors": 19250,
+    "q_db": 6.344234310179619,
+    "q_is_lower_bound": false,
+    "gmi": 3.697050304502181
+  },
+  "reload_check": {
+    "logged_val_mse": 0.04913988017145882,
+    "reloaded_val_mse": 0.04913988017145882,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "masked_transformer",
+  "dataset_id": "hamgini_16qam_32gbd_40x80km_pre50-91baf7489c0e",
+  "power_dbm": 2.0,
+  "lr": 0.001,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_masked_transformer_t6__p+2.0dBm/lr_selection/lr_0.001",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

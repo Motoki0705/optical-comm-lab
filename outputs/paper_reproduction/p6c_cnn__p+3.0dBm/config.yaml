@@ -1,0 +1,182 @@
+run:
+  track: paper_reproduction
+  name: p6c_cnn__p+3.0dBm
+  method: learned
+  dataset: ofdm_dp16qam_32gsps_20x80km
+  power_dbm: 3.0
+  experiment_file: configs/experiment/paper_reproduction/p6_ltne_common_link.yaml
+  model_config: cnn
+  model_overrides: {}
+  training: default
+  training_overrides:
+    pad_mode: zero
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 6
+  - 3
+  references: []
+  changes_from_paper:
+  - our common CNN (Freire) instead of the paper's 3-layer CNN of Table 3
+  notes: ''
+dataset_config:
+  name: ofdm_dp16qam_32gsps_20x80km
+  channel: ofdm_dp16qam_32gsps_20x80km
+  launch_powers_dbm:
+  - -3.0
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  - 5.0
+  - 6.0
+  - 7.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65660
+  guard_symbols: 0
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: ofdm_dp16qam_32gsps_20x80km-848e685329cb
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+model_file: cnn
+model_file_sha256: eb3480590b8c708f1d9b5b2fc7a1dced215982c89ec3116580a77457ab49a8c3
+model: cnn
+model_config:
+  left: 64
+  right: 64
+  filters: 224
+  kernel: 10
+  leaky_slope: 0.2
+  output_mode: distortion
+  polarization: joint
+model_metadata:
+  model: cnn
+  papers:
+  - 3
+  references:
+  - 'Sec. 3 (CNN: 224 filters, kernel 10)'
+  - Ref. [11] of the paper (Conv1D valid, stride 1, LeakyReLU(0.2))
+  assumptions:
+  - The CNN alone is OUR comparison model (the paper evaluates the CNN+biLSTM only).
+  - 'COMMON TRACK: ContextSpec(64, 1, 64), L_in = 129 -> 120 convolution positions
+    x 224 filters flattened into the dense layer.'
+  - 'COMMON TRACK: joint polarization (4 outputs) and distortion mode.'
+  - 'Convolution sizes unchanged from the paper: 224 filters, kernel 10, LeakyReLU(0.2);
+    Xavier-uniform weights, zero biases.'
+training_config:
+  optimizer: adam
+  lr: 0.003
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  warmup_epochs: 1.0
+  min_lr_ratio: 0.0
+  lr_schedule_epochs: null
+  grad_clip: 1.0
+  max_epochs: 100
+  patience: 15
+  min_delta: 0.0
+  max_wall_time_s: 1800.0
+  batch_positions: 4096
+  eval_batch_positions: null
+  pad_mode: zero
+  remainder: error
+  seed: 0
+  device: cuda
+  precision: fp32
+  confidence: 0.95
+  reload_rtol: 0.0001
+  learned_tolerance: 0.001
+  lr_candidates:
+  - 0.003
+  - 0.001
+  - 0.0003
+  lr_selection_epochs: 5
+  loss: mse
+  micro_batch_positions: null
+lr_selection:
+- lr: 0.003
+  best_val_mse: 0.04246118879560524
+  best_val_ratio: 0.9411176302667674
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 22.090228619985282
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_cnn__p+3.0dBm/lr_selection/lr_0.003
+- lr: 0.001
+  best_val_mse: 0.04388821951115647
+  best_val_ratio: 0.9727466025925838
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 22.11130388197489
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_cnn__p+3.0dBm/lr_selection/lr_0.001
+- lr: 0.0003
+  best_val_mse: 0.04454627177834168
+  best_val_ratio: 0.9873317945726331
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 21.960202432004735
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_cnn__p+3.0dBm/lr_selection/lr_0.0003
+selected_lr: 0.003
+train_result:
+  stop_reason: max_epochs
+  epochs_completed: 100
+  optimizer_steps: 12900
+  best_epoch: 100
+  best_val_mse: 0.028749946349767855
+  val_zero_comp_mse: 0.04511783376491339
+  best_val_ratio: 0.6372191204828126
+  learned: true
+  learned_margin: 0.3627808795171874
+  learned_tolerance: 0.001
+  time_limit_reached: false
+  early_stopped: false
+  diverged: false
+  wall_time_s: 442.9391707130708
+  best_val_metrics:
+    mse: 0.028749946349767855
+    zero_comp_mse: 0.04511783376491339
+    mse_ratio: 0.6372191204828126
+    ber: 0.015166197075845263
+    bit_errors: 15933
+    q_db: 6.712056404537005
+    q_is_lower_bound: false
+    gmi: 3.590569643278626
+  reload_check:
+    logged_val_mse: 0.028749946349767855
+    reloaded_val_mse: 0.028749946349767855
+    relative_difference: 0.0
+    rtol: 0.0001
+    ok: true
+  model_name: cnn
+  dataset_id: ofdm_dp16qam_32gsps_20x80km-848e685329cb
+  power_dbm: 3.0
+  lr: 0.003
+  seed: 0
+  device: cuda
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_cnn__p+3.0dBm
+  learned_rule: best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation
+    MSE by more than numerical noise)
+reload_check:
+  logged_val_mse: 0.028749946349767855
+  reloaded_val_mse: 0.028749946349767855
+  relative_difference: 0.0
+  rtol: 0.0001
+  ok: true

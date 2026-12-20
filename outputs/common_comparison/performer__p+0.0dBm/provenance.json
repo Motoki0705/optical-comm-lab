@@ -1,0 +1,42 @@
+{
+  "track": "common_comparison",
+  "run": "performer__p+0.0dBm",
+  "method": "learned",
+  "papers": [
+    8
+  ],
+  "references": [],
+  "changes_from_paper": [],
+  "notes": "",
+  "experiment_file": "configs/experiment/common_comparison/learned.yaml",
+  "seed": 0,
+  "command": ".venv-nlc/bin/nlc sweep configs/experiment/common_comparison/learned.yaml --only transformer --only masked_transformer --only nleformer --only performer --only preformer",
+  "git_commit": "ea6e8acf7fb7cfdeb4d7e58e6096e32d0d01388a",
+  "git_dirty_paths": [
+    "M AGENTS.md",
+    " M CLAUDE.md",
+    "?? datasets/",
+    "?? outputs/common_comparison/",
+    "?? outputs/progress.csv",
+    "?? outputs/progress.md",
+    "?? outputs/qualification/ofdm_dp16qam_32gsps_20x80km/",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/convergence.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_convergence.json"
+  ],
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "torch": "2.7.1+cu128",
+    "cuda": "12.8",
+    "numpy": "2.5.4",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti",
+    "cudnn_deterministic": false
+  },
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "dataset_manifest": "datasets/sc_dp16qam_32gbd_20x80km-cd0e20b2ae82/manifest.json",
+  "dataset_manifest_sha256": "a7165bdbb1f40ffc9ecd3a1fb45439c9ceede0f9f8765e285debf7c8002b98ec",
+  "device": "cuda",
+  "started": "2026-12-19T12:36:22+00:00",
+  "finished": "2026-12-19T12:38:57+00:00",
+  "wall_time_s": 155.20953140803613
+}

@@ -1,0 +1,48 @@
+run:
+  track: paper_reproduction
+  name: p3_dsp_only__p+7.0dBm
+  method: dsp_only
+  dataset: freire_da_dp16qam_34p4gbd_5x50km
+  power_dbm: 7.0
+  experiment_file: configs/experiment/paper_reproduction/p3_freire_da.yaml
+  model_config: null
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 3
+  references: []
+  changes_from_paper: []
+  notes: ''
+dataset_config:
+  name: freire_da_dp16qam_34p4gbd_5x50km
+  channel: freire_da_dp16qam_34p4gbd_5x50km
+  launch_powers_dbm:
+  - 3.0
+  - 5.0
+  - 7.0
+  - 9.0
+  - 11.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: freire_da_dp16qam_34p4gbd_5x50km-442cd866293f
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100

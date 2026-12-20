@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 5,
+  "best_epoch": 5,
+  "best_val_mse": 4.496969214483778,
+  "val_zero_comp_mse": 0.018747263808212466,
+  "best_val_ratio": 239.87336288049815,
+  "learned": false,
+  "learned_margin": -238.87336288049815,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 7.135775227914564,
+  "best_val_metrics": {
+    "mse": 4.496969214483778,
+    "zero_comp_mse": 0.018747263808212466,
+    "mse_ratio": 239.87336288049815,
+    "ber": 0.5275776728601889,
+    "bit_errors": 554252,
+    "q_db": null,
+    "q_is_lower_bound": false,
+    "gmi": -0.1897354178782793
+  },
+  "reload_check": {
+    "logged_val_mse": 4.496969214483778,
+    "reloaded_val_mse": 4.496969214483778,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "transformer",
+  "dataset_id": "ofdm_dp16qam_32gsps_20x80km-848e685329cb",
+  "power_dbm": 0.0,
+  "lr": 0.001,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_transformer_ofdm__p+0.0dBm/lr_selection/lr_0.001",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 620,
+  "best_epoch": 5,
+  "best_val_mse": 0.10278327745405604,
+  "val_zero_comp_mse": 0.11144522743262446,
+  "best_val_ratio": 0.9222761693962614,
+  "learned": true,
+  "learned_margin": 0.07772383060373855,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 123.33267476095352,
+  "best_val_metrics": {
+    "mse": 0.10278327745405604,
+    "zero_comp_mse": 0.11144522743262446,
+    "mse_ratio": 0.9222761693962614,
+    "ber": 0.07142393050655242,
+    "bit_errors": 72553,
+    "q_db": 3.318340269911875,
+    "q_is_lower_bound": false,
+    "gmi": 2.954142864400645
+  },
+  "reload_check": {
+    "logged_val_mse": 0.10278327745405604,
+    "reloaded_val_mse": 0.10278327745405604,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "bilstm",
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "power_dbm": 6.0,
+  "lr": 0.001,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/bilstm__p+6.0dBm/lr_selection/lr_0.001",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

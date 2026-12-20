@@ -1,0 +1,174 @@
+run:
+  track: common_comparison
+  name: dbp_1step_unfiltered__p-2.0dBm
+  method: dbp
+  dataset: sc_dp16qam_32gbd_20x80km
+  power_dbm: -2.0
+  experiment_file: configs/experiment/common_comparison/baselines.yaml
+  model_config: null
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options:
+    steps_per_span: 1
+    label: dbp_1stps_unfiltered
+    xi_grid:
+    - 0.3
+    - 0.35
+    - 0.4
+    - 0.45
+    - 0.5
+    - 0.55
+    - 0.6
+    - 0.65
+    - 0.7
+    - 0.75
+    - 0.8
+    - 0.85
+    - 0.9
+    - 0.95
+    - 1.0
+    - 1.05
+    - 1.1
+    - 1.15
+    - 1.2
+    - 1.25
+    - 1.3
+    - 1.35
+    - 1.4
+    - 1.45
+    - 1.5
+  lr_selection: true
+  seed: 0
+  papers: []
+  references: []
+  changes_from_paper: []
+  notes: One step per span without intensity filter.
+dataset_config:
+  name: sc_dp16qam_32gbd_20x80km
+  channel: sc_dp16qam_32gbd_20x80km
+  launch_powers_dbm:
+  - -3.0
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  - 5.0
+  - 6.0
+  - 7.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: sc_dp16qam_32gbd_20x80km-cd0e20b2ae82
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+dbp_config:
+  steps_per_span: 1
+  xi: 0.8
+  intensity_bandwidth_ghz: null
+  sps: null
+  precision: complex128
+dbp_selection:
+  best:
+    steps_per_span: 1
+    xi: 0.8
+    intensity_bandwidth_ghz: null
+    sps: null
+    precision: complex128
+  best_mse: 0.016644644292424543
+  criterion: minimum mean |y - x|^2 over frames, polarizations and masked positions
+  split: val
+  n_frames: 2
+  grid:
+  - xi: 0.3
+    intensity_bandwidth_ghz: null
+    mse: 0.01748002264234899
+  - xi: 0.35
+    intensity_bandwidth_ghz: null
+    mse: 0.01731825355109565
+  - xi: 0.4
+    intensity_bandwidth_ghz: null
+    mse: 0.017173800362301542
+  - xi: 0.45
+    intensity_bandwidth_ghz: null
+    mse: 0.01704690227742195
+  - xi: 0.5
+    intensity_bandwidth_ghz: null
+    mse: 0.01693727200475187
+  - xi: 0.55
+    intensity_bandwidth_ghz: null
+    mse: 0.0168448980043788
+  - xi: 0.6
+    intensity_bandwidth_ghz: null
+    mse: 0.016769931543124235
+  - xi: 0.65
+    intensity_bandwidth_ghz: null
+    mse: 0.01671243258217677
+  - xi: 0.7
+    intensity_bandwidth_ghz: null
+    mse: 0.0166722815476052
+  - xi: 0.75
+    intensity_bandwidth_ghz: null
+    mse: 0.016649793201196375
+  - xi: 0.8
+    intensity_bandwidth_ghz: null
+    mse: 0.016644644292424543
+  - xi: 0.85
+    intensity_bandwidth_ghz: null
+    mse: 0.01665653264897132
+  - xi: 0.9
+    intensity_bandwidth_ghz: null
+    mse: 0.016686309802396517
+  - xi: 0.95
+    intensity_bandwidth_ghz: null
+    mse: 0.016733448956587283
+  - xi: 1.0
+    intensity_bandwidth_ghz: null
+    mse: 0.016797732768488408
+  - xi: 1.05
+    intensity_bandwidth_ghz: null
+    mse: 0.016879578401923022
+  - xi: 1.1
+    intensity_bandwidth_ghz: null
+    mse: 0.016979362236339703
+  - xi: 1.15
+    intensity_bandwidth_ghz: null
+    mse: 0.01709641061033819
+  - xi: 1.2
+    intensity_bandwidth_ghz: null
+    mse: 0.017230796996739732
+  - xi: 1.25
+    intensity_bandwidth_ghz: null
+    mse: 0.01738269044669232
+  - xi: 1.3
+    intensity_bandwidth_ghz: null
+    mse: 0.01755219468365402
+  - xi: 1.35
+    intensity_bandwidth_ghz: null
+    mse: 0.017739341409408676
+  - xi: 1.4
+    intensity_bandwidth_ghz: null
+    mse: 0.017943309009413627
+  - xi: 1.45
+    intensity_bandwidth_ghz: null
+    mse: 0.018165506602023825
+  - xi: 1.5
+    intensity_bandwidth_ghz: null
+    mse: 0.018405766122727936

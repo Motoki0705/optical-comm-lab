@@ -1,0 +1,62 @@
+run:
+  track: paper_reproduction
+  name: p4_dbp_10stps__p-3.0dBm
+  method: dbp
+  dataset: gautam_dp16qam_10gbd_8x80km
+  power_dbm: -3.0
+  experiment_file: configs/experiment/paper_reproduction/p4_gautam.yaml
+  model_config: null
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options:
+    steps_per_span: 10
+    xi: 1.0
+    label: dbp_10stps
+  lr_selection: true
+  seed: 0
+  papers:
+  - 4
+  references:
+  - Fig. 1 (DBP 10 steps/span)
+  changes_from_paper: []
+  notes: ''
+dataset_config:
+  name: gautam_dp16qam_10gbd_8x80km
+  channel: gautam_dp16qam_10gbd_8x80km
+  launch_powers_dbm:
+  - -4.0
+  - -3.0
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: gautam_dp16qam_10gbd_8x80km-ac446a32100d
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+dbp_config:
+  steps_per_span: 10
+  xi: 1.0
+  intensity_bandwidth_ghz: null
+  sps: null
+  precision: complex128
+dbp_selection: null

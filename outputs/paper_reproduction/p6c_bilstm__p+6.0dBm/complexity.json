@@ -1,0 +1,53 @@
+{
+  "method": "bilstm",
+  "class": "optical_comm.models.bilstm.model.BiLstmEqualizer",
+  "context": {
+    "left": 64,
+    "out": 1,
+    "right": 64
+  },
+  "input_length": 129,
+  "lookahead_positions": 64,
+  "op_count_per_window": {
+    "real_mults_theoretical": 54051516.0,
+    "real_mults_executed": 54051516.0,
+    "flops": 108977656.0,
+    "params": 652692,
+    "out": 1,
+    "notes": "per window of one recovered DP position; dense products counted exactly; complex mult = 4 real mults; activation functions excluded from mults (Freire et al. Eq. 10); FLOPs = 2 per MAC + 1 per elementwise op; 1 network pass(es) per window (joint); 2-direction lstm over 129 steps, head=flatten; params PyTorch 652692 vs Keras convention 650884; theoretical mults per pass: lstm_gates=5.36434e+07, dense=233232, lstm_state=174924"
+  },
+  "rmps_theoretical": 54051516.0,
+  "rmps_executed": 54051516.0,
+  "flops_per_symbol": 108977656.0,
+  "rmps_theoretical_per_pol_symbol": 27025758.0,
+  "rmps_executed_per_pol_symbol": 27025758.0,
+  "params": 652692,
+  "params_counted": 652692,
+  "params_consistent": true,
+  "notes": "per window of one recovered DP position; dense products counted exactly; complex mult = 4 real mults; activation functions excluded from mults (Freire et al. Eq. 10); FLOPs = 2 per MAC + 1 per elementwise op; 1 network pass(es) per window (joint); 2-direction lstm over 129 steps, head=flatten; params PyTorch 652692 vs Keras convention 650884; theoretical mults per pass: lstm_gates=5.36434e+07, dense=233232, lstm_state=174924",
+  "benchmark": {
+    "method": "bilstm",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 5060 Ti",
+    "torch_version": "2.7.1+cu128",
+    "cuda_version": "12.8",
+    "cudnn_version": 90701,
+    "cpu_threads": 6,
+    "precision": "fp32",
+    "batch_positions": 4096,
+    "windows_per_batch": 4096,
+    "input_length": 129,
+    "warmup": 20,
+    "iters": 100,
+    "latency_s": {
+      "median": 0.07201566349249333,
+      "mean": 0.07207060215412639,
+      "min": 0.0718338789884001,
+      "max": 0.07303922099526972
+    },
+    "throughput_positions_per_s": 56876.51548786957,
+    "throughput_symbols_per_s": 113753.03097573914,
+    "peak_memory_bytes": 7826372096,
+    "protocol": "eval mode, torch.inference_mode, random device-resident inputs, per-batch perf_counter around device synchronisation; host transfer and window gathering excluded"
+  }
+}

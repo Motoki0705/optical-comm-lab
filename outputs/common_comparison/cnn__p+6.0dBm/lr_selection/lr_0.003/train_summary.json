@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 620,
+  "best_epoch": 5,
+  "best_val_mse": 0.09239570639114471,
+  "val_zero_comp_mse": 0.11144522743262446,
+  "best_val_ratio": 0.8290683102334161,
+  "learned": true,
+  "learned_margin": 0.1709316897665839,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 20.51008837495465,
+  "best_val_metrics": {
+    "mse": 0.09239570639114471,
+    "zero_comp_mse": 0.11144522743262446,
+    "mse_ratio": 0.8290683102334161,
+    "ber": 0.06799414850050403,
+    "bit_errors": 69069,
+    "q_db": 3.4689581894712207,
+    "q_is_lower_bound": false,
+    "gmi": 2.9853316897044992
+  },
+  "reload_check": {
+    "logged_val_mse": 0.09239570639114471,
+    "reloaded_val_mse": 0.09239570639114471,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "cnn",
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "power_dbm": 6.0,
+  "lr": 0.003,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/cnn__p+6.0dBm/lr_selection/lr_0.003",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

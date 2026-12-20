@@ -1,0 +1,38 @@
+{
+  "selection": "minimum validation MSE within the trial epochs",
+  "trial_epochs": 5,
+  "schedule_epochs": 100,
+  "seed": 0,
+  "selected_lr": 0.003,
+  "candidates": [
+    {
+      "lr": 0.003,
+      "best_val_mse": 0.10097280596098547,
+      "best_val_ratio": 0.9060307766165203,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 20.643588184029795,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/preformer__p+6.0dBm/lr_selection/lr_0.003"
+    },
+    {
+      "lr": 0.001,
+      "best_val_mse": 0.10288347070904097,
+      "best_val_ratio": 0.9231752052481601,
+      "best_epoch": 3,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 19.195158784044906,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/preformer__p+6.0dBm/lr_selection/lr_0.001"
+    },
+    {
+      "lr": 0.0003,
+      "best_val_mse": 0.10297692303884745,
+      "best_val_ratio": 0.9240137546590174,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 19.08732177503407,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/preformer__p+6.0dBm/lr_selection/lr_0.0003"
+    }
+  ],
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "power_dbm": 6.0
+}

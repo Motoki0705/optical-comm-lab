@@ -1,0 +1,53 @@
+{
+  "method": "triplet_nn",
+  "class": "optical_comm.models.triplet_nn.model.TripletNnEqualizer",
+  "context": {
+    "left": 76,
+    "out": 1,
+    "right": 76
+  },
+  "input_length": 153,
+  "lookahead_positions": 76,
+  "op_count_per_window": {
+    "real_mults_theoretical": 61808.0,
+    "real_mults_executed": 61808.0,
+    "flops": 108236.0,
+    "params": 7770,
+    "out": 1,
+    "notes": "per window of one recovered DP position; dense products counted exactly; complex mult = 4 real mults; activation functions excluded from mults (Freire et al. Eq. 10); FLOPs = 2 per MAC + 1 per elementwise op; 2 network pass(es) per window (swap); per single-polarization symbol divide by 2; Nt=1929 (L=150, rho=1.27); paper Eq. 6 RMPS = 4Nt + 42 = 7758 per symbol excludes triplet generation (treated as LUT) and adds 2 beyond the dense layers (4Nt + 40); triplet generation counted as 12 real mults per triplet per window, no reuse across windows; theoretical mults per pass: triplet_generation=23148, dense1=7716, dense2=20, dense3=20, leaky_relu=0"
+  },
+  "rmps_theoretical": 61808.0,
+  "rmps_executed": 61808.0,
+  "flops_per_symbol": 108236.0,
+  "rmps_theoretical_per_pol_symbol": 30904.0,
+  "rmps_executed_per_pol_symbol": 30904.0,
+  "params": 7770,
+  "params_counted": 7770,
+  "params_consistent": true,
+  "notes": "per window of one recovered DP position; dense products counted exactly; complex mult = 4 real mults; activation functions excluded from mults (Freire et al. Eq. 10); FLOPs = 2 per MAC + 1 per elementwise op; 2 network pass(es) per window (swap); per single-polarization symbol divide by 2; Nt=1929 (L=150, rho=1.27); paper Eq. 6 RMPS = 4Nt + 42 = 7758 per symbol excludes triplet generation (treated as LUT) and adds 2 beyond the dense layers (4Nt + 40); triplet generation counted as 12 real mults per triplet per window, no reuse across windows; theoretical mults per pass: triplet_generation=23148, dense1=7716, dense2=20, dense3=20, leaky_relu=0",
+  "benchmark": {
+    "method": "triplet_nn",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 5060 Ti",
+    "torch_version": "2.7.1+cu128",
+    "cuda_version": "12.8",
+    "cudnn_version": 90701,
+    "cpu_threads": 6,
+    "precision": "fp32",
+    "batch_positions": 4096,
+    "windows_per_batch": 4096,
+    "input_length": 153,
+    "warmup": 20,
+    "iters": 100,
+    "latency_s": {
+      "median": 0.02181780250975862,
+      "mean": 0.02181322582415305,
+      "min": 0.02162929601036012,
+      "max": 0.02190659800544381
+    },
+    "throughput_positions_per_s": 187736.597128329,
+    "throughput_symbols_per_s": 375473.194256658,
+    "peak_memory_bytes": 704783872,
+    "protocol": "eval mode, torch.inference_mode, random device-resident inputs, per-batch perf_counter around device synchronisation; host transfer and window gathering excluded"
+  }
+}

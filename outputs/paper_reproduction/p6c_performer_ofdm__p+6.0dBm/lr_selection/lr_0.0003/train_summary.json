@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 5,
+  "best_epoch": 5,
+  "best_val_mse": 4.309611390233921,
+  "val_zero_comp_mse": 0.1809053634349604,
+  "best_val_ratio": 23.822463349923424,
+  "learned": false,
+  "learned_margin": -22.822463349923424,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 5.698940392001532,
+  "best_val_metrics": {
+    "mse": 4.309611390233921,
+    "zero_comp_mse": 0.1809053634349604,
+    "mse_ratio": 23.822463349923424,
+    "ber": 0.4999781069144075,
+    "bit_errors": 525257,
+    "q_db": -85.21206181268163,
+    "q_is_lower_bound": false,
+    "gmi": -0.19050749582169413
+  },
+  "reload_check": {
+    "logged_val_mse": 4.309611390233921,
+    "reloaded_val_mse": 4.309611390233921,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "performer",
+  "dataset_id": "ofdm_dp16qam_32gsps_20x80km-848e685329cb",
+  "power_dbm": 6.0,
+  "lr": 0.0003,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_performer_ofdm__p+6.0dBm/lr_selection/lr_0.0003",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

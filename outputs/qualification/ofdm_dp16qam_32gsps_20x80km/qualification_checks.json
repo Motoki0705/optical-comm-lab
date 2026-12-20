@@ -1,0 +1,212 @@
+{
+ "channel": {
+  "name": "ofdm_dp16qam_32gsps_20x80km",
+  "description": "Single-channel PDM CO-OFDM, 16-QAM, 32 GS/s DAC/ADC, 256-point FFT with 20 + 20 guard subcarriers, 20 pilots, CP 32, 8 training symbols; 20 x 80 km SSMF with EDFAs (NF 5 dB); Manakov SSFM with the 0.05 deg / 1 km step rule.",
+  "ofdm": {
+   "modulation_order": 16,
+   "sample_rate_gsps": 32.0,
+   "fft_size": 256,
+   "guard_subcarriers_low": 20,
+   "guard_subcarriers_high": 20,
+   "pilot_subcarriers": 20,
+   "cyclic_prefix": 32,
+   "training_symbols": 8,
+   "estimate_half_width": 8,
+   "wavelength_nm": 1550.0,
+   "oversampling_sim": 4,
+   "oversampling_store": 2,
+   "n_channels": 1,
+   "channel_spacing_ghz": 50.0
+  },
+  "fiber": {
+   "n_spans": 20,
+   "span_length_km": 80.0,
+   "alpha_db_per_km": 0.2,
+   "dispersion_ps_per_nm_km": 17.0,
+   "beta3_ps3_per_km": 0.0,
+   "gamma_per_w_km": 1.3
+  },
+  "amplifier": {
+   "noise_figure_db": 5.0,
+   "ase": true
+  },
+  "ssfm": {
+   "max_nonlinear_phase_deg": 0.05,
+   "max_step_km": 1.0,
+   "precision": "complex128"
+  }
+ },
+ "config_hash": "384f2d56a70c85f628ee665205d325b496e2f92b4e1e53117ec853ce692a71bf",
+ "command": [
+  "python",
+  "-m",
+  "optical_comm.simulation.ofdm.qualification",
+  "--channel",
+  "ofdm_dp16qam_32gsps_20x80km",
+  "--device",
+  "cuda",
+  "--out",
+  "outputs/qualification/ofdm_dp16qam_32gsps_20x80km",
+  "--part",
+  "checks",
+  "--sweep-powers",
+  "-3",
+  "-2",
+  "-1",
+  "0",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7"
+ ],
+ "environment": {
+  "git_commit": "ea6e8acf7fb7cfdeb4d7e58e6096e32d0d01388a",
+  "python": "3.12.3",
+  "numpy": "2.5.4",
+  "torch": "2.7.1+cu128",
+  "cuda": "12.8",
+  "device": "cuda",
+  "device_name": "NVIDIA GeForce RTX 5060 Ti",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+ },
+ "source_sha256": {
+  "combined": "c4c104d184d2b58d7fd8170d43a680e711122fe7d5a2558535c27bdc65252730",
+  "optical_comm/baselines/dbp.py": "10ec4e9e502258c30bf70ac5a1fa0632d0a97a8b4925935cf75ccdfe1b9f675f",
+  "optical_comm/dsp/__init__.py": "6961ffaf2b86d09f32b331c700b54cbe41b130aae59d12d07a3590d5487d13b8",
+  "optical_comm/dsp/chain.py": "3ecf2cb6255888fa4f8326d8f61bfc64c64c2dc8b2d5beaa175220fd9e1d3109",
+  "optical_comm/dsp/dispersion.py": "6ccd89677c7f94654cd223f56a8af5d89c8a0ecd56979899a714a15c643fde05",
+  "optical_comm/dsp/filtering.py": "171c4a3af3b6fa539f4cafff8b9b12f5a5bf0537aa4fc197dd6f05f067b48e58",
+  "optical_comm/dsp/normalization.py": "aaa9d31d4f89bb07af9f0e5e1b39bd0184960d040e736607dcc0ca9cf26da8db",
+  "optical_comm/dsp/phase.py": "d858b5eb9389f47495c7f828a765fb10e3ce99099950b861b2c8928f15478c32",
+  "optical_comm/dsp/synchronization.py": "ec514aacde1a25a9bda3687d68df037a8047a029ae5d31c4c12c4e459cf9294a",
+  "optical_comm/simulation/__init__.py": "6959e18c3676214808239b0586c61db9b20a16550342d10e118bf10cf21fc036",
+  "optical_comm/simulation/amplifier/__init__.py": "4d9a402ccad52b12cc1e0ce688f0d24e91f65347ea9a62cf85ceed28b0459717",
+  "optical_comm/simulation/amplifier/edfa.py": "f2fe3a01a5f86e949faf2faeaef8314e8c98be879606b8a03f8e25d233149b99",
+  "optical_comm/simulation/channels.py": "59ecbafbcaf8d7efde45b406607a98773b08f6baac6c66383d3cab361c973462",
+  "optical_comm/simulation/config.py": "0716375dfce3dc8c2d424a418a8c7ffb6a3f53b4bd6265e12e923439c7fa6201",
+  "optical_comm/simulation/fiber/__init__.py": "88dba22d07e7a0cf0e3f064c7494666ca1d610dbf3fd89bada63c6fbc9685c17",
+  "optical_comm/simulation/fiber/ssfm.py": "fb6115f7915921817ba561b9fafc2caba649bfb1485ad0c1dc86ede5a570a9ff",
+  "optical_comm/simulation/ofdm/__init__.py": "d19eaa1d7dc999bf42fa8d60583f1fba73f80a9af59899e3ca6680ffd9510183",
+  "optical_comm/simulation/ofdm/config.py": "ed34aca9bc65c2d6f2fb1bed86c1bcef034b840c8a7e219d2354799694a5fe62",
+  "optical_comm/simulation/ofdm/pipeline.py": "c7fe9583a56f418239325222615420a33b83445f4592146ca13901d98cbf77da",
+  "optical_comm/simulation/ofdm/qualification.py": "758bae7c1da114772afe023e713e90ff61cadddc4df5fa3583edc86244982bc3",
+  "optical_comm/simulation/ofdm/receiver.py": "1302ed385c6f8b3c0549512d0294c05a7e71b623f15452e58a49e54db5578b51",
+  "optical_comm/simulation/ofdm/transmitter.py": "524b3c7b46f60ff6004f0a8cd4ee1f4385bbf7e5e73284e207f61cca934967eb",
+  "optical_comm/simulation/pipeline.py": "0c4cb99957c7cf7062229501fe7f5937918e55c973f7572cebd6f3b1732cdc69",
+  "optical_comm/simulation/qualification.py": "8582fcca13124121e2cf25716e1b7d66ee9fe60278124b4a7b0bf8af446b5c8a",
+  "optical_comm/simulation/receiver/__init__.py": "54bc8a7d37290496ab79fd5cc6093456a70c78c6bdb90872b5af169aeecf314f",
+  "optical_comm/simulation/receiver/coherent.py": "4a9fb0a970a342054256712f9ffcb7e30e5ab4c12250a535e3d5375326fa83cb",
+  "optical_comm/simulation/transmitter/__init__.py": "cfd9c1f5173299d446ece9d5641967d278d390e2180acbe9ec05bcd6ce3953a1",
+  "optical_comm/simulation/transmitter/modulation.py": "f50b1f1a8b91140570d796f2c8cc696a0b4bd35fc22eb791f1863231c7c8a2a5",
+  "optical_comm/simulation/transmitter/pulse_shaping.py": "fbbe50668ad12b5629b5a666107c441b3a9586aaa705315e4925dd6fb00e9055",
+  "configs/channel/ofdm_dp16qam_32gsps_20x80km.yaml": "82608cc432a49cef17085126e6e12d6667295a4e3fbdc974e73f36fc3bddb4bf"
+ },
+ "n_symbols": 65660,
+ "ofdm_symbols": 335,
+ "data_subcarriers": 196,
+ "declared": {
+  "metric": "pooled effective SNR over all [2, S, K] positions after the OFDM DSP",
+  "back_to_back_max_error": 1e-05,
+  "linear_nmse_limit_db": -90.0,
+  "noise_only_tolerance_db": 0.05,
+  "noise_only_frames": 2,
+  "numerical_snr_tolerance_db": 0.05,
+  "numerical_difference_limit_db": -20.0,
+  "ideal_dbp": {
+   "steps_per_span": 32,
+   "xi": 1.0,
+   "intensity_bandwidth_ghz": null,
+   "sps": 4,
+   "precision": "complex128"
+  },
+  "one_step_dbp_grid": {
+   "xi": [
+    0.3,
+    0.35,
+    0.4,
+    0.45,
+    0.5,
+    0.55,
+    0.6,
+    0.65,
+    0.7,
+    0.75,
+    0.8,
+    0.85,
+    0.9,
+    0.95,
+    1.0,
+    1.05,
+    1.1,
+    1.15,
+    1.2,
+    1.25,
+    1.3,
+    1.35,
+    1.4,
+    1.45,
+    1.5
+   ],
+   "bandwidth_ghz": [
+    2.0,
+    4.0,
+    6.0,
+    8.0,
+    12.0,
+    16.0,
+    24.0,
+    32.0,
+    48.0
+   ]
+  },
+  "quick": false
+ },
+ "cd_memory_samples": 188.33252969959642,
+ "occupied_bandwidth_hz": 27000000000.0,
+ "checks": [
+  {
+   "check": "back_to_back",
+   "value": 6.791738587166558e-08,
+   "limit": 1e-05,
+   "nmse_db": -150.18796687787307,
+   "passed": true
+  },
+  {
+   "check": "linear_limit",
+   "value": -150.17245498688047,
+   "limit": -90.0,
+   "nmse_without_cdc_db": 34.348123693894934,
+   "cd_memory_samples": 188.33252969959642,
+   "cyclic_prefix": 32,
+   "steps_per_span": 80,
+   "passed": true
+  },
+  {
+   "check": "noise_only",
+   "power_dbm": -3.0,
+   "value": 17.504682419574884,
+   "snr_ase_theory_db": 17.63324703732397,
+   "predicted_db": 17.514734566812507,
+   "delta_db": -0.010052147237622933,
+   "limit": 0.05,
+   "per_frame_snr_db": [
+    17.495469962364723,
+    17.513927513642763
+   ],
+   "n_frames": 2,
+   "passed": true
+  },
+  {
+   "check": "determinism",
+   "power_dbm": -3.0,
+   "value": true,
+   "seed_children_spawned": 0,
+   "passed": true
+  }
+ ],
+ "checks_all_passed": true,
+ "total_runtime_s": 12.753739139996469
+}

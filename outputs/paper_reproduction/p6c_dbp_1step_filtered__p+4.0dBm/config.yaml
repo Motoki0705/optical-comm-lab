@@ -1,0 +1,786 @@
+run:
+  track: paper_reproduction
+  name: p6c_dbp_1step_filtered__p+4.0dBm
+  method: dbp
+  dataset: ofdm_dp16qam_32gsps_20x80km
+  power_dbm: 4.0
+  experiment_file: configs/experiment/paper_reproduction/p6_ltne_common_link.yaml
+  model_config: null
+  model_overrides: {}
+  training: default
+  training_overrides:
+    pad_mode: zero
+  evaluation: default
+  method_options:
+    steps_per_span: 1
+    label: dbp_1stps_filtered
+    xi_grid:
+    - 0.3
+    - 0.35
+    - 0.4
+    - 0.45
+    - 0.5
+    - 0.55
+    - 0.6
+    - 0.65
+    - 0.7
+    - 0.75
+    - 0.8
+    - 0.85
+    - 0.9
+    - 0.95
+    - 1.0
+    - 1.05
+    - 1.1
+    - 1.15
+    - 1.2
+    - 1.25
+    - 1.3
+    - 1.35
+    - 1.4
+    - 1.45
+    - 1.5
+    bandwidth_grid_ghz:
+    - 2.0
+    - 4.0
+    - 6.0
+    - 8.0
+    - 12.0
+    - 16.0
+    - 24.0
+    - 32.0
+    - 48.0
+  lr_selection: true
+  seed: 0
+  papers:
+  - 6
+  references: []
+  changes_from_paper: []
+  notes: ''
+dataset_config:
+  name: ofdm_dp16qam_32gsps_20x80km
+  channel: ofdm_dp16qam_32gsps_20x80km
+  launch_powers_dbm:
+  - -3.0
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  - 5.0
+  - 6.0
+  - 7.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65660
+  guard_symbols: 0
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: ofdm_dp16qam_32gsps_20x80km-848e685329cb
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+dbp_config:
+  steps_per_span: 1
+  xi: 1.0
+  intensity_bandwidth_ghz: 12.0
+  sps: null
+  precision: complex128
+dbp_selection:
+  best:
+    steps_per_span: 1
+    xi: 1.0
+    intensity_bandwidth_ghz: 12.0
+    sps: null
+    precision: complex128
+  best_mse: 0.006055090315190101
+  criterion: minimum mean |y - x|^2 over frames, polarizations and masked positions
+  split: val
+  n_frames: 2
+  grid:
+  - xi: 0.3
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.04626095523611162
+  - xi: 0.35
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.04313789556072275
+  - xi: 0.4
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.040180443591211965
+  - xi: 0.45
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.03738806271391492
+  - xi: 0.5
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.03476027215063862
+  - xi: 0.55
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.032296646842748966
+  - xi: 0.6
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.029996817396717265
+  - xi: 0.65
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.02786047009063464
+  - xi: 0.7
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.025887346941228098
+  - xi: 0.75
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.024077245830937587
+  - xi: 0.8
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.022430020694639976
+  - xi: 0.85
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.020945581765635376
+  - xi: 0.9
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.019623895880541413
+  - xi: 0.95
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.018464986842776462
+  - xi: 1.0
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.017468935844350095
+  - xi: 1.05
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.016635881945721832
+  - xi: 1.1
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.015966022613536746
+  - xi: 1.15
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.015459614316099005
+  - xi: 1.2
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.015116973176504626
+  - xi: 1.25
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.014938475683420022
+  - xi: 1.3
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.014924559459567707
+  - xi: 1.35
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.015075724088062112
+  - xi: 1.4
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.015392531996829908
+  - xi: 1.45
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.015875609401450073
+  - xi: 1.5
+    intensity_bandwidth_ghz: 2.0
+    mse: 0.01652564730685896
+  - xi: 0.3
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.041857796398595166
+  - xi: 0.35
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.038196489101499545
+  - xi: 0.4
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.034756426705257776
+  - xi: 0.45
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.03153707973733193
+  - xi: 0.5
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.02853801950825508
+  - xi: 0.55
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.025758918048895164
+  - xi: 0.6
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.023199548199688412
+  - xi: 0.65
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.020859783851197983
+  - xi: 0.7
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.01873960033542029
+  - xi: 0.75
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.016839074967369694
+  - xi: 0.8
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.015158387736625163
+  - xi: 0.85
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.013697822148718999
+  - xi: 0.9
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.012457766216485516
+  - xi: 0.95
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.011438713601759552
+  - xi: 1.0
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.010641264908115735
+  - xi: 1.05
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.010066129125659184
+  - xi: 1.1
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.009714125229208614
+  - xi: 1.15
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.009586183931543955
+  - xi: 1.2
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.009683349593716584
+  - xi: 1.25
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.010006782294734461
+  - xi: 1.3
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.010557760063237212
+  - xi: 1.35
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.011337681274069804
+  - xi: 1.4
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.012348067212955493
+  - xi: 1.45
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.013590564812772848
+  - xi: 1.5
+    intensity_bandwidth_ghz: 4.0
+    mse: 0.015066949565272447
+  - xi: 0.3
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.0394564639229744
+  - xi: 0.35
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.03551641320674784
+  - xi: 0.4
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.031832011356195525
+  - xi: 0.45
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.028402684446165206
+  - xi: 0.5
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.0252279900732778
+  - xi: 0.55
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.02230761725303846
+  - xi: 0.6
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.019641386505079884
+  - xi: 0.65
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.017229250127433746
+  - xi: 0.7
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.015071292661507316
+  - xi: 0.75
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.013167731550411878
+  - xi: 0.8
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.011518917994447387
+  - xi: 0.85
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.010125338008877173
+  - xi: 0.9
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.008987613690587681
+  - xi: 0.95
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.008106504701767128
+  - xi: 1.0
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.007482909980273369
+  - xi: 1.05
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.007117869687808
+  - xi: 1.1
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.007012567408266861
+  - xi: 1.15
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.007168332609601294
+  - xi: 1.2
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.007586643383107369
+  - xi: 1.25
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.008269129474198106
+  - xi: 1.3
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.009217575618372713
+  - xi: 1.35
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.010433925195286665
+  - xi: 1.4
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.01192028421260544
+  - xi: 1.45
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.013678925629793903
+  - xi: 1.5
+    intensity_bandwidth_ghz: 6.0
+    mse: 0.01571229403029098
+  - xi: 0.3
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.03802911359631472
+  - xi: 0.35
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.03394101217473881
+  - xi: 0.4
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.030133939991262085
+  - xi: 0.45
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.026607246359858575
+  - xi: 0.5
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.023360425661697798
+  - xi: 0.55
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.020393117039244443
+  - xi: 0.6
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.017705104287053956
+  - xi: 0.65
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.015296315945013232
+  - xi: 0.7
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.01316682560205348
+  - xi: 0.75
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.011316852420954942
+  - xi: 0.8
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.009746761897743915
+  - xi: 0.85
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.008457066872280775
+  - xi: 0.9
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.007448428809837517
+  - xi: 0.95
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.00672165937659908
+  - xi: 1.0
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.006277722334886649
+  - xi: 1.05
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.0061177357862534035
+  - xi: 1.1
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.006242974792188502
+  - xi: 1.15
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.00665487440273961
+  - xi: 1.2
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.007355033122717353
+  - xi: 1.25
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.008345216843133552
+  - xi: 1.3
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.009627363262092412
+  - xi: 1.35
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.011203586814552101
+  - xi: 1.4
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.013076184124362834
+  - xi: 1.45
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.015247639985021958
+  - xi: 1.5
+    intensity_bandwidth_ghz: 8.0
+    mse: 0.017720633867976482
+  - xi: 0.3
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.03659490910321899
+  - xi: 0.35
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.03238384558411114
+  - xi: 0.4
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.028486651820896963
+  - xi: 0.45
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.024902545336548502
+  - xi: 0.5
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.021630882626803564
+  - xi: 0.55
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.018671158149742295
+  - xi: 0.6
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.01602300350699639
+  - xi: 0.65
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.013686186835248249
+  - xi: 0.7
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.01166061243186339
+  - xi: 0.75
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.009946320643956393
+  - xi: 0.8
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.008543488055784938
+  - xi: 0.85
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.0074524280148955905
+  - xi: 0.9
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.006673591542619071
+  - xi: 0.95
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.006207568678957927
+  - xi: 1.0
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.006055090315190101
+  - xi: 1.05
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.006217030569144535
+  - xi: 1.1
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.006694409757610643
+  - xi: 1.15
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.007488398017280993
+  - xi: 1.2
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.008600319619652417
+  - xi: 1.25
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.010031658016217502
+  - xi: 1.3
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.011784061638036076
+  - xi: 1.35
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.013859350458541968
+  - xi: 1.4
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.016259523310552356
+  - xi: 1.45
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.018986765928377912
+  - xi: 1.5
+    intensity_bandwidth_ghz: 12.0
+    mse: 0.022043459664215816
+  - xi: 0.3
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.03597422551612339
+  - xi: 0.35
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.03172384504302833
+  - xi: 0.4
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.027805562101362414
+  - xi: 0.45
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.024218522158540683
+  - xi: 0.5
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.020961992395668233
+  - xi: 0.55
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.018035360117051372
+  - xi: 0.6
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.015438131347189549
+  - xi: 0.65
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.013169929644914084
+  - xi: 0.7
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.01123049517135068
+  - xi: 0.75
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.009619684055445145
+  - xi: 0.8
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.008337468107707078
+  - xi: 0.85
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.00738393493930596
+  - xi: 0.9
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.006759288549322731
+  - xi: 0.95
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.006463850447353195
+  - xi: 1.0
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.006498061381245077
+  - xi: 1.05
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.006862483739962943
+  - xi: 1.1
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.007557804698857097
+  - xi: 1.15
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.008584840168469738
+  - xi: 1.2
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.009944539598066526
+  - xi: 1.25
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.011637991671119376
+  - xi: 1.3
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.013666430911973105
+  - xi: 1.35
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.01603124520110033
+  - xi: 1.4
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.018733984171081103
+  - xi: 1.45
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.02177636842729166
+  - xi: 1.5
+    intensity_bandwidth_ghz: 16.0
+    mse: 0.025160299506895013
+  - xi: 0.3
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.03548953277658772
+  - xi: 0.35
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.031218341535634072
+  - xi: 0.4
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.027296391475818714
+  - xi: 0.45
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.023722779332344263
+  - xi: 0.5
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.020496699329235056
+  - xi: 0.55
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.01761744101008946
+  - xi: 0.6
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.015084387251336923
+  - xi: 0.65
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.012897012502334717
+  - xi: 0.7
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.011054881305504537
+  - xi: 0.75
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.009557647158266926
+  - xi: 0.8
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.008405051786537863
+  - xi: 0.85
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.007596924906687841
+  - xi: 0.9
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.00713318455872803
+  - xi: 0.95
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.007013838097598628
+  - xi: 1.0
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.007238983931245085
+  - xi: 1.05
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.007808814093094585
+  - xi: 1.1
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.008723617732010594
+  - xi: 1.15
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.009983785594283964
+  - xi: 1.2
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.01158981555929569
+  - xi: 1.25
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.01354231927289636
+  - xi: 1.3
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.015842029900217373
+  - xi: 1.35
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.018489810992708758
+  - xi: 1.4
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.02148666643305781
+  - xi: 1.45
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.024833751386864625
+  - xi: 1.5
+    intensity_bandwidth_ghz: 24.0
+    mse: 0.028532384152304843
+  - xi: 0.3
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.03531262072901549
+  - xi: 0.35
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.0310368800407801
+  - xi: 0.4
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.027117546695409944
+  - xi: 0.45
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.023553707517623784
+  - xi: 0.5
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.020344535088995353
+  - xi: 0.55
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.017489285356979828
+  - xi: 0.6
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.014987295423560618
+  - xi: 0.65
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.012837981566421937
+  - xi: 0.7
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.011040837555262629
+  - xi: 0.75
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.009595433335062055
+  - xi: 0.8
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.008501414156552428
+  - xi: 0.85
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.007758500241549929
+  - xi: 0.9
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.0073664870767772206
+  - xi: 0.95
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.007325246433922961
+  - xi: 1.0
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.007634728215406199
+  - xi: 1.05
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.008294963224073866
+  - xi: 1.1
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.009306066950269878
+  - xi: 1.15
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.010668244460819484
+  - xi: 1.2
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.0123817964609961
+  - xi: 1.25
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.014447126582141371
+  - xi: 1.3
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.016864749924133594
+  - xi: 1.35
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.01963530285341688
+  - xi: 1.4
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.022759554024127916
+  - xi: 1.45
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.02623841655257018
+  - xi: 1.5
+    intensity_bandwidth_ghz: 32.0
+    mse: 0.03007296123471048
+  - xi: 0.3
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.03518437538815927
+  - xi: 0.35
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.030906641527363058
+  - xi: 0.4
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.026990903573785238
+  - xi: 0.45
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.023436246732889146
+  - xi: 0.5
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.020241832479041107
+  - xi: 0.55
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.017406896015986315
+  - xi: 0.6
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.014930743915262785
+  - xi: 0.65
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.012812751993921265
+  - xi: 0.7
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.011052363503335907
+  - xi: 0.75
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.009649087710601297
+  - xi: 0.8
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.008602498962811362
+  - xi: 0.85
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.00791223633216168
+  - xi: 0.9
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.00757800394599212
+  - xi: 0.95
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.007599572110192037
+  - xi: 1.0
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.007976779336336646
+  - xi: 1.05
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.008709535381950469
+  - xi: 1.1
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.009797825408792916
+  - xi: 1.15
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.011241715355419981
+  - xi: 1.2
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.013041358606930984
+  - xi: 1.25
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.015197004026305581
+  - xi: 1.3
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.01770900538779601
+  - xi: 1.35
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.020577832223419867
+  - xi: 1.4
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.023804082058938962
+  - xi: 1.45
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.027388493976367546
+  - xi: 1.5
+    intensity_bandwidth_ghz: 48.0
+    mse: 0.03133196339689891

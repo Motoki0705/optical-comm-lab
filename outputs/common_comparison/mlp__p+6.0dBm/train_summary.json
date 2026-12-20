@@ -1,0 +1,41 @@
+{
+  "stop_reason": "early_stopping",
+  "epochs_completed": 24,
+  "optimizer_steps": 2976,
+  "best_epoch": 9,
+  "best_val_mse": 0.09461289167501274,
+  "val_zero_comp_mse": 0.11144522743262446,
+  "best_val_ratio": 0.8489631530628989,
+  "learned": true,
+  "learned_margin": 0.15103684693710107,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": true,
+  "diverged": false,
+  "wall_time_s": 31.17859283706639,
+  "best_val_metrics": {
+    "mse": 0.09461289167501274,
+    "zero_comp_mse": 0.11144522743262446,
+    "mse_ratio": 0.8489631530628989,
+    "ber": 0.06843419228830645,
+    "bit_errors": 69516,
+    "q_db": 3.449458512094434,
+    "q_is_lower_bound": false,
+    "gmi": 2.9737014669345334
+  },
+  "reload_check": {
+    "logged_val_mse": 0.09461289167501274,
+    "reloaded_val_mse": 0.09461289167501274,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "mlp",
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "power_dbm": 6.0,
+  "lr": 0.003,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/mlp__p+6.0dBm",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

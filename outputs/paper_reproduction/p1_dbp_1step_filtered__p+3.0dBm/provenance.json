@@ -1,0 +1,54 @@
+{
+  "track": "paper_reproduction",
+  "run": "p1_dbp_1step_filtered__p+3.0dBm",
+  "method": "dbp",
+  "papers": [
+    1
+  ],
+  "references": [
+    "Fig. 9"
+  ],
+  "changes_from_paper": [
+    "Paper also uses 5, 7 and 35 spans per step; only 1 step per span is supported here."
+  ],
+  "notes": "",
+  "experiment_file": "configs/experiment/paper_reproduction/p1_zhang.yaml",
+  "seed": 0,
+  "command": ".venv-nlc/bin/nlc sweep configs/experiment/paper_reproduction/p1_zhang.yaml",
+  "git_commit": "12fceeee3cfb33ccab7057aec5f7a8463071df8b",
+  "git_dirty_paths": [
+    "M AGENTS.md",
+    " M CLAUDE.md",
+    "?? datasets/",
+    "?? outputs/common_comparison/",
+    "?? outputs/paper_reproduction/",
+    "?? outputs/progress.csv",
+    "?? outputs/progress.md",
+    "?? outputs/qualification/ofdm_dp16qam_32gsps_20x80km/",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/checks.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/convergence.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/dbp_selection.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_checks.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_convergence.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_sweep.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_timing.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/sweep.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/sweep.png"
+  ],
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "torch": "2.7.1+cu128",
+    "cuda": "12.8",
+    "numpy": "2.5.4",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti",
+    "cudnn_deterministic": false
+  },
+  "dataset_id": "zhang_dp16qam_32gbd_40x80km_pre50-4f0b79e865c9",
+  "dataset_manifest": "datasets/zhang_dp16qam_32gbd_40x80km_pre50-4f0b79e865c9/manifest.json",
+  "dataset_manifest_sha256": "edc5c5e2837ce97d9833ad976c08b52006e7478fbc2c0f20acd2c0ca5713988e",
+  "device": "cuda",
+  "started": "2026-12-20T08:22:11+00:00",
+  "finished": "2026-12-20T08:23:11+00:00",
+  "wall_time_s": 59.99757226801012
+}

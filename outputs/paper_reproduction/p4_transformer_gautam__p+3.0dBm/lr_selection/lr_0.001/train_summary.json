@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 620,
+  "best_epoch": 5,
+  "best_val_mse": 0.07268247494289024,
+  "val_zero_comp_mse": 0.026460637155160678,
+  "best_val_ratio": 2.746814996052157,
+  "learned": false,
+  "learned_margin": -1.7468149960521568,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 30.760051285033114,
+  "best_val_metrics": {
+    "mse": 0.07268247494289024,
+    "zero_comp_mse": 0.026460637155160678,
+    "mse_ratio": 2.746814996052157,
+    "ber": 0.05484107232862903,
+    "bit_errors": 55708,
+    "q_db": 4.080355203302964,
+    "q_is_lower_bound": false,
+    "gmi": 3.1267851042883574
+  },
+  "reload_check": {
+    "logged_val_mse": 0.07268247494289024,
+    "reloaded_val_mse": 0.07268247494289024,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "transformer",
+  "dataset_id": "gautam_dp16qam_10gbd_8x80km-ac446a32100d",
+  "power_dbm": 3.0,
+  "lr": 0.001,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p4_transformer_gautam__p+3.0dBm/lr_selection/lr_0.001",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

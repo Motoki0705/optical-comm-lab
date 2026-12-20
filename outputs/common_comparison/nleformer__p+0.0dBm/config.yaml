@@ -1,0 +1,210 @@
+run:
+  track: common_comparison
+  name: nleformer__p+0.0dBm
+  method: learned
+  dataset: sc_dp16qam_32gbd_20x80km
+  power_dbm: 0.0
+  experiment_file: configs/experiment/common_comparison/learned.yaml
+  model_config: nleformer
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 7
+  references: []
+  changes_from_paper: []
+  notes: ''
+dataset_config:
+  name: sc_dp16qam_32gbd_20x80km
+  channel: sc_dp16qam_32gbd_20x80km
+  launch_powers_dbm:
+  - -3.0
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  - 5.0
+  - 6.0
+  - 7.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: sc_dp16qam_32gbd_20x80km-cd0e20b2ae82
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+model_file: nleformer
+model_file_sha256: b799733181c6884020cce24826bcd40e1b2f11f5459008c6e56d9fc74ebd0c37
+model: nleformer
+model_config:
+  left: 64
+  out: 128
+  right: 64
+  output_mode: distortion
+  polarization: joint
+  tokenizer: symbols
+  embedding: conv1d
+  embed_kernel: 9
+  embed_padding: same
+  embed_activation: none
+  pos_encoding: sinusoidal
+  d_model: 64
+  n_heads: 4
+  head_dim: 16
+  n_layers: 2
+  d_ff: 256
+  ffn_activation: gelu
+  dropout: 0.0
+  norm_first: false
+  head: position
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false
+  use_gqa: true
+  n_kv_groups: 2
+  use_efficient_ffn: true
+  effn_hidden: 128
+model_metadata:
+  model: nleformer
+  papers:
+  - 7
+  references:
+  - Shi et al. Opt. Express 34(19) 35272, Eqs. 6-14
+  - Table 2
+  - Fig. 11
+  - Table 3
+  assumptions:
+  - Common-track backbone shared by the whole Transformer family; sizes are not from
+    a paper.
+  - 'Initialization: Xavier-uniform weights, zero biases (global torch RNG; seed before
+    build_model).'
+  - Common-track backbone; the feed-forward block is the gated FFN of Shi et al. Eqs.
+    11-14 in all four conditions (Table 3 parameter difference), M = 4D = 256 (standard)
+    or 2D = 128 (EfficientFFN).
+  - 'GQA keeps the common 4 query heads and uses 2 key/value heads (paper: 8 query
+    / 2 kv heads, ratio 4; the common track keeps the paper''s h_kv = 2).'
+  - Common-track settings (sinusoidal PE, Post-LN, biases, per-position head, distortion
+    mode) are kept; the paper's CLS token, Pre-LN and relative-position bias are used
+    only in nleformer_shi*.yaml.
+training_config:
+  optimizer: adam
+  lr: 0.0003
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  warmup_epochs: 1.0
+  min_lr_ratio: 0.0
+  lr_schedule_epochs: null
+  grad_clip: 1.0
+  max_epochs: 100
+  patience: 15
+  min_delta: 0.0
+  max_wall_time_s: 1800.0
+  batch_positions: 4096
+  eval_batch_positions: null
+  pad_mode: valid
+  remainder: error
+  seed: 0
+  device: cuda
+  precision: fp32
+  confidence: 0.95
+  reload_rtol: 0.0001
+  learned_tolerance: 0.001
+  lr_candidates:
+  - 0.003
+  - 0.001
+  - 0.0003
+  lr_selection_epochs: 5
+  loss: mse
+  micro_batch_positions: null
+lr_selection:
+- lr: 0.003
+  best_val_mse: 0.01696850174990993
+  best_val_ratio: 1.0073009956202221
+  best_epoch: 2
+  stop_reason: max_epochs
+  wall_time_s: 10.700256405049004
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/nleformer__p+0.0dBm/lr_selection/lr_0.003
+- lr: 0.001
+  best_val_mse: 0.01691416521465084
+  best_val_ratio: 1.00407541643405
+  best_epoch: 2
+  stop_reason: max_epochs
+  wall_time_s: 10.55873592197895
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/nleformer__p+0.0dBm/lr_selection/lr_0.001
+- lr: 0.0003
+  best_val_mse: 0.016737871851713458
+  best_val_ratio: 0.9936101153352653
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 10.83368653303478
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/nleformer__p+0.0dBm/lr_selection/lr_0.0003
+selected_lr: 0.0003
+train_result:
+  stop_reason: early_stopping
+  epochs_completed: 68
+  optimizer_steps: 8432
+  best_epoch: 53
+  best_val_mse: 0.016596682596800492
+  val_zero_comp_mse: 0.016845512735209768
+  best_val_ratio: 0.9852286990416634
+  learned: true
+  learned_margin: 0.014771300958336564
+  learned_tolerance: 0.001
+  time_limit_reached: false
+  early_stopped: true
+  diverged: false
+  wall_time_s: 167.18873759696726
+  best_val_metrics:
+    mse: 0.016596682596800492
+    zero_comp_mse: 0.016845512735209768
+    mse_ratio: 0.9852286990416634
+    ber: 0.00034258442540322583
+    bit_errors: 348
+    q_db: 10.617936590728752
+    q_is_lower_bound: false
+    gmi: 3.9940283586610863
+  reload_check:
+    logged_val_mse: 0.016596682596800492
+    reloaded_val_mse: 0.016596682596800492
+    relative_difference: 0.0
+    rtol: 0.0001
+    ok: true
+  model_name: nleformer
+  dataset_id: sc_dp16qam_32gbd_20x80km-cd0e20b2ae82
+  power_dbm: 0.0
+  lr: 0.0003
+  seed: 0
+  device: cuda
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/nleformer__p+0.0dBm
+  learned_rule: best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation
+    MSE by more than numerical noise)
+reload_check:
+  logged_val_mse: 0.016596682596800492
+  reloaded_val_mse: 0.016596682596800492
+  relative_difference: 0.0
+  rtol: 0.0001
+  ok: true

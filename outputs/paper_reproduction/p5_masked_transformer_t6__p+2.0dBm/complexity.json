@@ -1,0 +1,53 @@
+{
+  "method": "masked_transformer",
+  "class": "optical_comm.models.masked_transformer.model.MaskedTransformerEqualizer",
+  "context": {
+    "left": 96,
+    "out": 128,
+    "right": 96
+  },
+  "input_length": 320,
+  "lookahead_positions": 96,
+  "op_count_per_window": {
+    "real_mults_theoretical": 78148576.0,
+    "real_mults_executed": 130433536.0,
+    "flops": 260214784.0,
+    "params": 79990,
+    "out": 128,
+    "notes": "per window; complex mult = 4 real mults; dense products counted exactly; softmax 3 mults/score (Eq. 6 convention); activations excluded from mults; LayerNorm 3 mults/element; FLOPs = 2 per MAC + 1 per elementwise op; 2 network pass(es) per window (swap); Hamgini block mask rho=2.6, ell=184, density=0.360577; theoretical counts only unmasked score/value products (Eq. 6 x density), executed is the dense score matrix masked afterwards; theoretical mults by component: attention_projections=3.067e+07, attention_core=2.948e+07, ffn=1.534e+07, embedding=1.438e+06, layer_norm=7.188e+05, head=5.018e+05"
+  },
+  "rmps_theoretical": 610535.75,
+  "rmps_executed": 1019012.0,
+  "flops_per_symbol": 2032928.0,
+  "rmps_theoretical_per_pol_symbol": 305267.875,
+  "rmps_executed_per_pol_symbol": 509506.0,
+  "params": 79990,
+  "params_counted": 79990,
+  "params_consistent": true,
+  "notes": "per window; complex mult = 4 real mults; dense products counted exactly; softmax 3 mults/score (Eq. 6 convention); activations excluded from mults; LayerNorm 3 mults/element; FLOPs = 2 per MAC + 1 per elementwise op; 2 network pass(es) per window (swap); Hamgini block mask rho=2.6, ell=184, density=0.360577; theoretical counts only unmasked score/value products (Eq. 6 x density), executed is the dense score matrix masked afterwards; theoretical mults by component: attention_projections=3.067e+07, attention_core=2.948e+07, ffn=1.534e+07, embedding=1.438e+06, layer_norm=7.188e+05, head=5.018e+05",
+  "benchmark": {
+    "method": "masked_transformer",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 5060 Ti",
+    "torch_version": "2.7.1+cu128",
+    "cuda_version": "12.8",
+    "cudnn_version": 90701,
+    "cpu_threads": 6,
+    "precision": "fp32",
+    "batch_positions": 4096,
+    "windows_per_batch": 32,
+    "input_length": 320,
+    "warmup": 20,
+    "iters": 100,
+    "latency_s": {
+      "median": 0.012414566532243043,
+      "mean": 0.012674538419814781,
+      "min": 0.011668541003018618,
+      "max": 0.01758942101150751
+    },
+    "throughput_positions_per_s": 329934.999289898,
+    "throughput_symbols_per_s": 659869.998579796,
+    "peak_memory_bytes": 258532352,
+    "protocol": "eval mode, torch.inference_mode, random device-resident inputs, per-batch perf_counter around device synchronisation; host transfer and window gathering excluded"
+  }
+}

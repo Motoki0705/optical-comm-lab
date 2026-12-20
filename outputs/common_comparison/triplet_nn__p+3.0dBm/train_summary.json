@@ -1,0 +1,41 @@
+{
+  "stop_reason": "early_stopping",
+  "epochs_completed": 84,
+  "optimizer_steps": 10416,
+  "best_epoch": 69,
+  "best_val_mse": 0.01547479000022891,
+  "val_zero_comp_mse": 0.03134074561800724,
+  "best_val_ratio": 0.4937594717382111,
+  "learned": true,
+  "learned_margin": 0.5062405282617889,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": true,
+  "diverged": false,
+  "wall_time_s": 231.7383405410219,
+  "best_val_metrics": {
+    "mse": 0.01547479000022891,
+    "zero_comp_mse": 0.03134074561800724,
+    "mse_ratio": 0.4937594717382111,
+    "ber": 0.00035735099546370966,
+    "bit_errors": 363,
+    "q_db": 10.588289536016855,
+    "q_is_lower_bound": false,
+    "gmi": 3.992757024382535
+  },
+  "reload_check": {
+    "logged_val_mse": 0.01547479000022891,
+    "reloaded_val_mse": 0.01547479000022891,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "triplet_nn",
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "power_dbm": 3.0,
+  "lr": 0.003,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/triplet_nn__p+3.0dBm",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

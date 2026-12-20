@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 10260,
+  "best_epoch": 5,
+  "best_val_mse": 0.002425026969149806,
+  "val_zero_comp_mse": 0.01564119683311412,
+  "best_val_ratio": 0.15504101092927616,
+  "learned": true,
+  "learned_margin": 0.8449589890707239,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 206.45916374598164,
+  "best_val_metrics": {
+    "mse": 0.002425026969149806,
+    "zero_comp_mse": 0.01564119683311412,
+    "mse_ratio": 0.15504101092927616,
+    "ber": 0.00025510204081632655,
+    "bit_errors": 268,
+    "q_db": 10.81994882524092,
+    "q_is_lower_bound": false,
+    "gmi": 3.9561252860523277
+  },
+  "reload_check": {
+    "logged_val_mse": 0.002425026969149806,
+    "reloaded_val_mse": 0.002425026969149806,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "ltne",
+  "dataset_id": "ofdm_ltne_16qam_20gsps_5x100km-46aeddbe910c",
+  "power_dbm": 2.0,
+  "lr": 0.0001,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6_ltne_fang_paper_training__p+2.0dBm/lr_selection/lr_0.0001",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

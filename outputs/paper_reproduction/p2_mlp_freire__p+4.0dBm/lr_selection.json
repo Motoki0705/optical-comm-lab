@@ -1,0 +1,38 @@
+{
+  "selection": "minimum validation MSE within the trial epochs",
+  "trial_epochs": 5,
+  "schedule_epochs": 100,
+  "seed": 0,
+  "selected_lr": 0.001,
+  "candidates": [
+    {
+      "lr": 0.003,
+      "best_val_mse": 0.03548036183928436,
+      "best_val_ratio": 0.9458335054020457,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 10.356186282937415,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_mlp_freire__p+4.0dBm/lr_selection/lr_0.003"
+    },
+    {
+      "lr": 0.001,
+      "best_val_mse": 0.03527168184898497,
+      "best_val_ratio": 0.940270525869137,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 6.701627692906186,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_mlp_freire__p+4.0dBm/lr_selection/lr_0.001"
+    },
+    {
+      "lr": 0.0003,
+      "best_val_mse": 0.04000253704292526,
+      "best_val_ratio": 1.0663853995534203,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 6.029642298002727,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_mlp_freire__p+4.0dBm/lr_selection/lr_0.0003"
+    }
+  ],
+  "dataset_id": "freire_dp16qam_28gbd_15x100km-2f1380c08f3e",
+  "power_dbm": 4.0
+}

@@ -1,0 +1,190 @@
+run:
+  track: paper_reproduction
+  name: p2_bilstm_freire__p+4.0dBm
+  method: learned
+  dataset: freire_dp16qam_28gbd_15x100km
+  power_dbm: 4.0
+  experiment_file: configs/experiment/paper_reproduction/p2_freire_caveats.yaml
+  model_config: bilstm_freire
+  model_overrides: {}
+  training: default
+  training_overrides:
+    micro_batch_positions: 1024
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 2
+  references:
+  - Fig. 2
+  - Table I (ii)
+  changes_from_paper:
+  - common training protocol instead of lr 1e-3, batch 2048, <=1000 epochs
+  notes: ''
+dataset_config:
+  name: freire_dp16qam_28gbd_15x100km
+  channel: freire_dp16qam_28gbd_15x100km
+  launch_powers_dbm:
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  - 5.0
+  - 6.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: freire_dp16qam_28gbd_15x100km-2f1380c08f3e
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+model_file: bilstm_freire
+model_file_sha256: 54f9bb967f613b139d0543fe7b8574c3941b90a13b68e85b7c12507ad676f0bb
+model: bilstm
+model_config:
+  left: 25
+  right: 25
+  hidden: 226
+  cell: lstm
+  bidirectional: true
+  head: flatten
+  output_mode: symbol
+  polarization: swap
+model_metadata:
+  model: bilstm
+  papers:
+  - 2
+  references:
+  - Fig. 2 (biLSTM N_h = 226 -> flatten -> dense 2, many-to-one)
+  - Sec. II (input (B, M, 4) with M = 2N + 1 = 51, output (B, 2))
+  - Eq. 10 (C_biLSTM = 2 n_s n_h (4 n_i + 4 n_h + 3 + n_o) = 21323100 per symbol)
+  assumptions:
+  - 'Window M = 51 DP symbols: ContextSpec(25, 1, 25); one bidirectional LSTM layer
+    with 226 units per direction over the 51 positions; all 51 x 452 outputs flattened
+    into a dense layer with 2 outputs (head: flatten).'
+  - 'Output = I/Q of the centre symbol of one polarization; the other polarization
+    uses the same network on the XY-swapped window (polarization: swap, ledger adopted
+    assumption 6). Symbol mode.'
+  - 'PyTorch LSTM keeps two bias vectors per gate: 465562 parameters vs 463754 in
+    the Keras convention (the extra 1808 = 2 directions x 4 gates x 226 recurrent
+    biases b_hh, mathematically redundant); the paper reports no parameter count.'
+  - 'Initialization n/s: PyTorch default for the LSTM, Xavier-uniform dense layer
+    with zero bias.'
+  - Paper training (Adam lr 1e-3, batch 2048, <= 1000 epochs) is replaced by docs/architecture/experiment-protocol.md.
+  - op_count is per window = one DP position = 2 network passes; the paper's per-symbol
+    value is one pass.
+training_config:
+  optimizer: adam
+  lr: 0.003
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  warmup_epochs: 1.0
+  min_lr_ratio: 0.0
+  lr_schedule_epochs: null
+  grad_clip: 1.0
+  max_epochs: 100
+  patience: 15
+  min_delta: 0.0
+  max_wall_time_s: 1800.0
+  batch_positions: 4096
+  eval_batch_positions: null
+  pad_mode: valid
+  remainder: error
+  seed: 0
+  device: cuda
+  precision: fp32
+  confidence: 0.95
+  reload_rtol: 0.0001
+  learned_tolerance: 0.001
+  lr_candidates:
+  - 0.003
+  - 0.001
+  - 0.0003
+  lr_selection_epochs: 5
+  loss: mse
+  micro_batch_positions: 1024
+lr_selection:
+- lr: 0.003
+  best_val_mse: 0.02722882007752109
+  best_val_ratio: 0.7258643657170446
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 112.12154665205162
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_bilstm_freire__p+4.0dBm/lr_selection/lr_0.003
+- lr: 0.001
+  best_val_mse: 0.036082486423237706
+  best_val_ratio: 0.961884908950551
+  best_epoch: 4
+  stop_reason: max_epochs
+  wall_time_s: 113.07232457003556
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_bilstm_freire__p+4.0dBm/lr_selection/lr_0.001
+- lr: 0.0003
+  best_val_mse: 0.036834228155506445
+  best_val_ratio: 0.9819247980872365
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 111.19449691195041
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_bilstm_freire__p+4.0dBm/lr_selection/lr_0.0003
+selected_lr: 0.003
+train_result:
+  stop_reason: time_limit
+  epochs_completed: 80
+  optimizer_steps: 9920
+  best_epoch: 79
+  best_val_mse: 0.005315364413160405
+  val_zero_comp_mse: 0.03751227001014593
+  best_val_ratio: 0.1416966878230179
+  learned: true
+  learned_margin: 0.8583033121769821
+  learned_tolerance: 0.001
+  time_limit_reached: true
+  early_stopped: false
+  diverged: false
+  wall_time_s: 1795.2244962319965
+  best_val_metrics:
+    mse: 0.005315364413160405
+    zero_comp_mse: 0.03751227001014593
+    mse_ratio: 0.1416966878230179
+    ber: 0.0027396909652217744
+    bit_errors: 2783
+    q_db: 8.872803479127242
+    q_is_lower_bound: false
+    gmi: 3.6441389595324254
+  reload_check:
+    logged_val_mse: 0.005315364413160405
+    reloaded_val_mse: 0.005315364413160405
+    relative_difference: 0.0
+    rtol: 0.0001
+    ok: true
+  model_name: bilstm
+  dataset_id: freire_dp16qam_28gbd_15x100km-2f1380c08f3e
+  power_dbm: 4.0
+  lr: 0.003
+  seed: 0
+  device: cuda
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p2_bilstm_freire__p+4.0dBm
+  learned_rule: best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation
+    MSE by more than numerical noise)
+reload_check:
+  logged_val_mse: 0.005315364413160405
+  reloaded_val_mse: 0.005315364413160405
+  relative_difference: 0.0
+  rtol: 0.0001
+  ok: true

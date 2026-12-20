@@ -1,0 +1,210 @@
+run:
+  track: common_comparison
+  name: ltne_sc_derived__p+0.0dBm
+  method: learned
+  dataset: sc_dp16qam_32gbd_20x80km
+  power_dbm: 0.0
+  experiment_file: configs/experiment/common_comparison/learned.yaml
+  model_config: ltne
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 6
+  references: []
+  changes_from_paper: []
+  notes: Derived (LTNE-style local window on single-carrier data); context +-14 symbols
+    (exception to the >=64 rule).
+dataset_config:
+  name: sc_dp16qam_32gbd_20x80km
+  channel: sc_dp16qam_32gbd_20x80km
+  launch_powers_dbm:
+  - -3.0
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  - 5.0
+  - 6.0
+  - 7.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: sc_dp16qam_32gbd_20x80km-cd0e20b2ae82
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+model_file: ltne
+model_file_sha256: 3932d31e416438badfb9a6a985d783c48eba7a7b4490bdddde4bcef406a70f23
+model: ltne
+model_config:
+  left: 14
+  out: 1
+  right: 14
+  output_mode: symbol
+  polarization: swap
+  tokenizer: own_pol
+  embedding: linear
+  embed_kernel: 9
+  embed_padding: same
+  embed_activation: none
+  pos_encoding: learned
+  d_model: 64
+  n_heads: 8
+  head_dim: 8
+  n_layers: 2
+  d_ff: 256
+  ffn_activation: relu
+  dropout: 0.0
+  norm_first: false
+  head: position
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false
+model_metadata:
+  model: ltne
+  papers:
+  - 6
+  references:
+  - SSRN 5525077 Table 2
+  - Eqs. 2-14
+  - Fig. 8
+  assumptions:
+  - 'Encoder-only Transformer with ordinary softmax self-attention over a sliding
+    window of w = 29 positions, recovering the centre index only: ContextSpec(14,
+    1, 14) (Sec. 3.1, Eqs. 2-14, Table 2).'
+  - 'Input dimension 2: the I/Q of one polarization; the same weights are applied
+    to X and to Y independently (weight sharing across polarizations is an assumption).'
+  - Linear embedding 2 -> 64 (Eq. 3), learnable positional encoding (Eq. 5/6; LearnedPE
+    best in Fig. 8), Post-LN encoder (Eqs. 7-8), FFN 256 ReLU (Eq. 9), 8 heads, d_k
+    = 8, 2 layers, centre token -> Linear(64 -> 2) (Eq. 13).
+  - 'Symbol mode: MSE against the transmitted IQ (Eq. 14).'
+  - Windows at the band edges use pad_mode='zero' (zero inputs, no attention mask)
+    - assumed handling.
+  - 'Source: SSRN 5525077 preprint; the published version (Opt. Commun. 607, 132837)
+    may differ and is unconfirmed.'
+  - 'Common/derived track: dropout 0 (common rule). On single-carrier time-domain
+    data this is the separately named derived experiment ''LTNE-inspired local attention'',
+    not a reproduction.'
+training_config:
+  optimizer: adam
+  lr: 0.003
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  warmup_epochs: 1.0
+  min_lr_ratio: 0.0
+  lr_schedule_epochs: null
+  grad_clip: 1.0
+  max_epochs: 100
+  patience: 15
+  min_delta: 0.0
+  max_wall_time_s: 1800.0
+  batch_positions: 4096
+  eval_batch_positions: null
+  pad_mode: valid
+  remainder: error
+  seed: 0
+  device: cuda
+  precision: fp32
+  confidence: 0.95
+  reload_rtol: 0.0001
+  learned_tolerance: 0.001
+  lr_candidates:
+  - 0.003
+  - 0.001
+  - 0.0003
+  lr_selection_epochs: 5
+  loss: mse
+  micro_batch_positions: null
+lr_selection:
+- lr: 0.003
+  best_val_mse: 0.001299278936531407
+  best_val_ratio: 0.07712908220452737
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 97.2209838021081
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/ltne_sc_derived__p+0.0dBm/lr_selection/lr_0.003
+- lr: 0.001
+  best_val_mse: 0.003015975726769733
+  best_val_ratio: 0.17903733618424508
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 84.27799844602123
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/ltne_sc_derived__p+0.0dBm/lr_selection/lr_0.001
+- lr: 0.0003
+  best_val_mse: 0.005157155957755588
+  best_val_ratio: 0.30614419631029227
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 88.5629531450104
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/ltne_sc_derived__p+0.0dBm/lr_selection/lr_0.0003
+selected_lr: 0.003
+train_result:
+  stop_reason: early_stopping
+  epochs_completed: 56
+  optimizer_steps: 6944
+  best_epoch: 41
+  best_val_mse: 0.00042793274855575396
+  val_zero_comp_mse: 0.016845512735209768
+  best_val_ratio: 0.02540336737042781
+  learned: true
+  learned_margin: 0.9745966326295722
+  learned_tolerance: 0.001
+  time_limit_reached: false
+  early_stopped: true
+  diverged: false
+  wall_time_s: 962.7831795620732
+  best_val_metrics:
+    mse: 0.00042793274855575396
+    zero_comp_mse: 0.016845512735209768
+    mse_ratio: 0.02540336737042781
+    ber: 0.0003209267893145161
+    bit_errors: 326
+    q_db: 10.66344481021087
+    q_is_lower_bound: false
+    gmi: 3.0218776647086347
+  reload_check:
+    logged_val_mse: 0.00042793274855575396
+    reloaded_val_mse: 0.00042793274855575396
+    relative_difference: 0.0
+    rtol: 0.0001
+    ok: true
+  model_name: ltne
+  dataset_id: sc_dp16qam_32gbd_20x80km-cd0e20b2ae82
+  power_dbm: 0.0
+  lr: 0.003
+  seed: 0
+  device: cuda
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/common_comparison/ltne_sc_derived__p+0.0dBm
+  learned_rule: best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation
+    MSE by more than numerical noise)
+reload_check:
+  logged_val_mse: 0.00042793274855575396
+  reloaded_val_mse: 0.00042793274855575396
+  relative_difference: 0.0
+  rtol: 0.0001
+  ok: true

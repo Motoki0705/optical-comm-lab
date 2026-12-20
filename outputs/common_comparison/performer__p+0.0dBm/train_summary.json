@@ -1,0 +1,41 @@
+{
+  "stop_reason": "early_stopping",
+  "epochs_completed": 40,
+  "optimizer_steps": 4960,
+  "best_epoch": 25,
+  "best_val_mse": 0.01659836181920262,
+  "val_zero_comp_mse": 0.016845512735209768,
+  "best_val_ratio": 0.9853283827039255,
+  "learned": true,
+  "learned_margin": 0.014671617296074468,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": true,
+  "diverged": false,
+  "wall_time_s": 104.50313738593832,
+  "best_val_metrics": {
+    "mse": 0.01659836181920262,
+    "zero_comp_mse": 0.016845512735209768,
+    "mse_ratio": 0.9853283827039255,
+    "ber": 0.00034258442540322583,
+    "bit_errors": 348,
+    "q_db": 10.617936590728752,
+    "q_is_lower_bound": false,
+    "gmi": 3.994010441144858
+  },
+  "reload_check": {
+    "logged_val_mse": 0.01659836181920262,
+    "reloaded_val_mse": 0.01659836181920262,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "performer",
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "power_dbm": 0.0,
+  "lr": 0.001,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/common_comparison/performer__p+0.0dBm",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

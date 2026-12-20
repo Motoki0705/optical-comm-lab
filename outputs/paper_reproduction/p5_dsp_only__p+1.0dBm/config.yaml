@@ -1,0 +1,50 @@
+run:
+  track: paper_reproduction
+  name: p5_dsp_only__p+1.0dBm
+  method: dsp_only
+  dataset: hamgini_16qam_32gbd_40x80km_pre50
+  power_dbm: 1.0
+  experiment_file: configs/experiment/paper_reproduction/p5_hamgini.yaml
+  model_config: null
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 5
+  references: []
+  changes_from_paper: []
+  notes: ''
+dataset_config:
+  name: hamgini_16qam_32gbd_40x80km_pre50
+  channel: hamgini_16qam_32gbd_40x80km_pre50
+  launch_powers_dbm:
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: hamgini_16qam_32gbd_40x80km_pre50-91baf7489c0e
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100

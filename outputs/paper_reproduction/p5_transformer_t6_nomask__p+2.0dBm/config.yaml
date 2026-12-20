@@ -1,0 +1,202 @@
+run:
+  track: paper_reproduction
+  name: p5_transformer_t6_nomask__p+2.0dBm
+  method: learned
+  dataset: hamgini_16qam_32gbd_40x80km_pre50
+  power_dbm: 2.0
+  experiment_file: configs/experiment/paper_reproduction/p5_hamgini.yaml
+  model_config: masked_transformer_hamgini_t6_nomask
+  model_overrides: {}
+  training: default
+  training_overrides: {}
+  evaluation: default
+  method_options: {}
+  lr_selection: true
+  seed: 0
+  papers:
+  - 5
+  references:
+  - Table VI (b = 128, without mask)
+  changes_from_paper: []
+  notes: ''
+dataset_config:
+  name: hamgini_16qam_32gbd_40x80km_pre50
+  channel: hamgini_16qam_32gbd_40x80km_pre50
+  launch_powers_dbm:
+  - -2.0
+  - -1.0
+  - 0.0
+  - 1.0
+  - 2.0
+  - 3.0
+  - 4.0
+  frames:
+    train: 8
+    val: 2
+    test: 4
+  symbols_per_frame: 65536
+  guard_symbols: 1024
+  root_seed: 20261219
+  store_rx_predsp:
+  - val
+  - test
+dataset_id: hamgini_16qam_32gbd_40x80km_pre50-91baf7489c0e
+evaluation_config:
+  confidence: 0.95
+  predict_batch_positions: 4096
+  benchmark_device: cuda
+  benchmark_precision: fp32
+  benchmark_batch_positions: 4096
+  benchmark_warmup: 20
+  benchmark_iters: 100
+model_file: masked_transformer_hamgini_t6_nomask
+model_file_sha256: f7b24675563528555946d61f31549ef1353c8ff9ae3de7ccf1c492ba4a6da66f
+model: masked_transformer
+model_config:
+  left: 96
+  out: 128
+  right: 96
+  output_mode: distortion
+  polarization: swap
+  tokenizer: symbols
+  embedding: conv1d
+  embed_kernel: 9
+  embed_padding: valid
+  embed_activation: leaky_relu
+  pos_encoding: sinusoidal
+  d_model: 64
+  n_heads: 4
+  head_dim: 16
+  n_layers: 3
+  d_ff: 64
+  ffn_activation: relu
+  dropout: 0.0
+  norm_first: false
+  head: window
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false
+  mask: false
+  mask_rho: 2.6
+model_metadata:
+  model: masked_transformer
+  papers:
+  - 5
+  references:
+  - Table VI (b = 128, no mask)
+  assumptions:
+  - 'Tap size t = 96 symbols on EACH side (Sec. III-A: input length b + 2t): ContextSpec(96,
+    128, 96); after the valid Conv1D (k = 9) N = b + ell, ell = 2t - k + 1 = 184.'
+  - 'Number of encoder layers: Table VI does not state it; 3 layers adopted (parent
+    decision 2026-12-19) because the Table VI RMPS savings (mask vs no mask, all four
+    block sizes) are reproduced within 1.3 % only with 3 layers and d_k = 16 (see
+    the masked_transformer README); Fig. 15 / Sec. II-E suggests 2.'
+  - d_model 64, key size 64 = 4 heads x d_k 16, FFN hidden 64 (ReLU), Post-LN, sinusoidal
+    PE on the conv tokens, dropout 0.
+  - 'Output head: W = 15 conv tokens around each target concatenated -> 2 -> 10 ->
+    2 with LeakyReLU(0.2); distortion estimate subtracted from the received symbol.'
+  - One-polarization network applied to (X, Y) and to the XY-swapped input (Sec. IV);
+    our Trainer computes the loss on both polarizations (the paper trains on X).
+training_config:
+  optimizer: adam
+  lr: 0.003
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  warmup_epochs: 1.0
+  min_lr_ratio: 0.0
+  lr_schedule_epochs: null
+  grad_clip: 1.0
+  max_epochs: 100
+  patience: 15
+  min_delta: 0.0
+  max_wall_time_s: 1800.0
+  batch_positions: 4096
+  eval_batch_positions: null
+  pad_mode: valid
+  remainder: error
+  seed: 0
+  device: cuda
+  precision: fp32
+  confidence: 0.95
+  reload_rtol: 0.0001
+  learned_tolerance: 0.001
+  lr_candidates:
+  - 0.003
+  - 0.001
+  - 0.0003
+  lr_selection_epochs: 5
+  loss: mse
+  micro_batch_positions: null
+lr_selection:
+- lr: 0.003
+  best_val_mse: 0.048585926820722276
+  best_val_ratio: 0.9694628359342882
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 21.597273822990246
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm/lr_selection/lr_0.003
+- lr: 0.001
+  best_val_mse: 0.04907421478668504
+  best_val_ratio: 0.9792059254915084
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 21.35989076795522
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm/lr_selection/lr_0.001
+- lr: 0.0003
+  best_val_mse: 0.04895065831850793
+  best_val_ratio: 0.9767405324883246
+  best_epoch: 5
+  stop_reason: max_epochs
+  wall_time_s: 21.183248202083632
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm/lr_selection/lr_0.0003
+selected_lr: 0.003
+train_result:
+  stop_reason: max_epochs
+  epochs_completed: 100
+  optimizer_steps: 12400
+  best_epoch: 98
+  best_val_mse: 0.009591216955740594
+  val_zero_comp_mse: 0.0501163376457842
+  best_val_ratio: 0.19137904735836997
+  learned: true
+  learned_margin: 0.80862095264163
+  learned_tolerance: 0.001
+  time_limit_reached: false
+  early_stopped: false
+  diverged: false
+  wall_time_s: 451.73427316499874
+  best_val_metrics:
+    mse: 0.009591216955740594
+    zero_comp_mse: 0.0501163376457842
+    mse_ratio: 0.19137904735836997
+    ber: 0.007393129410282258
+    bit_errors: 7510
+    q_db: 7.73914996406053
+    q_is_lower_bound: false
+    gmi: 3.0092052006532177
+  reload_check:
+    logged_val_mse: 0.009591216955740594
+    reloaded_val_mse: 0.009591216955740594
+    relative_difference: 0.0
+    rtol: 0.0001
+    ok: true
+  model_name: masked_transformer
+  dataset_id: hamgini_16qam_32gbd_40x80km_pre50-91baf7489c0e
+  power_dbm: 2.0
+  lr: 0.003
+  seed: 0
+  device: cuda
+  run_dir: /home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p5_transformer_t6_nomask__p+2.0dBm
+  learned_rule: best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation
+    MSE by more than numerical noise)
+reload_check:
+  logged_val_mse: 0.009591216955740594
+  reloaded_val_mse: 0.009591216955740594
+  relative_difference: 0.0
+  rtol: 0.0001
+  ok: true

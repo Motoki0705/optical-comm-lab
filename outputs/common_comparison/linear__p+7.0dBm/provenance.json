@@ -1,0 +1,36 @@
+{
+  "track": "common_comparison",
+  "run": "linear__p+7.0dBm",
+  "method": "linear",
+  "papers": [],
+  "references": [],
+  "changes_from_paper": [],
+  "notes": "2x2 complex MIMO FIR after the common DSP, least squares on train, ridge chosen on validation.",
+  "experiment_file": "configs/experiment/common_comparison/baselines.yaml",
+  "seed": 0,
+  "command": ".venv-nlc/bin/nlc sweep configs/experiment/common_comparison/baselines.yaml",
+  "git_commit": "92503febd2eca9bd20d27e04f6eb69060a3ec22a",
+  "git_dirty_paths": [
+    "?? configs/experiment/common_comparison/learned.yaml",
+    "?? datasets/",
+    "?? outputs/common_comparison/",
+    "?? outputs/progress.csv",
+    "?? outputs/progress.md"
+  ],
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "torch": "2.7.1+cu128",
+    "cuda": "12.8",
+    "numpy": "2.5.4",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti",
+    "cudnn_deterministic": false
+  },
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "dataset_manifest": "datasets/sc_dp16qam_32gbd_20x80km-cd0e20b2ae82/manifest.json",
+  "dataset_manifest_sha256": "a7165bdbb1f40ffc9ecd3a1fb45439c9ceede0f9f8765e285debf7c8002b98ec",
+  "device": "cuda",
+  "started": "2026-12-19T10:31:34+00:00",
+  "finished": "2026-12-19T10:31:55+00:00",
+  "wall_time_s": 21.276570079964586
+}

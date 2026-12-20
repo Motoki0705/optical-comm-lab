@@ -1,0 +1,53 @@
+{
+  "method": "linear_mimo_fir",
+  "class": "optical_comm.baselines.linear.LinearMIMOFIR",
+  "context": {
+    "left": 15,
+    "out": 1,
+    "right": 15
+  },
+  "input_length": 31,
+  "lookahead_positions": 15,
+  "op_count_per_window": {
+    "real_mults_theoretical": 496.0,
+    "real_mults_executed": 496.0,
+    "flops": 992.0,
+    "params": 248,
+    "out": 1,
+    "notes": "2 outputs x 2 inputs x taps complex MACs; complex mult = 4 real mults"
+  },
+  "rmps_theoretical": 496.0,
+  "rmps_executed": 496.0,
+  "flops_per_symbol": 992.0,
+  "rmps_theoretical_per_pol_symbol": 248.0,
+  "rmps_executed_per_pol_symbol": 248.0,
+  "params": 248,
+  "params_counted": 248,
+  "params_consistent": true,
+  "notes": "2 outputs x 2 inputs x taps complex MACs; complex mult = 4 real mults",
+  "benchmark": {
+    "method": "linear_mimo_fir",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 5060 Ti",
+    "torch_version": "2.7.1+cu128",
+    "cuda_version": "12.8",
+    "cudnn_version": 90701,
+    "cpu_threads": 6,
+    "precision": "fp32",
+    "batch_positions": 4096,
+    "windows_per_batch": 4096,
+    "input_length": 31,
+    "warmup": 20,
+    "iters": 100,
+    "latency_s": {
+      "median": 0.00027418852550908923,
+      "mean": 0.0002668378921225667,
+      "min": 7.147504948079586e-05,
+      "max": 0.0006372440839186311
+    },
+    "throughput_positions_per_s": 14938626.597866947,
+    "throughput_symbols_per_s": 29877253.195733894,
+    "peak_memory_bytes": 14746624,
+    "protocol": "eval mode, torch.inference_mode, random device-resident inputs, per-batch perf_counter around device synchronisation; host transfer and window gathering excluded"
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "split": "val",
+  "power_dbm": 7.0,
+  "method": "dsp_only",
+  "modulation_order": 16,
+  "bits_per_symbol": 4,
+  "n_positions": 126976,
+  "n_symbols": 253952,
+  "ber": {
+    "total": {
+      "errors": 110825,
+      "bits": 1015808,
+      "ber": 0.109100341796875,
+      "ber_ci_low": 0.10849468957229715,
+      "ber_ci_high": 0.10970822397076602,
+      "ci_kind": "two_sided",
+      "zero_errors": false,
+      "q_db": 1.8074662391260399,
+      "q_is_lower_bound": false,
+      "q_db_ci_low": 1.784542408861556,
+      "q_db_ci_high": 1.8303370746022671
+    },
+    "X": {
+      "errors": 55264,
+      "bits": 507904,
+      "ber": 0.10880796370967742,
+      "ber_ci_low": 0.10795281889633065,
+      "ber_ci_high": 0.10966757374703341,
+      "ci_kind": "two_sided",
+      "zero_errors": false,
+      "q_db": 1.8185032046157446,
+      "q_is_lower_bound": false,
+      "q_db_ci_low": 1.7860744042529846,
+      "q_db_ci_high": 1.8508261457149155
+    },
+    "Y": {
+      "errors": 55561,
+      "bits": 507904,
+      "ber": 0.10939271988407258,
+      "ber_ci_low": 0.10853555536854796,
+      "ber_ci_high": 0.11025434293302908,
+      "ci_kind": "two_sided",
+      "zero_errors": false,
+      "q_db": 1.796436507837082,
+      "q_is_lower_bound": false,
+      "q_db_ci_low": 1.7639739293805958,
+      "q_db_ci_high": 1.8287928990873845
+    }
+  },
+  "q_db": 1.8074662391260399,
+  "q_is_lower_bound": false,
+  "ser": {
+    "total": 0.3865927419354839,
+    "X": 0.38549017137096775,
+    "Y": 0.3876953125
+  },
+  "symbol_errors": 98176,
+  "evm_rms_percent": 42.54962477763278,
+  "snr_db": {
+    "total": 7.422085307461936,
+    "X": 7.422356556606572,
+    "Y": 7.4218144279099265
+  },
+  "gmi_bits_per_symbol": {
+    "total": 2.4947525927904692,
+    "X": 2.4987510827880426,
+    "Y": 2.490754102792896
+  },
+  "ngmi": 0.6236881481976173,
+  "mse": 0.18060334422950614,
+  "zero_comp_mse": 0.18060334422950614,
+  "mse_ratio": 1.0,
+  "per_frame": {
+    "frames": [
+      0,
+      1
+    ],
+    "errors": [
+      55719,
+      55106
+    ],
+    "bits": [
+      507904,
+      507904
+    ],
+    "ber": {
+      "values": [
+        0.10970380229334678,
+        0.10849688130040322
+      ],
+      "mean": 0.109100341796875,
+      "std": 0.0008534220184667933,
+      "min": 0.10849688130040322,
+      "max": 0.10970380229334678
+    }
+  },
+  "confidence": 0.95,
+  "ci_method": "clopper_pearson",
+  "ci_caveat": "Clopper-Pearson treats bits as independent; correlated errors (bits of one symbol, channel memory) make the true uncertainty larger. See per_frame for the spread.",
+  "gain_correction": null
+}

@@ -1,0 +1,41 @@
+{
+  "stop_reason": "max_epochs",
+  "epochs_completed": 5,
+  "optimizer_steps": 620,
+  "best_epoch": 5,
+  "best_val_mse": 0.32264175758396263,
+  "val_zero_comp_mse": 0.028681552541261854,
+  "best_val_ratio": 11.249103657126083,
+  "learned": false,
+  "learned_margin": -10.249103657126083,
+  "learned_tolerance": 0.001,
+  "time_limit_reached": false,
+  "early_stopped": false,
+  "diverged": false,
+  "wall_time_s": 112.90318202704657,
+  "best_val_metrics": {
+    "mse": 0.32264175758396263,
+    "zero_comp_mse": 0.028681552541261854,
+    "mse_ratio": 11.249103657126083,
+    "ber": 0.23892605689264113,
+    "bit_errors": 242703,
+    "q_db": -2.977752549407927,
+    "q_is_lower_bound": false,
+    "gmi": 1.1952265095119692
+  },
+  "reload_check": {
+    "logged_val_mse": 0.32264175758396263,
+    "reloaded_val_mse": 0.32264175758396263,
+    "relative_difference": 0.0,
+    "rtol": 0.0001,
+    "ok": true
+  },
+  "model_name": "nleformer",
+  "dataset_id": "shi_dp16qam_100gbd_5x100km-e2a7a753898f",
+  "power_dbm": 10.0,
+  "lr": 0.0003,
+  "seed": 0,
+  "device": "cuda",
+  "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p7_nleformer_shi__p+10.0dBm/lr_selection/lr_0.0003",
+  "learned_rule": "best_val_ratio < 1 - learned_tolerance (validation MSE below the zero-compensation MSE by more than numerical noise)"
+}

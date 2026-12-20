@@ -1,0 +1,38 @@
+{
+  "selection": "minimum validation MSE within the trial epochs",
+  "trial_epochs": 5,
+  "schedule_epochs": 100,
+  "seed": 0,
+  "selected_lr": 0.003,
+  "candidates": [
+    {
+      "lr": 0.003,
+      "best_val_mse": 2.670060687737946,
+      "best_val_ratio": 142.42402064925835,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 6.721432883059606,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_performer_ofdm__p+0.0dBm/lr_selection/lr_0.003"
+    },
+    {
+      "lr": 0.001,
+      "best_val_mse": 3.5269868415842676,
+      "best_val_ratio": 188.13341923738378,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 5.795450467965566,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_performer_ofdm__p+0.0dBm/lr_selection/lr_0.001"
+    },
+    {
+      "lr": 0.0003,
+      "best_val_mse": 3.9040902856665873,
+      "best_val_ratio": 208.2485383257024,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 5.683782328036614,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p6c_performer_ofdm__p+0.0dBm/lr_selection/lr_0.0003"
+    }
+  ],
+  "dataset_id": "ofdm_dp16qam_32gsps_20x80km-848e685329cb",
+  "power_dbm": 0.0
+}

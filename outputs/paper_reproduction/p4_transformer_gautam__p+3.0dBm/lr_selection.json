@@ -1,0 +1,38 @@
+{
+  "selection": "minimum validation MSE within the trial epochs",
+  "trial_epochs": 5,
+  "schedule_epochs": 100,
+  "seed": 0,
+  "selected_lr": 0.003,
+  "candidates": [
+    {
+      "lr": 0.003,
+      "best_val_mse": 0.04675829337010632,
+      "best_val_ratio": 1.7670887173246674,
+      "best_epoch": 4,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 33.376938861911185,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p4_transformer_gautam__p+3.0dBm/lr_selection/lr_0.003"
+    },
+    {
+      "lr": 0.001,
+      "best_val_mse": 0.07268247494289024,
+      "best_val_ratio": 2.746814996052157,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 30.760051285033114,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p4_transformer_gautam__p+3.0dBm/lr_selection/lr_0.001"
+    },
+    {
+      "lr": 0.0003,
+      "best_val_mse": 0.07659243150934773,
+      "best_val_ratio": 2.8945800155991233,
+      "best_epoch": 5,
+      "stop_reason": "max_epochs",
+      "wall_time_s": 30.456039159093052,
+      "run_dir": "/home/kamimura/projects/optical-comm-lab/outputs/paper_reproduction/p4_transformer_gautam__p+3.0dBm/lr_selection/lr_0.0003"
+    }
+  ],
+  "dataset_id": "gautam_dp16qam_10gbd_8x80km-ac446a32100d",
+  "power_dbm": 3.0
+}

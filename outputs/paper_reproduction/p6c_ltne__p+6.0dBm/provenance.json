@@ -1,0 +1,56 @@
+{
+  "track": "paper_reproduction",
+  "run": "p6c_ltne__p+6.0dBm",
+  "method": "learned",
+  "papers": [
+    6
+  ],
+  "references": [
+    "SSRN Sec. 3.1, Eqs. 2-14, Table 2"
+  ],
+  "changes_from_paper": [
+    "common fibre link instead of 5 x 100 km WDM",
+    "no frequency offset, laser phase noise or PMD",
+    "common training protocol instead of Adam 1e-4 / batch 256 / patience 10"
+  ],
+  "notes": "",
+  "experiment_file": "configs/experiment/paper_reproduction/p6_ltne_common_link.yaml",
+  "seed": 0,
+  "command": ".venv-nlc/bin/nlc sweep configs/experiment/paper_reproduction/p6_ltne_common_link.yaml --retry-failed",
+  "git_commit": "43468d228eca64ba03b7367c28e366670c52d036",
+  "git_dirty_paths": [
+    "M AGENTS.md",
+    " M CLAUDE.md",
+    "?? datasets/",
+    "?? outputs/common_comparison/",
+    "?? outputs/paper_reproduction/",
+    "?? outputs/progress.csv",
+    "?? outputs/progress.md",
+    "?? outputs/qualification/ofdm_dp16qam_32gsps_20x80km/",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/checks.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/convergence.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/dbp_selection.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_checks.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_convergence.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_sweep.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/qualification_timing.json",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/sweep.csv",
+    "?? outputs/qualification/ofdm_ltne_16qam_20gsps_5x100km/sweep.png"
+  ],
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "torch": "2.7.1+cu128",
+    "cuda": "12.8",
+    "numpy": "2.5.4",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti",
+    "cudnn_deterministic": false
+  },
+  "dataset_id": "ofdm_dp16qam_32gsps_20x80km-848e685329cb",
+  "dataset_manifest": "datasets/ofdm_dp16qam_32gsps_20x80km-848e685329cb/manifest.json",
+  "dataset_manifest_sha256": "c0efac1c214249568044ed5ee2cf569a08fdb7d6e14833e7a28ce15d3cbd8b34",
+  "device": "cuda",
+  "started": "2026-12-20T01:32:22+00:00",
+  "finished": "2026-12-20T02:07:35+00:00",
+  "wall_time_s": 2113.0791201679967
+}

@@ -1,0 +1,41 @@
+{
+  "track": "common_comparison",
+  "run": "dbp_ideal__p+3.0dBm",
+  "method": "dbp",
+  "papers": [
+    7
+  ],
+  "references": [],
+  "changes_from_paper": [],
+  "notes": "Multi-step DBP near convergence (upper reference); same settings as the qualification sweep.",
+  "experiment_file": "configs/experiment/common_comparison/baselines.yaml",
+  "seed": 0,
+  "command": ".venv-nlc/bin/nlc sweep configs/experiment/common_comparison/baselines.yaml",
+  "git_commit": "00821ad4860575c2861c5a2d72a9f199c8892eb6",
+  "git_dirty_paths": [
+    "M pyproject.toml",
+    " M src/optical_comm/cli/main.py",
+    " M src/optical_comm/experiments/runner.py",
+    " M src/optical_comm/models/registry.py",
+    "?? datasets/",
+    "?? outputs/common_comparison/",
+    "?? outputs/progress.csv",
+    "?? outputs/progress.md"
+  ],
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "torch": "2.7.1+cu128",
+    "cuda": "12.8",
+    "numpy": "2.5.4",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti",
+    "cudnn_deterministic": false
+  },
+  "dataset_id": "sc_dp16qam_32gbd_20x80km-cd0e20b2ae82",
+  "dataset_manifest": "datasets/sc_dp16qam_32gbd_20x80km-cd0e20b2ae82/manifest.json",
+  "dataset_manifest_sha256": "a7165bdbb1f40ffc9ecd3a1fb45439c9ceede0f9f8765e285debf7c8002b98ec",
+  "device": "cuda",
+  "started": "2026-12-19T10:33:32+00:00",
+  "finished": "2026-12-19T10:33:48+00:00",
+  "wall_time_s": 16.35124388395343
+}
