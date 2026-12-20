@@ -1,0 +1,8 @@
+# Test-only teacher data on the 3-span test channel (CPU, seconds).
+name: fwd_tiny
+channel: test_dp16qam_32gbd_3x80km
+root_seed: 7
+splits:
+  train: {frames: 2, symbols: 1024, powers_dbm: [0.0, 4.0]}
+  val:   {frames: 1, symbols: 1024, powers_dbm: [0.0, 4.0]}
+  test:  {frames: 1, symbols: 2048, powers_dbm: [4.0], store_spans: false}

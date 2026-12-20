@@ -1,0 +1,437 @@
+"""Fixed teacher data of the forward study: every span's input and pre-EDFA output.
+
+For each (launch power, split, frame) the precise SSFM of :class:`ForwardLink`
+propagates the frame once and records ``x_k`` (span input) and ``y_k`` (span
+output before the EDFA, without the new ASE) for every span ``k``, the field
+after the last EDFA (``x_rx``) and the transmitted bits and symbols. Splits are
+fixed per transmitted frame before anything is windowed: all spans, windows and
+power variants of one frame belong to one split.
+
+Seeds follow :func:`optical_comm.data.generation.frame_seed` (value-keyed
+``SeedSequence(root_seed, spawn_key=(split, power, frame))``) with a root seed of
+its own, so the frames are independent of the compensation datasets. Storage,
+hashing and locking reuse :mod:`optical_comm.data.storage`: payloads are
+ignored HDF5 files, the manifest (seeds, SHA-256 of every array, git state and
+the regeneration command) is tracked. Re-running verifies and reuses files; a
+missing file is regenerated and must reproduce its recorded hashes.
+
+Layout: ``datasets/<dataset_id>/p<power>/<split>.h5`` with
+
+* ``x``, ``y``: complex64 ``[F, S, 2, n]`` (``S`` spans, ``n = N * sps_sim``), sqrt(W)
+* ``x_rx``: complex64 ``[F, 2, n]`` after the last EDFA and its ASE
+* ``tx_symbols``: complex128 ``[F, 2, N]``; ``tx_bits``: uint8 ``[F, 2, N, b]``
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import json
+import platform
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import h5py
+import numpy as np
+import torch
+
+import optical_comm
+from optical_comm.data.generation import check_labels, frame_seed
+from optical_comm.data.storage import (
+    config_digest,
+    default_dataset_root,
+    describe_arrays,
+    generation_lock,
+    load_config_mapping,
+    read_arrays,
+    read_manifest,
+    repo_root,
+    verify_arrays,
+    write_arrays,
+    write_manifest,
+)
+from optical_comm.forward.link import ForwardLink
+from optical_comm.simulation.config import ChannelConfig, load_channel_config
+from optical_comm.simulation.pipeline import simulate_frame
+
+SCHEMA_VERSION = 1
+SPLITS = ("train", "val", "test")
+CONFIG_KIND = "forward/dataset"
+ARRAYS = ("x", "y", "x_rx", "tx_symbols", "tx_bits")
+
+
+@dataclass(frozen=True)
+class SplitSpec:
+    """Frames, frame length and launch powers of one split."""
+
+    frames: int
+    symbols: int
+    powers_dbm: tuple[float, ...]
+    store_spans: bool = True  # False: keep only x_rx, symbols and bits (counting-only tests)
+
+    def __post_init__(self) -> None:
+        powers = tuple(float(p) + 0.0 for p in self.powers_dbm)
+        if not powers or len(set(powers)) != len(powers):
+            raise ValueError("powers_dbm must be a non-empty list of distinct values")
+        if self.frames < 1 or self.symbols < 1024 or self.symbols & (self.symbols - 1):
+            raise ValueError("need frames >= 1 and a power-of-two symbols >= 1024")
+        object.__setattr__(self, "powers_dbm", powers)
+
+
+@dataclass(frozen=True)
+class ForwardDatasetConfig:
+    """Content-defining settings (every field except ``source`` enters the id)."""
+
+    name: str
+    channel: str
+    root_seed: int
+    splits: Mapping[str, SplitSpec]
+    source: str | None = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if set(self.splits) != set(SPLITS):
+            raise ValueError(f"splits must be exactly {SPLITS}")
+
+    @classmethod
+    def from_mapping(
+        cls, values: Mapping[str, Any], source: str | None = None
+    ) -> ForwardDatasetConfig:
+        known = {f.name for f in dataclasses.fields(cls)} - {"source"}
+        unknown = set(values) - known
+        if unknown:
+            raise ValueError(f"unknown forward dataset keys: {sorted(unknown)}")
+        splits = {
+            name: SplitSpec(
+                int(s["frames"]),
+                int(s["symbols"]),
+                tuple(s["powers_dbm"]),
+                bool(s.get("store_spans", True)),
+            )
+            for name, s in dict(values["splits"]).items()
+        }
+        return cls(
+            str(values["name"]), str(values["channel"]), int(values["root_seed"]), splits, source
+        )
+
+    def content(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "channel": self.channel,
+            "root_seed": self.root_seed,
+            "splits": {
+                name: {
+                    "frames": spec.frames,
+                    "symbols": spec.symbols,
+                    "powers_dbm": list(spec.powers_dbm),
+                    "store_spans": spec.store_spans,
+                }
+                for name, spec in sorted(self.splits.items())
+            },
+        }
+
+    def files(self) -> list[tuple[float, str]]:
+        """``(power, split)`` of every file, in generation order."""
+        return [(p, s) for s in SPLITS for p in self.splits[s].powers_dbm]
+
+
+def load_forward_dataset_config(path_or_name: str | Path) -> ForwardDatasetConfig:
+    values, path = load_config_mapping(path_or_name, CONFIG_KIND)
+    return ForwardDatasetConfig.from_mapping(values, source=str(path))
+
+
+def dataset_id_for(cfg: ForwardDatasetConfig, channel: ChannelConfig) -> str:
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "forward_span_teacher",
+        "dataset": cfg.content(),
+        "channel_hash": channel.config_hash(),
+    }
+    return f"{cfg.name}-{config_digest(payload)}"
+
+
+def power_dir(power_dbm: float) -> str:
+    text = f"{power_dbm:+.3f}".rstrip("0")
+    return f"p{text}0dBm" if text.endswith(".") else f"p{text}dBm"
+
+
+def _git_state() -> dict[str, Any]:
+    def run(*args: str) -> str | None:
+        try:
+            out = subprocess.run(
+                ["git", *args], cwd=repo_root(), capture_output=True, text=True, check=True
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return out.stdout.strip()
+
+    status = run("status", "--porcelain", "--", "src", "configs/forward")
+    return {
+        "git_commit": run("rev-parse", "HEAD"),
+        "git_dirty_src": bool(status) if status is not None else None,
+    }
+
+
+def _seed_record(seed: np.random.SeedSequence) -> dict[str, Any]:
+    return {"entropy": str(seed.entropy), "spawn_key": [int(k) for k in seed.spawn_key]}
+
+
+def simulate_teacher_frame(
+    channel: ChannelConfig,
+    power_dbm: float,
+    n_symbols: int,
+    seed: np.random.SeedSequence,
+    device: str,
+) -> dict[str, np.ndarray]:
+    """One frame: ``x``/``y`` ``[S, 2, n]``, ``x_rx`` ``[2, n]``, symbols and bits."""
+    link = ForwardLink.build(channel, power_dbm, n_symbols, device)
+    bits, symbols, x0 = link.launch(seed)
+    xs: list[np.ndarray] = []
+    ys: list[np.ndarray] = []
+
+    def record(index: int, x: torch.Tensor, y: torch.Tensor) -> None:
+        xs.append(x.cpu().numpy().astype(np.complex64))
+        ys.append(y.cpu().numpy().astype(np.complex64))
+
+    x_rx = link.propagate(x0, seed, on_span=record)
+    return {
+        "x": np.stack(xs),
+        "y": np.stack(ys),
+        "x_rx": x_rx.cpu().numpy().astype(np.complex64),
+        "tx_symbols": symbols.astype(np.complex128),
+        "tx_bits": bits,
+    }
+
+
+def _simulate_file(
+    cfg: ForwardDatasetConfig, channel: ChannelConfig, power: float, split: str, device: str
+) -> tuple[dict[str, np.ndarray], list[dict[str, Any]], dict[str, Any]]:
+    spec = cfg.splits[split]
+    parts: list[dict[str, np.ndarray]] = []
+    frames: list[dict[str, Any]] = []
+    started = time.perf_counter()
+    for index in range(spec.frames):
+        seed = frame_seed(cfg.root_seed, split, power, index)
+        part = simulate_teacher_frame(channel, power, spec.symbols, seed, device)
+        if not all(np.all(np.isfinite(part[k])) for k in ("x", "y", "x_rx")):
+            raise ValueError(f"non-finite field in {split} frame {index} at {power} dBm")
+        check_labels(part["tx_bits"], part["tx_symbols"])
+        parts.append(part)
+        frames.append({"frame": index, "seed": _seed_record(seed)})
+    names = ARRAYS if spec.store_spans else tuple(n for n in ARRAYS if n not in ("x", "y"))
+    arrays = {name: np.stack([p[name] for p in parts]) for name in names}
+    # Cross-check frame 0 against the shared frame simulator (same seed, same device).
+    seed0 = frame_seed(cfg.root_seed, split, power, 0)
+    reference = simulate_frame(channel, power, spec.symbols, seed0, device=device)
+    link = ForwardLink.build(channel, power, spec.symbols, device)
+    rx_predsp = link.receive(arrays["x_rx"][0].astype(np.complex128))
+    bits_equal = bool(np.array_equal(reference.tx_bits, arrays["tx_bits"][0]))
+    max_diff = float(np.max(np.abs(reference.rx_predsp - rx_predsp)))
+    rms = float(np.sqrt(np.mean(np.abs(reference.rx_predsp) ** 2)))
+    check = {
+        "frame": 0,
+        "tx_bits_equal": bits_equal,
+        "rx_predsp_max_abs_diff": max_diff,
+        "rx_predsp_rms": rms,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end",
+    }
+    if not bits_equal or max_diff > 1e-5 * rms:
+        raise ValueError(f"{split} {power} dBm frame 0 does not match simulate_frame: {check}")
+    info = {
+        "frames": frames,
+        "steps_per_span": int(link.steps.size),
+        "simulate_frame_check": check,
+        "runtime_s": time.perf_counter() - started,
+    }
+    return arrays, frames, info
+
+
+@dataclass(frozen=True)
+class SpanSplit:
+    """Read-only arrays of one (power, split) file and its metadata."""
+
+    x: np.ndarray
+    y: np.ndarray
+    x_rx: np.ndarray
+    tx_symbols: np.ndarray
+    tx_bits: np.ndarray
+    meta: dict[str, Any]
+
+    @property
+    def n_frames(self) -> int:
+        return int(self.x.shape[0])
+
+    @property
+    def n_spans(self) -> int:
+        return int(self.x.shape[1])
+
+    @property
+    def n_symbols(self) -> int:
+        return int(self.tx_symbols.shape[-1])
+
+
+def generate(
+    cfg: ForwardDatasetConfig,
+    *,
+    root: Path | str | None = None,
+    device: str = "cuda",
+    log: Callable[[str], None] = print,
+    file_lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
+) -> str:
+    """Generate, or verify and reuse, every file; return the dataset id.
+
+    ``file_lock`` is entered around the propagation of each file (the shared GPU
+    lock for CUDA runs), so the GPU is released between files.
+    """
+    channel = load_channel_config(cfg.channel)
+    dataset_id = dataset_id_for(cfg, channel)
+    dataset_dir = Path(root or default_dataset_root()) / dataset_id
+    with generation_lock(dataset_dir):
+        manifest_path = dataset_dir / "manifest.json"
+        if manifest_path.is_file():
+            manifest = read_manifest(dataset_dir)
+            if manifest.get("dataset_id") != dataset_id:
+                raise ValueError(f"{dataset_dir}: manifest belongs to {manifest.get('dataset_id')}")
+        else:
+            manifest = {
+                "dataset_id": dataset_id,
+                "schema_version": SCHEMA_VERSION,
+                "kind": "forward_span_teacher",
+                "config": cfg.content(),
+                "channel": channel.to_dict(),
+                "channel_hash": channel.config_hash(),
+                "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); "
+                "split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000",
+                "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to "
+                "simulate_frame); y_k is the span output before its EDFA, without new ASE",
+                "regenerate": "python -m optical_comm.forward.data --config "
+                + _relative(cfg.source),
+                "files": {},
+            }
+        for power, split in cfg.files():
+            key = f"{power_dir(power)}/{split}.h5"
+            path = dataset_dir / key
+            recorded = manifest["files"].get(key)
+            if path.is_file() and recorded:
+                arrays, _ = read_arrays(path)
+                verify_arrays(arrays, recorded["arrays"], str(path))
+                log(f"verified {key}")
+                continue
+            log(f"generating {key} on {device}")
+            with file_lock():
+                arrays, _, info = _simulate_file(cfg, channel, power, split, device)
+            described = describe_arrays(arrays)
+            if recorded:
+                verify_arrays(arrays, recorded["arrays"], f"regenerated {path}")
+            attrs = {
+                "dataset_id": dataset_id,
+                "split": split,
+                "power_dbm": power,
+                "schema_version": SCHEMA_VERSION,
+            }
+            write_arrays(path, arrays, attrs)
+            manifest["files"][key] = {
+                "split": split,
+                "power_dbm": power,
+                "arrays": described,
+                **info,
+                "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "generator": {
+                    "package_version": optical_comm.__version__,
+                    **_git_state(),
+                    "python": sys.version.split()[0],
+                    "numpy": np.__version__,
+                    "torch": torch.__version__,
+                    "h5py": h5py.__version__,
+                    "platform": platform.platform(),
+                    "device": device,
+                    "device_name": torch.cuda.get_device_name(0)
+                    if device.startswith("cuda")
+                    else "cpu",
+                },
+            }
+            write_manifest(dataset_dir, manifest)
+            log(f"wrote {key} ({info['runtime_s']:.1f} s)")
+    return dataset_id
+
+
+def _relative(source: str | None) -> str:
+    if source is None:
+        return "<config>"
+    try:
+        return str(Path(source).resolve().relative_to(repo_root()))
+    except ValueError:
+        return source
+
+
+def load_span_split(
+    dataset_id: str,
+    power_dbm: float,
+    split: str,
+    *,
+    root: Path | str | None = None,
+    verify: bool = True,
+    arrays: Sequence[str] = ARRAYS,
+) -> SpanSplit:
+    """Read one file; check the id, split, power and (by default) every array hash."""
+    dataset_dir = Path(root or default_dataset_root()) / dataset_id
+    manifest = read_manifest(dataset_dir)
+    key = f"{power_dir(float(power_dbm))}/{split}.h5"
+    if manifest.get("dataset_id") != dataset_id or key not in manifest["files"]:
+        raise ValueError(f"{dataset_id}: no file {key} in the manifest")
+    data, attrs = read_arrays(dataset_dir / key, list(arrays))
+    if attrs.get("dataset_id") != dataset_id or attrs.get("split") != split:
+        raise ValueError(f"{key}: file attributes do not match {dataset_id}/{split}")
+    if float(attrs.get("power_dbm", "nan")) != float(power_dbm):
+        raise ValueError(f"{key}: power attribute {attrs.get('power_dbm')} != {power_dbm}")
+    if verify:
+        verify_arrays(data, manifest["files"][key]["arrays"], str(dataset_dir / key))
+    for value in data.values():
+        value.setflags(write=False)
+    empty = np.empty(0, dtype=np.complex64)
+    meta = {
+        "dataset_id": dataset_id,
+        "split": split,
+        "power_dbm": float(power_dbm),
+        "channel": manifest["config"]["channel"],
+        "channel_hash": manifest["channel_hash"],
+        "frames": manifest["files"][key]["frames"],
+        "steps_per_span": manifest["files"][key]["steps_per_span"],
+    }
+    return SpanSplit(
+        x=data.get("x", empty),
+        y=data.get("y", empty),
+        x_rx=data.get("x_rx", empty),
+        tx_symbols=data.get("tx_symbols", empty),
+        tx_bits=data.get("tx_bits", np.empty(0, dtype=np.uint8)),
+        meta=meta,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--config", required=True, help="configs/forward/dataset/<name>.yaml or a path"
+    )
+    parser.add_argument("--root", default=None)
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args(argv)
+    cfg = load_forward_dataset_config(args.config)
+    lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext
+    if args.device.startswith("cuda"):
+        from optical_comm.experiments.runner import gpu_lock  # shared outputs/.gpu.lock
+
+        lock = gpu_lock
+    dataset_id = generate(cfg, root=args.root, device=args.device, file_lock=lock)
+    print(json.dumps({"dataset_id": dataset_id}))
+
+
+if __name__ == "__main__":
+    main()
