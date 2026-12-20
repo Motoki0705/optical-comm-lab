@@ -7,7 +7,7 @@ fields and defaults); the subclass is what the registry stores.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 
 OutputModeName = Literal["symbol", "distortion"]
 Polarization = Literal["joint", "swap"]
@@ -15,8 +15,8 @@ Tokenizer = Literal["symbols", "own_pol", "float32_bits"]
 EmbeddingKind = Literal["linear", "conv1d", "none"]
 EmbedPadding = Literal["same", "valid"]
 EmbedActivation = Literal["none", "leaky_relu"]
-PositionalEncoding = Literal["sinusoidal", "learned", "none"]
-Activation = Literal["relu", "gelu", "leaky_relu"]
+PositionalEncoding = Literal["sinusoidal", "learned", "none", "rope"]
+Activation = Literal["relu", "gelu", "leaky_relu", "swiglu"]
 HeadKind = Literal["position", "window", "flatten", "cls"]
 
 _CHOICES: dict[str, tuple[str, ...]] = {
@@ -42,6 +42,9 @@ class EncoderConfig:
     ``(I, Q)`` (LTNE); ``float32_bits`` = one token per scalar of the own
     polarization, expanded to its 32 bits (Gautam et al.).
     """
+
+    # Subclasses opt in only to options their attention and FFN implement.
+    _extra_choices: ClassVar[dict[str, tuple[str, ...]]] = {}
 
     left: int = 64
     out: int = 128
@@ -72,6 +75,7 @@ class EncoderConfig:
 
     def __post_init__(self) -> None:
         for name, choices in _CHOICES.items():
+            choices += self._extra_choices.get(name, ())
             value = getattr(self, name)
             if value not in choices:
                 raise ValueError(f"{name}={value!r} is not one of {choices}")

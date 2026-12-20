@@ -11,6 +11,7 @@ Gautam et al., arXiv:2308.12262v1 の Eq. 2、Table 2、Fig. 1。台帳は [docs
 | ファイル | 内容 | params | RMPS 理論 / 実行（DP 時刻あたり） | 先読み |
 | --- | --- | ---: | ---: | ---: |
 | `transformer.yaml` | 共通条件 | 69,572 | 280,792 / 280,832 | 64 |
+| `transformer_swiglu_rope.yaml` | 共通伝送路での派生実験 | 25,239,044 | 53,675,712 / 53,676,032 | 64 |
 | `transformer_l128.yaml`, `transformer_l512.yaml` | Performer の窓長比較の相手。ContextSpec(L/4, L/2, L/4) | 69,572 | 209,072 / 209,152、424,172 / 424,192 | 32、128 |
 | `transformer_gautam.yaml` | 論文4の構成 | 71,586 | 1,415,360 / 1,415,360 | 2 |
 | `transformer_ofdm.yaml` | 論文6の「標準 Transformer」（**仮定**） | 108,482 | 552,704 / 552,704 | 32 |
@@ -21,6 +22,12 @@ Gautam et al., arXiv:2308.12262v1 の Eq. 2、Table 2、Fig. 1。台帳は [docs
 - 埋め込み: conv1d、k = 9、`same`。正弦波位置符号。
 - 構造: d_model 64、4 heads、d_k 16、2層、FFN 128（ReLU）、dropout 0、Post-LN。
 - 出力: 位置ごと線形ヘッド、distortion モード、joint 偏波。
+
+## SwiGLU と RoPE を使う派生実験
+
+[実験設定](../../../../configs/experiment/ablation/transformer_swiglu_rope.yaml)は利用者指定の構成で、寸法に論文由来の根拠はありません。各層の Q・K に窓内位置 0〜255 の RoPE（底 10000、各ヘッドの前半と後半を対にして回転）を使い、入力への位置符号の加算を外します。SwiGLU の2本の入力射影は各 2048 次元で、同じ中間幅の通常の FFN に対して重み数は 1.5 倍です。
+
+0・+3・+6 dBm で同じ電力の `common_comparison/transformer` とテスト Q を比べます。SwiGLU、RoPE、幅（512 次元、8 ヘッド）、深さ（6 層）を同時に変えるため、差を個々の変更には帰属できません。GPU メモリを抑えるため、1,024 位置ずつ勾配を累積し、従来どおり 4,096 位置で更新します。
 
 ## 論文4（Gautam et al.）の再現構成と仮定
 

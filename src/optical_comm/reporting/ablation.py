@@ -35,6 +35,7 @@ from optical_comm.reporting.tables import (
 )
 
 CC, AB = "common_comparison", "ablation"
+_DERIVED_TRANSFORMER = "transformer_swiglu_rope"
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,12 @@ ABLATION_PAIRS: tuple[Pair, ...] = (
     _p("performer", "random features 256 vs 64", "performer_m256", f"{CC}/performer"),
     _p("transformer", "window length 128 vs 256", "transformer_l128", f"{CC}/transformer"),
     _p("transformer", "window length 512 vs 256", "transformer_l512", f"{CC}/transformer"),
+    _p(
+        "transformer",
+        "SwiGLU + RoPE + width + depth (derived)",
+        _DERIVED_TRANSFORMER,
+        f"{CC}/transformer",
+    ),
     _p("preformer", "segment length L0 = 1", "preformer_l0_1", f"{CC}/preformer"),
     _p("preformer", "segment length L0 = 16", "preformer_l0_16", f"{CC}/preformer"),
     _p("preformer", "predictive variant", "preformer_predictive", f"{CC}/preformer"),
@@ -241,8 +248,11 @@ def ablation_pairs(
     rows: list[dict[str, Any]] = []
     covered: set[str] = set()
     # common-track pairs only at the ablation powers (all powers if there is no ablation run)
+    # The derived Transformer's power sweep does not extend unrelated comparisons.
     ablation_powers = {
-        float(r.power_dbm) for r in records if r.track == AB and r.power_dbm is not None
+        float(r.power_dbm)
+        for r in records
+        if r.track == AB and r.power_dbm is not None and r.base_name != _DERIVED_TRANSFORMER
     }
     for pair in pairs:
         runs = [

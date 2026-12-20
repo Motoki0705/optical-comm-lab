@@ -420,13 +420,17 @@ def ablation_family(
     side = blended_transform_factory(ax.transAxes, ax.transData)
     any_bound = False
     dsp_q: set[float] = set()
+    power = sorted({float(row["power_dbm"]) for row in rows})
     ylabels = []
     for i, row in enumerate(rows):
         run = by_key.get(str(row["run"]))
         partner = by_key.get(str(row["partner"])) if row["partner"] else None
         entry = str(row["run"]).split("/")[-1].split("__")[0]
         other = "" if not row["partner"] else str(row["partner"]).split("/")[-1].split("__")[0]
-        ylabels.append(f"{row['component']}\n{entry}" + (f" vs {other}" if other else ""))
+        power_label = f" ({row['power_dbm']:+g} dBm)" if len(power) > 1 else ""
+        ylabels.append(
+            f"{row['component']}{power_label}\n{entry}" + (f" vs {other}" if other else "")
+        )
         points = []
         for record, is_partner in ((partner, True), (run, False)):
             if record is None or not record.complete:
@@ -521,7 +525,6 @@ def ablation_family(
         fontsize=8,
         frameon=False,
     )
-    power = sorted({float(row["power_dbm"]) for row in rows})
     fig.suptitle(
         f"Ablation: {family} ({', '.join(f'{p:+g}' for p in power)} dBm, test split)",
         fontsize=10,

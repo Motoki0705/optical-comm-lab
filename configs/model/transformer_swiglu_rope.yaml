@@ -1,0 +1,40 @@
+# User-requested derived experiment on the common channel (not a paper configuration).
+# ContextSpec(64,128,64), conv1d k9 'same', Post-LN, dropout 0, joint distortion output.
+# RoPE, SwiGLU, width (including head geometry) and depth change together.
+model: transformer
+papers: [4]
+references:
+  - "source-papers.md No. 4 comparison plan"
+assumptions:
+  - "User-specified sizes, not from a paper. Compare the full combination at equal power."
+  - "Initialization: Xavier-uniform weights, zero biases (global torch RNG; seed before build_model)."
+  - "RoPE on Q and K in every layer: base 10000, half-split pairs, window positions 0..255."
+  - "SwiGLU uses d_ff=2048 per branch, 1.5x the weights of a two-matrix FFN of that width."
+  - "RoPE, SwiGLU, width and depth are confounded relative to the common Transformer."
+config:
+  left: 64
+  out: 128
+  right: 64
+  output_mode: "distortion"
+  polarization: "joint"
+  tokenizer: "symbols"
+  embedding: "conv1d"
+  embed_kernel: 9
+  embed_padding: "same"
+  embed_activation: "none"
+  pos_encoding: "rope"
+  d_model: 512
+  n_heads: 8
+  head_dim: 64
+  n_layers: 6
+  d_ff: 2048
+  ffn_activation: "swiglu"
+  dropout: 0.0
+  norm_first: false
+  head: "position"
+  head_window: 15
+  head_hidden1: 2
+  head_hidden2: 10
+  attn_bias: true
+  rel_pos_bias: false
+  cls_token: false

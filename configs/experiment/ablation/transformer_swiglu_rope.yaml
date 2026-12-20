@@ -1,0 +1,16 @@
+# User-requested derived experiment. Compare with common_comparison/transformer
+# at the same power. The four changes cannot be attributed individually.
+track: ablation
+defaults:
+  dataset: sc_dp16qam_32gbd_20x80km
+  training: default
+  seed: 0
+powers: [0.0, 3.0, 6.0]
+runs:
+  - name: transformer_swiglu_rope
+    method: learned
+    model_config: transformer_swiglu_rope
+    # FP32 saved tensors + Adam state are estimated at ~3 GiB before workspaces
+    # for 4096 positions. Accumulate 4 x 1024 to fit alongside other GPU workloads.
+    training_overrides: {micro_batch_positions: 1024}
+    notes: "Derived experiment combining SwiGLU, RoPE, increased width and depth."

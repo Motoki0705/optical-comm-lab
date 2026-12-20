@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from optical_comm.experiments.tracking import expected_runs, experiment_files
-from optical_comm.reporting.ablation import ABLATION_PAIRS
+from optical_comm.reporting.ablation import ABLATION_PAIRS, ablation_pairs
 from optical_comm.reporting.focus import FOCUS_RUNS, KNOWN_EXCEPTIONS
 from optical_comm.reporting.paper_values import (
     COMPARISONS,
@@ -14,8 +14,8 @@ from optical_comm.reporting.paper_values import (
     not_measured_reason,
     paper_table,
 )
-from optical_comm.reporting.records import RunRecord
-from optical_comm.reporting.tables import rmps_per_pol
+from optical_comm.reporting.records import RunRecord, load_records
+from optical_comm.reporting.tables import References, rmps_per_pol
 
 
 def _entries() -> set[tuple[str, str]]:
@@ -76,3 +76,17 @@ def test_rmps_is_read_per_polarization_symbol():
     dbp_new = _record("dbp", {"rmps_theoretical": 7.0, "rmps_theoretical_per_pol_symbol": 7.0})
     assert rmps_per_pol(dbp_new) == (7.0, "rmps_theoretical_per_pol_symbol")
     assert rmps_per_pol(_record("learned", {}))[0] is None
+
+
+def test_derived_transformer_is_paired_at_each_power_without_expanding_other_pairs(tmp_path):
+    records = load_records(tmp_path, experiment_files())
+    refs = References(records)
+    prefix = "ablation/transformer_swiglu_rope__"
+    before = ablation_pairs([r for r in records if not r.key.startswith(prefix)], refs)
+    after = ablation_pairs(records, refs)
+    added = after["run"].str.startswith(prefix)
+    assert after[~added].reset_index(drop=True).equals(before)
+    assert list(after.loc[added, "power_dbm"]) == [0.0, 3.0, 6.0]
+    for row in after[added].itertuples():
+        assert row.partner == f"common_comparison/transformer__p{row.power_dbm:+.1f}dBm"
+        assert row.partner_status == "not_run"
