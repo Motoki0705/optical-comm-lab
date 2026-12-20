@@ -78,14 +78,14 @@ def test_counting_only_split_has_no_spans(tiny):
         load_span_split(dataset_id, 4.0, "test", root=root)
 
 
-def test_rerun_verifies_and_missing_file_reproduces_hashes(tiny):
+@pytest.mark.parametrize("key", ["p+0.0dBm/val.h5", "p+4.0dBm/test.h5"])
+def test_rerun_verifies_and_missing_file_reproduces_hashes(tiny, key):
     root, dataset_id = tiny
-    path = root / dataset_id / "p+0.0dBm" / "val.h5"
+    path = root / dataset_id / key
     before = json.loads((root / dataset_id / "manifest.json").read_text())
     path.unlink()
     assert generate(CFG, root=root, device="cpu", log=lambda _: None) == dataset_id
     after = json.loads((root / dataset_id / "manifest.json").read_text())
-    key = "p+0.0dBm/val.h5"
     assert after["files"][key]["arrays"] == before["files"][key]["arrays"]
     check = after["files"][key]["simulate_frame_check"]
     assert (
