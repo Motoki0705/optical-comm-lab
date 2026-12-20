@@ -20,7 +20,7 @@ from typing import Any
 import pandas as pd
 
 from optical_comm.evaluation.metrics import q_from_ber
-from optical_comm.experiments.spec import power_tag
+from optical_comm.experiments.spec import original_run, power_tag
 from optical_comm.experiments.tracking import markdown_table
 from optical_comm.reporting.records import RunRecord, lookup
 
@@ -29,8 +29,9 @@ SIGNIFICANT_DELTA_Q_DB = 0.1  # protocol: smaller ΔQ differences are not claime
 LEARNED_TOLERANCE = 1e-3  # TrainingConfig.learned_tolerance default (protocol)
 
 RUN_COLUMNS: dict[str, str] = {
-    "track": "Namespace: paper_reproduction, common_comparison or ablation.",
+    "track": "Namespace: paper_reproduction, common_comparison, common_extended or ablation.",
     "run": "Run directory name (<entry>__p<power>dBm).",
+    "original_run": "Source of the fixed learning rate (track/run) for extended runs.",
     "entry": "Experiment-file entry name (run without the power tag).",
     "expected": "True when an experiment file declares the run; False for stray directories.",
     "method": "Runner method: learned, dsp_only, linear or dbp.",
@@ -42,7 +43,7 @@ RUN_COLUMNS: dict[str, str] = {
     "dataset_id": "Content-hashed dataset id of the evaluated data.",
     "power_dbm": "Launch power per channel [dBm].",
     "seed": "Run seed.",
-    "status": "complete, incomplete, running, failed or not_run.",
+    "status": "complete, capped, incomplete, running, failed or not_run.",
     "missing": "Expected files absent from the run directory.",
     "error": "Error message of a failed run.",
     "flags": "Human-readable caveats (MSE not below zero compensation, time limit, zero "
@@ -387,6 +388,7 @@ def run_row(record: RunRecord, ref: RunRecord | None) -> dict[str, Any]:
     row: dict[str, Any] = {
         "track": record.track,
         "run": record.name,
+        "original_run": original_run(record.track, record.name),
         "entry": record.base_name,
         "expected": record.expected,
         "method": record.method,

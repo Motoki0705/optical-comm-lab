@@ -10,7 +10,7 @@ those written by :mod:`optical_comm.experiments.runner` and the Trainer::
 
 Status: ``not_run`` (no directory or an empty one), ``running`` / ``failed`` (from
 ``run_status.json``), ``incomplete`` (status missing, or ``complete`` with a core file
-missing) and ``complete``.
+missing), ``capped`` (extended budget exhausted) and ``complete``.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ CORE_FILES = (
 )
 LEARNED_FILES = ("train_summary.json", "train_log.jsonl")
 OPTIONAL_FILES = ("metrics/val_raw.json", "metrics/test_raw.json", "predictions_sample.npz")
-STATUSES = ("complete", "incomplete", "running", "failed", "not_run")
+STATUSES = ("complete", "capped", "incomplete", "running", "failed", "not_run")
 
 
 def _json(path: Path) -> dict[str, Any] | None:
@@ -234,8 +234,8 @@ def read_record(
     status = record.status_record.get("status")
     if status in ("running", "failed"):
         record.status = str(status)
-    elif status == "complete" and not set(record.missing) & set(_required(record)):
-        record.status = "complete"
+    elif status in ("complete", "capped") and not set(record.missing) & set(_required(record)):
+        record.status = status
     else:
         record.status = "incomplete"
     return record

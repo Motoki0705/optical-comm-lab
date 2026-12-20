@@ -22,8 +22,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from optical_comm.experiments.spec import TRACKS, original_run, result_status
+
 REFERENCE_METHOD = "dsp_only"
-TRACKS = ("paper_reproduction", "common_comparison", "ablation")
 RUN_FILES = (
     "config.yaml",
     "provenance.json",
@@ -40,6 +41,7 @@ COLUMNS = [
     "delta_q_db", "delta_q_kind", "test_ser", "test_evm_rms_percent", "test_snr_db",
     "test_gmi", "test_mse_ratio",
     "rmps_theoretical", "rmps_executed", "flops_per_symbol", "params", "lookahead_positions",
+    "original_run",
 ]  # fmt: skip
 
 
@@ -100,6 +102,8 @@ def _read_run(track: str, run_dir: Path) -> dict[str, Any]:
     if summary is not None:
         for key in ("learned", "learned_margin", "stop_reason", "best_epoch"):
             row[key] = summary.get(key)
+    if not missing:
+        row["status"] = result_status(track, row.get("stop_reason"))
     return row
 
 
@@ -149,6 +153,8 @@ def collect(
             rows.append(
                 {"track": track, "run": run, "status": "not_run", "missing": "run directory"}
             )
+    for row in rows:
+        row["original_run"] = original_run(row["track"], row["run"])
     table = pd.DataFrame(rows, columns=COLUMNS)
     _add_delta_q(table)
     return table

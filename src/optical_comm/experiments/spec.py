@@ -33,7 +33,8 @@ import yaml
 
 from optical_comm.data.storage import repo_root
 
-TRACKS = ("paper_reproduction", "common_comparison", "ablation")
+EXTENDED = "common_extended"
+TRACKS = ("paper_reproduction", "common_comparison", "ablation", EXTENDED)
 METHODS = ("learned", "dsp_only", "linear", "dbp")
 _RUN_KEYS = {
     "name", "method", "model_config", "model_overrides", "training", "training_overrides",
@@ -43,6 +44,17 @@ _RUN_KEYS = {
 
 
 OUTPUTS_ROOT_ENV = "NLC_OUTPUTS_ROOT"
+
+
+def original_run(track: str, name: str) -> str | None:
+    return f"common_comparison/{name}" if track == EXTENDED else None
+
+
+def result_status(track: str, stop_reason: str | None) -> str:
+    """Only early stopping completes the extended experiment."""
+    if track != EXTENDED or stop_reason == "early_stopping":
+        return "complete"
+    return "capped" if stop_reason in ("max_epochs", "time_limit") else "failed"
 
 
 def configs_root() -> Path:

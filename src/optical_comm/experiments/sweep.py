@@ -21,7 +21,7 @@ def sweep(
     done: dict[str, list[str]] = {"complete": [], "skipped": [], "failed": []}
     for spec in specs:
         status = status_of(spec)
-        if status == "complete":
+        if status in ("complete", "capped"):
             done["skipped"].append(spec.name)
             continue
         if status in ("failed", "running") and not retry_failed:
@@ -32,7 +32,7 @@ def sweep(
         try:
             record = run(spec, device=device, force=status is not None)
             log(f"[sweep] done {spec.name}: test Q {record.get('test_q_db')}")
-            done["complete"].append(spec.name)
+            done.setdefault(record["status"], []).append(spec.name)
         except Exception:  # keep going; the failure is in run_status.json
             log(f"[sweep] FAILED {spec.name}\n{traceback.format_exc()}")
             done["failed"].append(spec.name)

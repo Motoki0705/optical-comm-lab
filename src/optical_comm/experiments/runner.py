@@ -43,7 +43,14 @@ from optical_comm.data.windowing import ScalarNormalization, predict_split
 from optical_comm.evaluation import benchmark
 from optical_comm.evaluation.complexity import summarize
 from optical_comm.evaluation.evaluator import evaluate, load_evaluation_config
-from optical_comm.experiments.spec import RunSpec, load_model_file, model_file_path, outputs_root
+from optical_comm.experiments.spec import (
+    RunSpec,
+    load_model_file,
+    model_file_path,
+    original_run,
+    outputs_root,
+    result_status,
+)
 from optical_comm.models.base import Equalizer
 from optical_comm.models.registry import build_model
 from optical_comm.training.checkpoint import load_best, verify_reload
@@ -259,7 +266,33 @@ def _run_learned(ctx: RunContext) -> dict[str, Any]:
         return build_model(model_name, model_cfg)
 
     selection = None
-    if spec.lr_selection:
+    original = original_run(spec.track, spec.name)
+    if original:
+        source = Path(original) / "lr_selection.json"
+        prior = json.loads((outputs_root() / source).read_text())
+        if (
+            spec.lr_selection
+            or tcfg.lr != prior["selected_lr"]
+            or train.dataset_id != prior["dataset_id"]
+            or spec.power_dbm != prior["power_dbm"]
+            or tcfg.seed != prior["seed"]
+        ):
+            raise ValueError(f"fixed LR or run conditions disagree with {source}")
+        _write_json(
+            ctx.dir / "lr_selection.json",
+            {
+                "selection": f"fixed from {source}",
+                "source": str(source),
+                "selected_lr": tcfg.lr,
+                "seed": tcfg.seed,
+                "dataset_id": train.dataset_id,
+                "power_dbm": spec.power_dbm,
+                "trial_epochs": 0,
+                "candidates": [],
+                "schedule_epochs": tcfg.schedule_epochs,
+            },
+        )
+    elif spec.lr_selection:
         selection = select_learning_rate(build, train, val, tcfg, ctx.dir)
         tcfg = selection.config
     seed_everything(tcfg.seed)
@@ -488,8 +521,8 @@ def status_of(spec: RunSpec) -> str | None:
 
 
 def run(spec: RunSpec, *, device: str = "auto", force: bool = False) -> dict[str, Any]:
-    """Execute ``spec`` unless it already completed; return its status record."""
-    if status_of(spec) == "complete" and not force:
+    """Execute ``spec`` unless it already completed or hit the extended cap."""
+    if status_of(spec) in ("complete", "capped") and not force:
         return json.loads((spec.run_dir / "run_status.json").read_text())
     if spec.run_dir.exists() and any(spec.run_dir.iterdir()):
         if not force:
@@ -554,7 +587,7 @@ def run(spec: RunSpec, *, device: str = "auto", force: bool = False) -> dict[str
         ),
     )
     record = {
-        "status": "complete",
+        "status": result_status(spec.track, config.get("train_result", {}).get("stop_reason")),
         "started": started,
         "finished": _now(),
         "run": spec.name,

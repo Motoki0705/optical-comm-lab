@@ -1,7 +1,7 @@
 """Progress table of every expected run (``outputs/progress.{csv,md}``).
 
 Expected runs come from the experiment files; each row shows whether the run is
-not yet run, running, failed or complete and, when complete, whether the model
+not yet run, running, failed, capped or complete and whether the model
 learned (validation MSE below the zero-compensation MSE), the stop reason and
 the test Q. Nothing is dropped: failures and non-learning runs stay visible.
 """
@@ -16,12 +16,12 @@ from typing import Any
 import pandas as pd
 
 from optical_comm.data.storage import repo_root
-from optical_comm.experiments.spec import RunSpec, load_experiment, outputs_root
+from optical_comm.experiments.spec import RunSpec, load_experiment, original_run, outputs_root
 
 COLUMNS = [
     "track", "run", "method", "model_config", "power_dbm", "papers", "status", "learned",
     "learned_margin", "stop_reason", "epochs", "selected_lr", "val_q_db", "test_q_db",
-    "test_ber", "reload_ok", "error",
+    "test_ber", "reload_ok", "error", "original_run",
 ]  # fmt: skip
 
 
@@ -51,6 +51,7 @@ def row_for(spec: RunSpec) -> dict[str, Any]:
     return {
         "track": spec.track,
         "run": spec.name,
+        "original_run": original_run(spec.track, spec.name),
         "method": spec.method,
         "model_config": spec.model_config or "",
         "power_dbm": spec.power_dbm,

@@ -1,0 +1,54 @@
+# Derived from common_comparison/learned.yaml, ordered by estimated training time.
+# Minutes = 400 * wall_time_s / epochs_completed (20 runs, 1160 min total).
+# Fixed LR from common_comparison/<same run>/lr_selection.json, checked at execution.
+track: common_extended
+defaults:
+  dataset: sc_dp16qam_32gbd_20x80km
+  lr_selection: false
+  training_overrides: {max_epochs: 400, max_wall_time_s: 28800.0}
+runs:
+  - {name: transformer, method: learned, model_config: transformer, papers: [4],
+     powers: [3.0], training_overrides: {lr: 0.001}}  # 12.1 min
+  - {name: nleformer, method: learned, model_config: nleformer, papers: [7],
+     powers: [6.0], training_overrides: {lr: 0.003}}  # 13.1 min
+  - {name: transformer, method: learned, model_config: transformer, papers: [4],
+     powers: [6.0], training_overrides: {lr: 0.003}}  # 13.3 min
+  - {name: masked_transformer, method: learned, model_config: masked_transformer, papers: [5],
+     powers: [6.0], training_overrides: {lr: 0.003}}  # 13.4 min
+  - {name: masked_transformer, method: learned, model_config: masked_transformer, papers: [5],
+     powers: [0.0], training_overrides: {lr: 0.003}}  # 14.4 min
+  - {name: transformer, method: learned, model_config: transformer, papers: [4],
+     powers: [0.0], training_overrides: {lr: 0.003}}  # 14.5 min
+  - {name: nleformer, method: learned, model_config: nleformer, papers: [7],
+     powers: [3.0], training_overrides: {lr: 0.003}}  # 14.6 min
+  - {name: triplet_nn, method: learned, model_config: triplet_nn, papers: [1],
+     powers: [0.0], training_overrides: {lr: 0.003}}  # 17.2 min
+  - {name: masked_transformer, method: learned, model_config: masked_transformer, papers: [5],
+     powers: [3.0], training_overrides: {lr: 0.003}}  # 18.2 min
+  - {name: cnn, method: learned, model_config: cnn, papers: [3],
+     powers: [6.0], training_overrides: {lr: 0.003}}  # 26.0 min
+  - {name: preformer, method: learned, model_config: preformer, papers: [9],
+     powers: [6.0], training_overrides: {lr: 0.003}}  # 26.2 min
+  - {name: cnn, method: learned, model_config: cnn, papers: [3],
+     powers: [3.0], training_overrides: {lr: 0.003}}  # 27.1 min
+  - {name: preformer, method: learned, model_config: preformer, papers: [9],
+     powers: [0.0], training_overrides: {lr: 0.003}}  # 29.4 min
+  - {name: preformer, method: learned, model_config: preformer, papers: [9],
+     powers: [3.0], training_overrides: {lr: 0.003}}  # 33.9 min
+  - {name: cnn, method: learned, model_config: cnn, papers: [3],
+     powers: [0.0], training_overrides: {lr: 0.003}}  # 44.7 min
+  - {name: ltne_sc_derived, method: learned, model_config: ltne, papers: [6],
+     notes: "Derived (LTNE-style local window on single-carrier data); context +-14 symbols (exception to the >=64 rule).",
+     powers: [6.0], training_overrides: {lr: 0.003}}  # 111.2 min
+  - {name: bilstm, method: learned, model_config: bilstm, papers: [2],
+     notes: &bilstm_note "Gradient accumulation 4 x 1024 windows: same 4096-position update (13.5 GiB at one micro-batch).",
+     powers: [3.0], training_overrides: {lr: 0.001, micro_batch_positions: 1024}}  # 163.7 min
+  - {name: bilstm, method: learned, model_config: bilstm, papers: [2],
+     notes: *bilstm_note,
+     powers: [6.0], training_overrides: {lr: 0.003, micro_batch_positions: 1024}}  # 165.6 min
+  - {name: bilstm, method: learned, model_config: bilstm, papers: [2],
+     notes: *bilstm_note,
+     powers: [0.0], training_overrides: {lr: 0.001, micro_batch_positions: 1024}}  # 174.6 min
+  - {name: cnn_bilstm, method: learned, model_config: cnn_bilstm, papers: [3],
+     notes: "Gradient accumulation 4 x 1024 windows: same 4096-position update (14.6 GiB at one micro-batch).",
+     powers: [3.0], training_overrides: {lr: 0.003, micro_batch_positions: 1024}}  # 226.7 min

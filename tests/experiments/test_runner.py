@@ -199,3 +199,102 @@ def dbp_rmps_per_sample(roots) -> float:
     from optical_comm.simulation.channels import load_channel
 
     return dbp_rmps(load_channel("ofdm_test_16qam_20gsps_2x100km"), 1, 2)
+
+
+def test_extended_plan_and_protocol(roots):
+    from dataclasses import replace
+
+    from optical_comm.experiments.spec import result_status
+    from optical_comm.reporting.focus import training_conditions
+    from optical_comm.reporting.records import read_record
+    from optical_comm.reporting.tables import References
+    from optical_comm.training.config import load_training_config
+
+    originals = {
+        s.name: s for s in load_experiment("configs/experiment/common_comparison/learned.yaml")
+    }
+    extended = load_experiment("configs/experiment/common_extended/learned.yaml")
+    assert len(extended) == 20
+    records = []
+    for spec in extended:
+        base = originals[spec.name]
+        cfg = load_training_config(spec.training, spec.training_overrides)
+        assert cfg.schedule_epochs == 400 and cfg.lr in (0.001, 0.003)
+        assert spec == replace(
+            base,
+            track="common_extended",
+            experiment_file=spec.experiment_file,
+            lr_selection=False,
+            training_overrides={
+                **base.training_overrides,
+                "lr": cfg.lr,
+                "max_epochs": 400,
+                "max_wall_time_s": 28800,
+            },
+        )
+        records.append(read_record(spec.track, spec.name, spec.run_dir, spec, True))
+    table = training_conditions(records, References(records))
+    assert set(table.protocol_check) == {"declared exception only"}
+    assert set(table.lr_selection_epochs) == {0}
+    assert list(table.original_run) == [f"common_comparison/{s.name}" for s in extended]
+    records[0].config["training_config"] = {"patience": 16, "max_epochs": 300}
+    check = training_conditions(records[:1], References([])).protocol_check.iloc[0]
+    assert check.startswith("UNDECLARED") and "patience" in check and "max_epochs" in check
+    assert result_status("common_extended", "early_stopping") == "complete"
+    assert result_status("common_extended", "time_limit") == "capped"
+    assert result_status("common_comparison", "time_limit") == "complete"
+
+
+def test_extended_fixed_lr_and_capped_result(roots, monkeypatch):
+    from contextlib import nullcontext
+    from dataclasses import replace
+
+    from optical_comm.data.generation import dataset_id_for, load_dataset_config
+    from optical_comm.evaluation.comparison import collect
+    from optical_comm.experiments import runner
+    from optical_comm.experiments.tracking import row_for
+    from optical_comm.reporting.records import read_record
+    from optical_comm.reporting.tables import runs_table
+    from optical_comm.simulation.channels import load_channel
+
+    monkeypatch.setattr(runner, "gpu_lock", nullcontext)
+    monkeypatch.setattr(runner, "select_learning_rate", lambda *args: pytest.fail("LR trial"))
+    base = _experiment(roots)[-1]
+    data = load_dataset_config(base.dataset)
+    parent = base.run_dir / "lr_selection.json"
+    parent.parent.mkdir(parents=True)
+    source = {
+        "dataset_id": dataset_id_for(data, load_channel(data.channel)),
+        "power_dbm": base.power_dbm,
+        "seed": base.seed,
+        "selected_lr": 0.003,
+    }
+    parent.write_text(json.dumps(source))
+    spec = replace(
+        base,
+        track="common_extended",
+        lr_selection=False,
+        training_overrides={**base.training_overrides, "lr": 0.003},
+    )
+    wrong = replace(spec, training_overrides={**spec.training_overrides, "lr": 0.001})
+    with pytest.raises(ValueError, match="fixed LR"):
+        runner._run_learned(runner.RunContext(wrong, "cpu"))
+    assert run(spec, device="cpu")["status"] == "capped"
+    assert run(spec, device="cpu")["status"] == "capped"
+    assert json.loads(parent.read_text()) == source
+    record = read_record(spec.track, spec.name, spec.run_dir, spec, True)
+    assert not record.complete and record.status == "capped"
+    assert record.config["training_config"]["lr"] == 0.003
+    assert record.config["reload_check"]["ok"] and record.test and record.complexity
+    assert record.lr_selection["trial_epochs"] == 0
+    assert f"common_comparison/{spec.name}/lr_selection.json" in record.lr_selection["selection"]
+    assert not (spec.run_dir / "lr_selection").exists()
+    rows = collect(spec.run_dir.parents[1])
+    for row in (
+        row_for(spec),
+        runs_table([record]).iloc[0],
+        rows[rows.track == spec.track].iloc[0],
+    ):
+        assert row["original_run"] == f"common_comparison/{spec.name}"
+        assert row["status"] == "capped"
+        assert row["stop_reason"] == "max_epochs"

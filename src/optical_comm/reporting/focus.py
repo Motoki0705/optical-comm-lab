@@ -21,7 +21,7 @@ from typing import Any
 
 import pandas as pd
 
-from optical_comm.experiments.spec import power_tag
+from optical_comm.experiments.spec import EXTENDED, original_run, power_tag
 from optical_comm.reporting.records import RunRecord, lookup
 from optical_comm.reporting.styles import label_for
 from optical_comm.reporting.tables import (
@@ -239,8 +239,15 @@ KNOWN_EXCEPTIONS: dict[str, tuple[str, frozenset[str]]] = {
     ),
 }
 
+EXTENDED_BUDGET = {"max_epochs": 400, "max_wall_time_s": 28800.0}
+EXTENDED_EXCEPTION = (
+    "derived run: 400 epochs including warm-up and cosine decay, 8 h cap, "
+    "fixed learning rate from the original common run"
+)
+
 CONDITION_COLUMNS = {
     "run": "Run (track/run).",
+    "original_run": "Original common run (track/run) for a derived experiment.",
     "entry": "Experiment entry.",
     "model": "Registry model.",
     "power_dbm": "Launch power [dBm].",
@@ -319,7 +326,11 @@ def _same(a: Any, b: Any) -> bool:
 def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for record in records:
-        if record.track != COMMON or not record.learned_method or not record.expected:
+        if (
+            record.track not in (COMMON, EXTENDED)
+            or not record.learned_method
+            or not record.expected
+        ):
             continue
         tcfg = record.config.get("training_config") or {}
         overrides = record.training_overrides
@@ -344,11 +355,10 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
             )
         if polarization == "swap":
             deviations.append(("polarization", "polarization swap"))
-        if (
-            lookup(record.config, "run.lr_selection") is False
-            or record.spec
-            and not (record.spec.lr_selection)
-        ):
+        fixed = lookup(record.config, "run.lr_selection") is False or (
+            record.spec is not None and not record.spec.lr_selection
+        )
+        if fixed:
             deviations.append(("lr_selection", "no learning-rate selection"))
         same_data = None
         same_bits = None
@@ -358,6 +368,21 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
             if not same_bits:
                 deviations.append(("evaluation", "test bits differ from the DSP-only run"))
         declared_text, allowed = KNOWN_EXCEPTIONS.get(record.base_name, ("", frozenset()))
+        original = original_run(record.track, record.name)
+        if original:
+            declared_text = "; ".join(filter(None, (declared_text, EXTENDED_EXCEPTION)))
+            allowed = allowed.union(EXTENDED_BUDGET, {"lr_selection"})
+            for key, value in EXTENDED_BUDGET.items():
+                if settings[key] != value:
+                    deviations.append(("budget", f"expected {key} = {value}"))
+            if (tcfg or overrides).get("lr_schedule_epochs") not in (None, 400):
+                deviations.append(("schedule", "expected a 400-epoch schedule"))
+            if (
+                not fixed
+                or lookup(record.config, "run.lr_selection") is True
+                or (tcfg and tcfg.get("lr") != overrides.get("lr"))
+            ):
+                deviations.append(("fixed_lr", "expected the original fixed learning rate"))
         undeclared = [text for key, text in deviations if key not in allowed]
         check = "ok"
         if deviations:
@@ -371,6 +396,7 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
         rows.append(
             {
                 "run": record.key,
+                "original_run": original,
                 "entry": record.base_name,
                 "model": record.model,
                 "power_dbm": record.power_dbm,
@@ -393,8 +419,12 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
                 "optimizer": settings["optimizer"],
                 "batch_positions": settings["batch_positions"],
                 "micro_batch_positions": settings["micro_batch_positions"],
-                "lr_candidates": ",".join(f"{v:g}" for v in settings["lr_candidates"] or []),
-                "lr_selection_epochs": lr.get("trial_epochs", settings["lr_selection_epochs"]),
+                "lr_candidates": None
+                if fixed
+                else ",".join(f"{v:g}" for v in settings["lr_candidates"] or []),
+                "lr_selection_epochs": 0
+                if fixed
+                else lr.get("trial_epochs", settings["lr_selection_epochs"]),
                 "selected_lr": lr.get("selected_lr") or record.config.get("selected_lr"),
                 "lr_selection_criterion": lr.get("selection"),
                 "max_epochs": settings["max_epochs"],
@@ -402,7 +432,7 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
                 "max_wall_time_s": settings["max_wall_time_s"],
                 "seed": settings["seed"],
                 "selection_criterion": "minimum validation MSE (best.pt); test never used"
-                if record.complete
+                if record.status in ("complete", "capped")
                 else None,
                 "epochs_completed": summary.get("epochs_completed"),
                 "optimizer_steps": summary.get("optimizer_steps"),
