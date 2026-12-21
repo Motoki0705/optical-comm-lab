@@ -53,8 +53,10 @@ def measure(
 ) -> dict[str, Any]:
     """Latency per batch, throughput and peak memory, with the measurement setting.
 
-    Round the default target up to whole windows (e.g. 21 × 196 for OFDM).
-    Report and use the actual position count. Custom sizes must fit exactly.
+    A target of 4096 positions, whether default or explicitly supplied, rounds
+    up to whole windows (e.g. 21 × 196 for OFDM). All other values must be
+    exact multiples of the output length. The recorded batch size and
+    throughput use the actual number of positions.
     """
     device = torch.device(device)
     if precision not in ("fp32", *_DTYPES):
