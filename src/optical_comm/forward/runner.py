@@ -9,8 +9,11 @@ SSFM's recovered symbols are cached once per (dataset, power, receiver) under
 
 Usage (physics baselines)::
 
-    python -m optical_comm.forward.runner --dataset <id> --methods precise linear ssfm1 \
-        --powers 0 3 6 --device cuda
+    python -m optical_comm.forward.runner --dataset fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978 \
+        --q-dataset fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0 \
+        --methods precise linear ssfm1 --powers 0 3 6 --device cuda
+
+Use a new --track for reruns. Existing metrics are never replaced.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import json
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
@@ -76,11 +80,23 @@ def _git() -> dict[str, Any]:
     }
 
 
-def _write_json(path: Path, payload: Any) -> None:
+def _new_metrics_path(track: str, name: str, power_dbm: float, root: Path | None = None) -> Path:
+    path = (root or outputs_root()) / track / name / power_dir(power_dbm) / "metrics.json"
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(f"{path} already exists. Choose a new --track.")
+    return path
+
+
+def _write_json(path: Path, payload: Any, *, exclusive: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=float) + "\n")
-    tmp.replace(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        tmp = Path(staging) / path.name
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=float) + "\n")
+        if exclusive:
+            # Publish the complete record only if nobody else has claimed this path.
+            path.hardlink_to(tmp)
+        else:
+            tmp.replace(path)  # Training may update its own summary after an evaluation error.
 
 
 def reference_symbols(
@@ -124,6 +140,7 @@ def evaluate_method(
     Waveform errors use the test split of ``dataset_id``; the transmission metrics
     use the counting-only test frames of ``q_dataset_id`` when given (§6).
     """
+    out = _new_metrics_path(track, name, power_dbm, root)
     started = time.perf_counter()
     split = load_span_split(dataset_id, power_dbm, "test", root=dataset_root)
     channel = load_channel_config(split.meta["channel"])
@@ -191,8 +208,7 @@ def evaluate_method(
         seed = seed_of(split.meta["frames"][0]["seed"])
         record["timing"] = timing.measure(factory, link, seed)
     record["runtime_s"] = time.perf_counter() - started
-    out = (root or outputs_root()) / track / name / power_dir(power_dbm) / "metrics.json"
-    _write_json(out, record)
+    _write_json(out, record, exclusive=True)
     return record
 
 
@@ -215,6 +231,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--no-timing", action="store_true")
     args = parser.parse_args(argv)
+    # Check the whole batch before taking the GPU lock or evaluating any power.
+    for method in args.methods:
+        for power in args.powers:
+            _new_metrics_path(args.track, method, power)
     lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext
     if args.device.startswith("cuda"):
         from optical_comm.experiments.runner import gpu_lock

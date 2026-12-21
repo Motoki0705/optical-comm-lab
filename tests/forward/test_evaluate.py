@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from optical_comm.forward import complexity, physics
+from optical_comm.forward import complexity, physics, runner
 from optical_comm.forward.data import ForwardDatasetConfig, SplitSpec, generate, load_span_split
 from optical_comm.forward.evaluate import (
     chain,
@@ -96,6 +96,50 @@ def test_paired_difference_flags_bounds():
 def test_fixed_dbp_depends_only_on_channel_and_power():
     a, b = fixed_dbp(CHANNEL, 6.0), fixed_dbp(CHANNEL, 6.0)
     assert a == b and a.xi == 1.0 and a.intensity_bandwidth_ghz is None and a.sps == 4
+
+
+def test_physics_cli_preserves_existing_q64_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path))
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "datasets"))
+    method = tmp_path / "forward/common/physics/linear"
+    saved = method / "p+6.0dBm/metrics.json"
+    saved.parent.mkdir(parents=True)
+    original = b'{"transmission_frames":{"n_frames":64}}'
+    saved.write_bytes(original)
+
+    # The default powers include 0 and 3 before the conflict at 6 dBm.
+    with pytest.raises(FileExistsError, match="metrics.json"):
+        runner.main(["--dataset", "waveform", "--methods", "linear", "--device", "cpu"])
+    assert saved.read_bytes() == original
+    assert list(method.iterdir()) == [saved.parent]
+
+
+def test_evaluation_preserves_result_created_during_computation(data, tmp_path):
+    root, dataset_id, _, link = data
+    saved = tmp_path / "test/linear/p+6.0dBm/metrics.json"
+    original = b'{"other_run":true}'
+
+    def factory(link):
+        if not saved.exists():
+            saved.parent.mkdir(parents=True)
+            saved.write_bytes(original)
+        return physics.linear_span(link)
+
+    with pytest.raises(FileExistsError):
+        evaluate_method(
+            "linear",
+            factory,
+            dataset_id,
+            6.0,
+            track="test",
+            count=physics_count("linear", link),
+            device="cpu",
+            measure_time=False,
+            root=tmp_path,
+            dataset_root=root,
+            guard=GUARD,
+        )
+    assert saved.read_bytes() == original
 
 
 def test_run_record_of_precise_and_linear(data, tmp_path):
