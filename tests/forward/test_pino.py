@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -125,6 +126,23 @@ def test_teacher_endpoint_residual_discriminates_phase_signs(at_output):
         assert actual < 0.05 * flipped, (key, actual, flipped)
 
 
+def test_losses_restore_span_attenuation_inside_autodiff():
+    # With Kerr disabled, a constant compensated field v gives A/s = v exp(-αLz/2).
+    physics = dict(PINOConfig().physics, gamma=0.0)
+    model = build_model("pino", dict(width=4, layers=1, basis=1, physics=physics), 4).double()
+    with torch.no_grad():
+        for net in (*model.branches, model.trunk):
+            net[-1].weight.zero_()
+            net[-1].bias.fill_(1)
+    x = torch.ones(1, model.context().length, 16, dtype=torch.double)
+    residual, boundary = model.losses(x, torch.Generator().manual_seed(7))
+    assert boundary == 0 and residual < 1e-24
+
+    model.attenuation *= -1
+    wrong, _ = model.losses(x, torch.Generator().manual_seed(7))
+    assert wrong > 1
+
+
 def test_boundary_and_physics_gradients():
     model = build_model("pino", dict(width=12, layers=2, basis=5), 4).double()
     x = torch.randn(3, 20, 16, dtype=torch.double)
@@ -201,7 +219,8 @@ def test_detached_rollout_uses_correct_launch_gain_and_seed(monkeypatch):
     assert not torch.equal(later, launches.rollout(model, 1_024, 0))
 
 
-def test_selection_without_train_files(tmp_path):
+@pytest.fixture
+def pino_run(tmp_path):
     powers = tuple(COMMON.powers_dbm)
     dataset = replace(
         data.load_forward_dataset_config("tiny"),
@@ -224,6 +243,44 @@ def test_selection_without_train_files(tmp_path):
     )
     spec = train.load_model_spec("pino")
     spec = replace(spec, config=dict(spec.config, width=8, layers=1, basis=4, refresh=1))
+    return spec, cfg, dataset_id
+
+
+def test_divergence_records_partial_physics_time(tmp_path, pino_run, monkeypatch):
+    # Fail the first candidate, then the second main update after one validation.
+    now = 0.0
+    norms = iter([float("inf"), 1.0, 1.0, float("nan")])
+    validate = train.validate
+
+    def clip(*args):
+        nonlocal now
+        now += 2
+        return next(norms)
+
+    def timed_validation(*args):
+        nonlocal now
+        now += 10
+        return validate(*args)
+
+    monkeypatch.setattr(train, "time", SimpleNamespace(perf_counter=lambda: now))
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", clip)
+    monkeypatch.setattr(train, "validate", timed_validation)
+    with pytest.raises(FloatingPointError, match="non-finite gradient norm"):
+        train.run_training(*pino_run, device="cpu", root=tmp_path, dataset_root=tmp_path)
+
+    out = tmp_path / "common" / "pino"
+    summary = json.loads((out / "train_summary.json").read_text())
+    failed = summary["candidates"][0]
+    assert failed["stop_reason"] == "diverged" and "validation" not in failed
+    assert failed["physics_training_s"] == 2 and "physics_gpu_s" not in failed
+    assert json.loads((out / "train_log.jsonl").read_text().splitlines()[0]) == failed
+    main = summary["stages"][0]
+    assert main["updates"] == 1 and main["physics_training_s"] == 4
+
+
+def test_selection_without_train_files(tmp_path, pino_run):
+    spec, cfg, dataset_id = pino_run
+    powers = tuple(cfg.powers_dbm)
     summary = train.run_training(
         spec,
         cfg,

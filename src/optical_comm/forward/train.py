@@ -531,43 +531,57 @@ class _Trainer:
         started = time.perf_counter()
         device = self.train.inputs.device
         physics_start = started
-        physics_s = 0.0
         gpu_start = None
         if isinstance(model, PINOSpan) and device.type == "cuda":
             gpu_start = torch.cuda.Event(enable_timing=True)
             gpu_end = torch.cuda.Event(enable_timing=True)
             gpu_start.record(torch.cuda.current_stream(device))
             record["physics_gpu_s"] = 0.0
+
+        def finish_physics_interval() -> None:
+            # Count even a partial interval on failure, but never validation or saving.
+            if gpu_start is not None:
+                gpu_end.record(torch.cuda.current_stream(device))
+                gpu_end.synchronize()
+                record["physics_gpu_s"] += gpu_start.elapsed_time(gpu_end) / 1000
+            elapsed = time.perf_counter() - physics_start
+            record["physics_training_s"] = record.get("physics_training_s", 0.0) + elapsed
+
         stale = 0
         for step in range(1, budget + 1):
-            lr = schedule.lr_at(step - 1)
-            optimizer.param_groups[0]["lr"] = lr
-            optimizer.zero_grad(set_to_none=True)
-            if isinstance(model, PINOSpan):
-                assert isinstance(self.train, Launches)
-                cycle, offset = divmod(step - 1, model.config.refresh)
-                if offset == 0 and self.train.links[0].n_spans > 1:
-                    later = self.train.rollout(model, cfg.batch_positions, cycle)
-                x = self.train.sample(model, later, cfg.batch_positions, generator)
-                residual, boundary = model.losses(x, generator)
-                loss = residual + boundary
-                loss.backward()
-            else:
-                assert isinstance(self.train, Examples)
-                x, target = self.train.sample(
-                    ctx, cfg.batch_positions, generator, power_mw=power_mw
-                )
-                if isinstance(model, CGAN):
-                    loss, d_loss = _adversarial_loss(
-                        model, x, target, discriminator, d_optimizer, cfg.grad_clip
-                    )
+            try:
+                lr = schedule.lr_at(step - 1)
+                optimizer.param_groups[0]["lr"] = lr
+                optimizer.zero_grad(set_to_none=True)
+                if isinstance(model, PINOSpan):
+                    assert isinstance(self.train, Launches)
+                    cycle, offset = divmod(step - 1, model.config.refresh)
+                    if offset == 0 and self.train.links[0].n_spans > 1:
+                        later = self.train.rollout(model, cfg.batch_positions, cycle)
+                    x = self.train.sample(model, later, cfg.batch_positions, generator)
+                    residual, boundary = model.losses(x, generator)
+                    loss = residual + boundary
                     loss.backward()
-                elif isinstance(model, DirectBiLSTM):
-                    loss = _direct_backward(model, x, target)
                 else:
-                    loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
-                    loss.backward()
-            _step(model, optimizer, cfg.grad_clip)
+                    assert isinstance(self.train, Examples)
+                    x, target = self.train.sample(
+                        ctx, cfg.batch_positions, generator, power_mw=power_mw
+                    )
+                    if isinstance(model, CGAN):
+                        loss, d_loss = _adversarial_loss(
+                            model, x, target, discriminator, d_optimizer, cfg.grad_clip
+                        )
+                        loss.backward()
+                    elif isinstance(model, DirectBiLSTM):
+                        loss = _direct_backward(model, x, target)
+                    else:
+                        loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
+                        loss.backward()
+                _step(model, optimizer, cfg.grad_clip)
+            except Exception:
+                if isinstance(model, PINOSpan):
+                    finish_physics_interval()
+                raise
             record["updates"] = step
             if not candidate:
                 self.summary["updates"] += 1
@@ -577,15 +591,10 @@ class _Trainer:
                 continue
 
             if isinstance(model, PINOSpan):
-                if gpu_start is not None:
-                    gpu_end.record(torch.cuda.current_stream(device))
-                    gpu_end.synchronize()
-                    record["physics_gpu_s"] += gpu_start.elapsed_time(gpu_end) / 1000
-                physics_s += time.perf_counter() - physics_start
+                finish_physics_interval()
                 record.update(
                     residual_mse=float(residual.detach()),
                     boundary_mse=float(boundary.detach()),
-                    physics_training_s=physics_s,
                 )
             validation = validate(model, self.val, cfg.batch_positions)
             if isinstance(model, CGAN):
