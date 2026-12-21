@@ -4,8 +4,10 @@ import csv
 import json
 from dataclasses import asdict, replace
 
+import numpy as np
 import pytest
 import torch
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
 from optical_comm.forward import data, physics, runner, summary, train
@@ -30,6 +32,12 @@ def side(errors, snr):
     return dict(ber=report, q_db=report["q_db"], q_is_lower_bound=errors == 0, snr_db=snr)
 
 
+def defined_q(ber: float) -> float:
+    q = q_from_ber(ber)
+    assert q is not None
+    return q
+
+
 def transmission(rx, p, method):
     unreachable = rx == "cdc" and p == 6
     errors = 2_000_000 if unreachable else 0 if rx == "dbp" and p else 120
@@ -44,7 +52,7 @@ def transmission(rx, p, method):
         ber_model=bm,
         noise_seed=4,
         noise_sigma=0 if unreachable else 0.2,
-        delta_q_db=q_from_ber(bm) - q_from_ber(br),
+        delta_q_db=defined_q(bm) - defined_q(br),
     )
     mode = "unpaired" if method == "cgan" else "paired"
     return {
@@ -66,7 +74,7 @@ def run(root, method):
     if not physical:
         spec = train.load_model_spec(method)
         training = train.load_training_config()
-        candidates = []
+        candidates: list[summary.Record] = []
         for config in spec.candidates():
             if method == "pino":
                 config["physics"] = span_parameters(
@@ -285,7 +293,7 @@ def test_csv_and_images(common, tmp_path, monkeypatch, capsys):
     for rx in ("dbp", "cdc"):
         assert float(r[f"{rx}_delta_snr_db"]) == -2
         assert r[f"{rx}_delta_q_status"] == "measured"
-        assert float(r[f"{rx}_delta_q_db"]) == q_from_ber(320 / BITS) - q_from_ber(120 / BITS)
+        assert float(r[f"{rx}_delta_q_db"]) == defined_q(320 / BITS) - defined_q(120 / BITS)
         a, b = (ber_report(e, BITS, 0.975) for e in (320, 120))
         for end, other in (("low", "high"), ("high", "low")):
             assert (
@@ -293,7 +301,7 @@ def test_csv_and_images(common, tmp_path, monkeypatch, capsys):
             )
         assert r[f"{rx}_loaded_status"] == "target_met"
         assert float(r[f"{rx}_loaded_reference_ber"]) == 0.04
-        assert float(r[f"{rx}_loaded_delta_q_db"]) == q_from_ber(0.05) - q_from_ber(0.04)
+        assert float(r[f"{rx}_loaded_delta_q_db"]) == defined_q(0.05) - defined_q(0.04)
     for method, mode in (("direct_bilstm", "paired"), ("cgan", "unpaired")):
         r = rows[method, 6]
         assert (r["family"], r["comparison"], r["received_nmse"]) == ("link", mode, "0.12")
@@ -359,7 +367,7 @@ def test_drawn_points(common):
     assert {line.get_marker() for line in snr.lines} == {"o", "^", "s"}
     cgan = next(line for line in snr.lines if line.get_gid() == "dbp_delta_snr_db-cgan-6")
     assert cgan.get_marker() == "s" and cgan.get_fillstyle() == "left"
-    assert cgan.get_xydata().tolist() == [[200.5, 2]]
+    assert np.asarray(cgan.get_xydata()).tolist() == [[200.5, 2]]
     loaded = summary.comparison_figure(rows, "loaded")
     dbp, cdc = loaded.axes
     assert (len(dbp.lines), len(cdc.lines)) == (15, 10)
@@ -369,9 +377,63 @@ def test_drawn_points(common):
     )
     for ax in summary.comparison_figure(rows, "gpu").axes:
         assert "propagation_s" in ax.get_xlabel()
-        refs = [line for line in ax.lines if line.get_gid().startswith("ref-")]
-        assert [line.get_xdata()[0] for line in refs] == [3, 6, 9]
+        refs = [line for line in ax.lines if (line.get_gid() or "").startswith("ref-")]
+        assert [np.asarray(line.get_xdata())[0] for line in refs] == [3, 6, 9]
         assert len(ax.lines) == 18
+
+
+@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
+@pytest.mark.parametrize(
+    "name", ["complexity", pytest.param("gpu", id="propagation-time"), "loaded"]
+)
+def test_all_methods_labelled(common, name):
+    # Include all registered methods with deliberately coincident coordinates.
+    rows = summary.collect(common)
+    templates = {r["power_dbm"]: r for r in rows if r["method"] == "fdd_bilstm"}
+    for row in rows:
+        if row["exclusion_reason"]:
+            template = templates[row["power_dbm"]]
+            row.update({k: v for k, v in template.items() if k not in row})
+            row["exclusion_reason"] = ""
+    fig = summary.comparison_figure(rows, name)
+    FigureCanvasAgg(fig).draw()
+    key = {
+        gid.removeprefix("method-"): t.get_text().split(maxsplit=1)
+        for t in fig.texts
+        if (gid := t.get_gid()) and gid.startswith("method-")
+    }
+    assert set(key) == {r["method"] for r in rows}
+    assert (
+        len({code for code, _ in key.values()}) == len({label for _, label in key.values()}) == 23
+    )
+    assert key["fdd_bilstm"][1] == "FDD-BiLSTM"
+    assert key["direct_bilstm"][1] == "直接 BiLSTM"
+    assert key["param_seq2seq"][1] == "電力符号付き Seq2Seq-FDD"
+    names = [t.get_window_extent() for t in fig.texts if (t.get_gid() or "").startswith("method-")]
+    for ax in fig.axes:
+        markers = {
+            line.get_gid(): line.get_window_extent()
+            for line in ax.lines
+            if not (line.get_gid() or "").startswith("ref-")
+        }
+        assert len(markers) == (46 if ax.get_ylabel().startswith("CDC") else 69)
+        boxes = names.copy()
+        labelled = set()
+        for text in ax.texts:
+            gid = text.get_gid() or ""
+            if not gid.startswith("label-"):
+                continue
+            point = gid.removeprefix("label-")
+            _, method, power = point.rsplit("-", 2)
+            assert text.get_text() == key[method][0] + power
+            labelled.add(point)
+            patch = text.get_bbox_patch()
+            assert patch is not None
+            boxes.append(patch.get_window_extent())
+        assert labelled == markers.keys()
+        for i, box in enumerate(boxes):
+            assert not any(box.overlaps(other) for other in boxes[:i])
+            assert not any(box.overlaps(marker) for marker in markers.values())
 
 
 @pytest.fixture(scope="module")
@@ -680,7 +742,7 @@ def test_undefined_q_and_missed_target(common):
         r = json.loads(path.read_text())
         noise = r["transmission"]["cdc"]["noise_loaded"]
         noise.update(
-            ber_reference=0.045, delta_q_db=q_from_ber(noise["ber_model"]) - q_from_ber(0.045)
+            ber_reference=0.045, delta_q_db=defined_q(noise["ber_model"]) - defined_q(0.045)
         )
         write(path, r)
     archive(common)
