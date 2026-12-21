@@ -532,7 +532,40 @@ METHOD_NAMES = {
     "direct_bilstm": "直接 BiLSTM",
     "cgan": "CGAN",
 }
-LETTERS = {method: chr(ord("A") + i) for i, method in enumerate(METHOD_NAMES)}
+LETTERS = {
+    "precise": "A",
+    "linear": "B",
+    "ssfm1": "C",
+    "ssfm2": "D",
+    "ssfm4": "E",
+    "ssfm8": "F",
+    "bilstm": "G",
+    "transformer": "H",
+    "deeponet": "I",
+    "seno": "J",
+    "fno": "K",
+    "kno": "L",
+    "fdd_bilstm": "M",
+    "fdd_transformer": "N",
+    "seq2seq_fdd": "O",
+    "co_lstm": "P",
+    "ofdm_transformer": "Q",
+    "param_seq2seq": "R",
+    "learned_ssfm": "S",
+    "ssfm_fno": "T",
+    "pino": "U",
+    "direct_bilstm": "V",
+    "cgan": "W",
+}
+
+
+def _check_letters() -> None:
+    _check(LETTERS.keys() == METHOD_NAMES.keys(), "method letter missing or unknown")
+    _check(all(re.fullmatch("[A-Z]", code) for code in LETTERS.values()), "invalid method letter")
+    _check(len(set(LETTERS.values())) == len(LETTERS), "duplicate method letter")
+
+
+_check_letters()
 
 
 def _power(p: int) -> str:
@@ -558,16 +591,28 @@ def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) ->
     )
     # At 8 pt the two characters fit in 16 x 12 pt. Reserve marker space
     # before assigning any labels, including for coincident measurements.
-    xs = np.arange(10, width - 9, 17)
+    # For coincident points, share a horizontal leader with vertical branches
+    # to one row on either side. Two rows of 33 cells fit even 66 equal points.
+    _, group, counts = np.unique(anchors, axis=0, return_inverse=True, return_counts=True)
+    shared = counts[group] > 1
+    xs = np.arange(10, width - 9, 16 if shared.any() else 17)
+    row_step = 13
+    clearance = 11
     if strip:
         ys = np.array([anchors[0, 1] - 16])
     else:
-        ys = np.arange(9, height - 8, 13)
+        ys = np.arange(9, height - 8, row_step)
     cells = np.array([(x, y) for y in ys for x in xs])
     offsets = cells[None, :, :] - anchors[:, None, :]
     costs = (offsets**2).sum(axis=2)
-    blocked = (np.abs(offsets) < [13, 11]).all(axis=2).any(axis=0)
+    blocked = (np.abs(offsets) < [13, clearance]).all(axis=2).any(axis=0)
     costs[:, blocked] = np.inf
+    if shared.any() and not strip:
+        # Prefer the nearest clear row above and below. Keep other cells
+        # available if a neighbouring group occupies those rows.
+        dy = np.abs(offsets[:, :, 1])
+        outside = (dy < clearance) | (dy >= clearance + row_step)
+        costs[shared[:, None] & outside] += width**2 + height**2
     # Minimum total squared distance keeps leaders short and strip order monotone.
     indices, slots = linear_sum_assignment(costs)
     for index, slot in zip(indices, slots, strict=True):
@@ -585,7 +630,14 @@ def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) ->
             color=line.get_color(),
             gid=f"label-{line.get_gid()}",
             bbox=dict(facecolor="white", edgecolor="none", pad=0.3),
-            arrowprops=dict(arrowstyle="-", lw=0.6, color=line.get_color(), shrinkA=0, shrinkB=4),
+            arrowprops=dict(
+                arrowstyle="-",
+                connectionstyle="angle" if shared[index] else "arc3",
+                lw=0.6,
+                color=line.get_color(),
+                shrinkA=0,
+                shrinkB=4,
+            ),
         )
 
 

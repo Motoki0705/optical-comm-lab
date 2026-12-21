@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.text import Annotation
 
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
 from optical_comm.forward import data, physics, runner, summary, train
@@ -352,6 +353,27 @@ def test_inconsistent_physics_is_local_to_power(common):
     )
 
 
+def test_method_letters():
+    methods = (
+        "precise linear ssfm1 ssfm2 ssfm4 ssfm8 bilstm transformer deeponet seno fno kno "
+        "fdd_bilstm fdd_transformer seq2seq_fdd co_lstm ofdm_transformer param_seq2seq "
+        "learned_ssfm ssfm_fno pino direct_bilstm cgan"
+    ).split()
+    assert summary.LETTERS == dict(zip(methods, "ABCDEFGHIJKLMNOPQRSTUVW", strict=True))
+
+
+def test_invalid_method_letters(monkeypatch):
+    monkeypatch.delitem(summary.LETTERS, "precise")
+    with pytest.raises(ValueError, match="missing"):
+        summary._check_letters()
+    monkeypatch.setitem(summary.LETTERS, "precise", "B")
+    with pytest.raises(ValueError, match="duplicate"):
+        summary._check_letters()
+    monkeypatch.setitem(summary.LETTERS, "precise", "")
+    with pytest.raises(ValueError, match="invalid"):
+        summary._check_letters()
+
+
 def test_drawn_points(common):
     rows = summary.collect(common)
     fig = summary.comparison_figure(rows, "complexity")
@@ -412,13 +434,13 @@ def test_all_methods_labelled(common, name):
     names = [t.get_window_extent() for t in fig.texts if (t.get_gid() or "").startswith("method-")]
     for ax in fig.axes:
         markers = {
-            line.get_gid(): line.get_window_extent()
+            gid: line.get_window_extent()
             for line in ax.lines
-            if not (line.get_gid() or "").startswith("ref-")
+            if (gid := line.get_gid()) and not gid.startswith("ref-")
         }
         assert len(markers) == (46 if ax.get_ylabel().startswith("CDC") else 69)
-        boxes = names.copy()
-        labelled = set()
+        labels = {}
+        leaders = {}
         for text in ax.texts:
             gid = text.get_gid() or ""
             if not gid.startswith("label-"):
@@ -426,11 +448,24 @@ def test_all_methods_labelled(common, name):
             point = gid.removeprefix("label-")
             _, method, power = point.rsplit("-", 2)
             assert text.get_text() == key[method][0] + power
-            labelled.add(point)
             patch = text.get_bbox_patch()
             assert patch is not None
-            boxes.append(patch.get_window_extent())
-        assert labelled == markers.keys()
+            labels[point] = patch.get_window_extent()
+            assert isinstance(text, Annotation)
+            arrow = text.arrow_patch
+            assert arrow is not None
+            leaders[point] = arrow.get_path().transformed(arrow.get_transform())
+        assert leaders.keys() == markers.keys()
+        centers = {gid: box.get_points().mean(axis=0) for gid, box in markers.items()}
+        for point, path in leaders.items():
+            for other, box in labels.items():
+                if other != point:
+                    assert not path.intersects_bbox(box, filled=False), (point, other)
+            for other, marker in markers.items():
+                # All markers at the same position are the leader's destination.
+                if not np.array_equal(centers[point], centers[other]):
+                    assert not path.intersects_bbox(marker, filled=False), (point, other)
+        boxes = [*names, *labels.values()]
         for i, box in enumerate(boxes):
             assert not any(box.overlaps(other) for other in boxes[:i])
             assert not any(box.overlaps(marker) for marker in markers.values())
