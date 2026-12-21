@@ -1,0 +1,35 @@
+# Yang 2022, Fig. 3(b). Bin 13653 at N=8192. No ASE for waveform NMSE.
+study: 3
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal:
+      symbol_rate_gbaud: 30.0
+      n_channels: 5
+      channel_spacing_ghz: 49.998779296875
+      sps_sim: 10
+    fiber: {n_spans: 5, dispersion_ps_per_nm_km: 16.75}
+    amplifier: {ase: false}
+    ssfm: {max_step_km: 0.01}
+dataset:
+  name: fwd_paper_fdd_bilstm
+  channel: paper_fdd_bilstm
+  root_seed: 780003
+  splits:
+    train: {frames: 4, symbols: 8192, powers_dbm: &powers [-10.0, -6.020599913279624, -3.010299956639812, 0.0, 3.010299956639812]}
+    val:   {frames: 1, symbols: 8192, powers_dbm: *powers}
+    test:  {frames: 2, symbols: 8192, powers_dbm: *powers}
+model:
+  name: fdd_bilstm
+  model: bilstm
+  config: {fdd: true, layers: 3, hidden: 80}
+  windows: [13]
+  changes_from_paper: ["Approximate spacing, no PMD, common MSE and training budget."]
+  assumptions: ["10 sps, gamma 1.3, width 80 and per-polarization WDM normalization."]
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [0.5, 1.25, 2.5, 5.0, 10.0]  # total across all five carriers
+training_spans: [0]  # requires a forward-only row selector before training

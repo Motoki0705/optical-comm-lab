@@ -1,0 +1,66 @@
+study_id,study,figure_table,condition,metric,relation,value,unit,source,extraction
+1,Wang 2020 BiLSTM,§3.1,OOK 20–80 km,振幅nMSE,<,0.008,1,R,本文
+1,Wang 2020 BiLSTM,§3.1,PAM4 20–80 km,振幅nMSE,<,0.005,1,R,本文
+1,Wang 2020 BiLSTM,§3.1・表2,80 km 32768 bit,SSFM比時間,≈,20,%,R,総説記載
+2,Yang 2021 CGAN,図11,1000 km 0 dBm 20回平均,振幅の正規化MSE,=,0.00925,1,原報,本文
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.1 mW/ch,正規化MSE,=,0.000132,1,原報,本文
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.25 mW/ch,正規化MSE,=,0.000292,1,原報,本文
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.5 mW/ch,正規化MSE,=,0.000421,1,原報,本文
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 1 mW/ch,正規化MSE,=,0.00143,1,原報,本文
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 2 mW/ch,正規化MSE,=,0.00699,1,原報,本文
+3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,推論時間,=,2.6,s,原報,本文
+3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,C-SSFM時間,=,288.3,s,原報,本文
+3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,NP-SSFM時間,=,22.5,s,原報,本文
+4,Song 2022 PINO,図2(b),80 km −3/0/3 dBm,シンボルMSEが0.0005未満の割合,>,95,%,原報,本文
+4,Song 2022 PINO,図5,320 km 131072 symbols,SSFM比高速化,≈,1013,倍,原報,本文
+5,N. Zhang 2022 OFDM Transformer,図5,2048副搬送波 1600 km ASEなし,EVM,=,2.06,%,原報,本文
+5,N. Zhang 2022 OFDM Transformer,図5,2048副搬送波 1600 km ASEあり,EVM,=,3.97,%,原報,本文
+5,N. Zhang 2022 OFDM Transformer,図6,400/800/1200/1600 km ASEあり DBP後,SNR差の範囲下端,=,0.60,dB,原報,本文
+5,N. Zhang 2022 OFDM Transformer,図6,400/800/1200/1600 km ASEあり DBP後,SNR差の範囲上端,=,1.02,dB,原報,本文
+5,N. Zhang 2022 OFDM Transformer,図9,256副搬送波 200 OFDM symbols 1600 km CPU,推論時間,=,98,s,原報,本文
+5,N. Zhang 2022 OFDM Transformer,図9,256副搬送波 200 OFDM symbols 1600 km CPU,SSFM時間,=,12502,s,原報,本文
+6,He 2023 FNO,抄録,シミュレーション 28 GBd 1200 km,MSE,<,0.002,1,原報,抄録
+6,He 2023 FNO,抄録,シミュレーション −5〜5 dBm,実効SNR差,≤,1,dB,原報,抄録
+7,X. Zhang 2023 DeepONet,抄録,各方式の適用条件,MSE,<,0.001,1,原報,抄録
+7,X. Zhang 2023 DeepONet,§3.7.2,単波 800 km 0 dBm 論文版との対応未確認,DeepONet SNR,=,25.9,dB,R,本文
+7,X. Zhang 2023 DeepONet,§3.7.2,単波 800 km 0 dBm 論文版との対応未確認,SSFM SNR,=,26.1,dB,R,本文
+8,Shi 2023 FDD-Transformer,§3.3.3・表1,FDD-BiLSTM比,NMSE改善率,=,34,%,C,総説記載
+8,Shi 2023 FDD-Transformer,§3.3.3・表1,FDD-BiLSTM比,Q誤差の改善量,=,1.44,dB,C,総説記載
+8,Shi 2023 FDD-Transformer,§3.3.3・表1,WDM,C-SSFM比時間,=,0.3,%,C,総説記載
+8,Shi 2023 FDD-Transformer,§3.3.3・表1,WDM,NP-SSFM比時間,=,1.3,%,C,総説記載
+9,Zheng 2024 Co-LSTM,§5.1.2,QPSK・16QAM・64QAM 各距離,SNR差,<,0.5,dB,R,本文
+9,Zheng 2024 Co-LSTM,§5.1.2,長距離 ASEあり・なし 名称に揺れあり,nMSE,<,0.02,1,R,本文
+10,Shi 2025 Seq2Seq-FDD,式(1)・図3–5,5波 各250000 symbols 1200 km,NMSE,=,0.0037,1,原報,本文
+10,Shi 2025 Seq2Seq-FDD,表1,5波 各1000000 symbols 80 km RTX 3090,推論時間,=,0.66,s,原報,表
+10,Shi 2025 Seq2Seq-FDD,表1,5波 各1000000 symbols 80 km RTX 3090,vanilla-FDD時間,=,120,s,原報,表
+10,Shi 2025 Seq2Seq-FDD,表1,5波 各1000000 symbols 80 km RTX 3090,簡略Co-LSTM時間,=,0.96,s,原報,表
+10,Shi 2025 Seq2Seq-FDD,表1,5波 各1000000 symbols 80 km RTX 3090,NP-SSFM時間,=,145,s,原報,表
+10,Shi 2025 Seq2Seq-FDD,抄録,40波 140 GBd,可変SSFM比時間,=,0.22,%,原報,抄録
+11,Zheng 2025 Learned SSFM,Introduction・図2–3周辺,単波 640 km超 C-SSFM・NP-SSFM比,高速化,≈,20,倍,原報,抜粋
+11,Zheng 2025 Learned SSFM,Introduction・図2–3周辺,単波・7波,星座SNR差,<,0.5,dB,原報,抜粋
+12,T. Zhang 2025 S-SSFM+FNO,抄録,単波 最長2400 km,SNR誤差,<,0.1,dB,原報,抄録
+12,T. Zhang 2025 S-SSFM+FNO,抄録,単波 固定0.1 km基準,C-SSFM比時間,=,7.5,%,原報,抄録
+12,T. Zhang 2025 S-SSFM+FNO,抄録,単波 最大0.05°基準,NP-SSFM比時間,=,17.5,%,原報,抄録
+12,T. Zhang 2025 S-SSFM+FNO,抄録,21波 800 km,NMSE,<,0.0039,1,原報,抄録
+13,Yi 2025 KNO,抄録,PDM-16QAM 1600 km −3〜6 dBm,正規化MSE,<,0.0035,1,原報,抄録
+13,Yi 2025 KNO,表V,h=32 1600 km 6 dBm,MSE,=,0.0033,1,原報,表
+13,Yi 2025 KNO,表V,h=32 1600 km 6 dBm,FNO MSE,=,0.0045,1,原報,表
+13,Yi 2025 KNO,表V,h=32,パラメータ数,=,9839908,個,原報,表
+13,Yi 2025 KNO,表V,h=32,学習時間,=,3906.76,s,原報,表
+13,Yi 2025 KNO,表IV,1600 km h=32,KNO実乗算,=,18031,回/偏波シンボル,原報,表
+13,Yi 2025 KNO,表IV,1600 km 0.1 km刻み,SSFM実乗算,=,1989026,回/偏波シンボル,原報,表
+13,Yi 2025 KNO,表IV,1600 km GPU型番未確認,KNO時間,=,0.01,s,原報,表
+13,Yi 2025 KNO,表IV,1600 km GPU型番未確認,SSFM時間,=,9.82,s,原報,表
+14,Shi 2025 パラメータ符号化,表4,800 km RTX 3090,推論時間,=,6.02,s,原報,表
+14,Shi 2025 パラメータ符号化,表4,800 km RTX 3090 −1.5 dBm,NP-SSFM時間,=,148,s,原報,表
+14,Shi 2025 パラメータ符号化,表4,800 km RTX 3090 6 dBm,NP-SSFM時間,=,812,s,原報,表
+14,Shi 2025 パラメータ符号化,表4,800 km RTX 3090,固定SSFM時間,=,6339,s,原報,表
+14,Shi 2025 パラメータ符号化,図8–10,CDC後,平均Q誤差,=,0.06,dB,原報,本文
+14,Shi 2025 パラメータ符号化,図8–10,3段DBP後,平均Q誤差,=,0.04,dB,原報,本文
+14,Shi 2025 パラメータ符号化,図8–10,10段DBP後,平均Q誤差,=,0.04,dB,原報,本文
+15,Teng 2026 SENO,抄録,未学習距離,最悪NMSE,=,-58.83,dB,原報,抄録
+15,Teng 2026 SENO,抄録,汎化試験,最大相対劣化,=,2.70,dB,原報,抄録
+15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,SENO推論時間,=,6.32,s,原報,表
+15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,SSFM時間,=,21.51,s,原報,表
+15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,Full-link時間,=,1.20,s,原報,表
+15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,Span-wise時間,=,4.12,s,原報,表
