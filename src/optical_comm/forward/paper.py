@@ -66,6 +66,8 @@ def load_plan(name: str | Path) -> PaperPlan:
         raise ValueError("expected paper_<name> channel and fwd_paper_<name> dataset")
     ch, fit = values["channel"], values["training"]
     channel = load_channel_config(ch["base"]).with_overrides(ch["overrides"], dataset.channel)
+    # The common channel description refers to its original rate, grid and length.
+    channel = replace(channel, description="")
     training = replace(train.load_training_config(fit["base"]), **fit["overrides"])
     spans = values["training_spans"]
     train.check_training_spans(spans, channel.fiber.n_spans)

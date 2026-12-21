@@ -33,7 +33,7 @@ from optical_comm.forward.evaluate import (
     symbol_metrics,
 )
 from optical_comm.forward.link import ForwardLink
-from optical_comm.forward.models import build_model
+from optical_comm.forward.models import MODELS, build_model
 from optical_comm.forward.models.base import (
     SpanContext,
     SpanSurrogate,
@@ -852,13 +852,15 @@ def run_training(
                     dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
                 )
             else:
+                config_type = MODELS[spec.model][1]
+                fdd = config_type(**spec.config).fdd
                 train, val = (
                     load_examples(
                         dataset_id,
                         split,
                         cfg,
                         channel,
-                        fdd=spec.config["fdd"],
+                        fdd=fdd,
                         training_spans=paper.training_spans if paper else "all",
                         device=device,
                         root=dataset_root,

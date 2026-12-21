@@ -2,6 +2,7 @@
 
 import json
 import math
+import shutil
 
 import numpy as np
 import pytest
@@ -94,8 +95,6 @@ def test_rerun_verifies_and_missing_file_reproduces_hashes(tiny, key):
 
 
 def test_tampered_file_is_rejected(tiny, tmp_path):
-    import shutil
-
     import h5py
 
     root, dataset_id = tiny
@@ -107,3 +106,30 @@ def test_tampered_file_is_rejected(tiny, tmp_path):
         load_span_split(dataset_id, 4.0, "train", root=copy)
     with pytest.raises(ValueError, match="no file"):
         load_span_split(dataset_id, 3.0, "train", root=root)
+
+
+@pytest.mark.parametrize("change", ["count", "number", "swap", "entropy", "spawn_key"])
+def test_manifest_frame_seeds_checked_on_reuse_and_read(tiny, tmp_path, change):
+    root, dataset_id = tiny
+    directory = tmp_path / dataset_id
+    shutil.copytree(root / dataset_id, directory)
+    path = directory / "manifest.json"
+    manifest = json.loads(path.read_text())
+    frames = manifest["files"]["p+0.0dBm/train.h5"]["frames"]
+    if change == "count":
+        frames.pop()
+    elif change == "number":
+        frames[1]["frame"] = 0
+    elif change == "swap":
+        frames[0]["seed"], frames[1]["seed"] = frames[1]["seed"], frames[0]["seed"]
+    elif change == "entropy":
+        frames[1]["seed"]["entropy"] = str(CFG.root_seed + 1)
+    else:
+        frames[1]["seed"]["spawn_key"][0] += 1
+    path.write_text(json.dumps(manifest))
+
+    with pytest.raises(ValueError, match="seed"):
+        generate(CFG, root=tmp_path, device="cpu")
+    # Disabling payload hashes must not disable seed validation.
+    with pytest.raises(ValueError, match="seed"):
+        load_span_split(dataset_id, 0.0, "train", root=tmp_path, verify=False)

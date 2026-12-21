@@ -50,7 +50,9 @@ def test_paper_plan(path: Path) -> None:
     cfg = replace(load_training_config(training["base"]), **training["overrides"])
     data = ForwardDatasetConfig.from_mapping(plan["dataset"])
     resolved = paper.load_plan(path.stem)
-    assert (resolved.channel, resolved.dataset, resolved.training) == (link, data, cfg)
+    assert resolved.channel == replace(link, description="")
+    assert resolved.channel.config_hash() == link.config_hash()
+    assert (resolved.dataset, resolved.training) == (data, cfg)
     assert resolved.dataset_id == paper.load_plan(path).dataset_id
     assert resolved.dataset_id.startswith(f"{data.name}-")
     assert data.channel == link.name and data.name == f"fwd_{name}"
@@ -127,12 +129,14 @@ def tiny_plan(tmp_path, monkeypatch):
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
     monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "datasets"))
 
-    def make(name, test_symbols=1024):
+    def make(name, test_symbols=1024, *, test_frames=1, omit_fdd=False):
         values, _ = load_config_mapping(name, "forward/paper")
         channel = values["channel"]["overrides"]
         channel.setdefault("fiber", {}).update(n_spans=2, span_length_km=1.0)
         channel["ssfm"].update(max_step_km=1.0, max_nonlinear_phase_deg=5.0)
         model = values["model"]["config"]
+        if omit_fdd:
+            del model["fdd"]
         if name == "kno":
             model.update(width=4, layers=1, block=64, pad=8)
         else:
@@ -145,6 +149,7 @@ def tiny_plan(tmp_path, monkeypatch):
                 frames=2 if split == "train" else 1,
                 symbols=test_symbols if split == "test" else 1024,
             )
+        values["dataset"]["splits"]["test"]["frames"] = test_frames
         values["training"]["overrides"].update(
             batch_positions=128,
             learning_rates=[0.001, 0.003],
@@ -167,7 +172,7 @@ def tiny_plan(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("symbols", [1024, 4096])
 def test_kno_paper_run(tiny_plan, tmp_path, symbols):
-    path, out = tiny_plan("kno", symbols)
+    path, out = tiny_plan("kno", symbols, omit_fdd=symbols == 1024)
     plan = paper.load_plan(path)
     manifest = json.loads((tmp_path / "datasets" / plan.dataset_id / "manifest.json").read_text())
     assert manifest["channel"] == plan.channel.to_dict()
@@ -185,6 +190,7 @@ def test_kno_paper_run(tiny_plan, tmp_path, symbols):
     assert config["training"]["seed"] == 0 and config["training"]["max_updates"] == 2
     assert config["dataset"] == manifest["config"]
     assert config["candidates"] == [summary["best"]["config"]]
+    assert summary["best"]["config"]["fdd"] is False
     assert summary["updates"] == len(summary["candidates"]) == 2
     assert summary["reload_check"]["matched"]
     assert summary["train_positions"] == 4 * 2 * 2 * 1024
@@ -208,9 +214,27 @@ def test_kno_paper_run(tiny_plan, tmp_path, symbols):
         paper.main(argv)
 
 
+def test_kno_rejects_swapped_test_seeds_on_reuse_and_evaluation(tiny_plan, tmp_path):
+    path, out = tiny_plan("kno", test_frames=2)
+    plan = paper.load_plan(path)
+    file = tmp_path / "datasets" / plan.dataset_id / "manifest.json"
+    manifest = json.loads(file.read_text())
+    frames = manifest["files"]["p-3.0dBm/test.h5"]["frames"]
+    frames[0]["seed"], frames[1]["seed"] = frames[1]["seed"], frames[0]["seed"]
+    file.write_text(json.dumps(manifest))
+
+    with pytest.raises(ValueError, match="seed"):
+        paper.generate(plan, "cpu")
+    with pytest.raises(ValueError, match="seed"):
+        paper.main(["--plan", str(path), "train", "--device", "cpu"])
+    assert json.loads((out / "train_summary.json").read_text())["reload_check"]["matched"]
+    assert json.loads((out / "run_status.json").read_text())["status"] == "failed"
+    assert not list(out.rglob("metrics.json"))
+
+
 @pytest.mark.parametrize("name", ["co_lstm", "fdd_bilstm"])
 def test_pending_paper_evaluation(tiny_plan, tmp_path, name):
-    path, out = tiny_plan(name)
+    path, out = tiny_plan(name, omit_fdd=name == "fdd_bilstm")
     plan = paper.load_plan(path)
     # Even missing test data must not interfere with candidate selection or best reload.
     for file in (tmp_path / "datasets" / plan.dataset_id).glob("*/test.h5"):
@@ -220,6 +244,7 @@ def test_pending_paper_evaluation(tiny_plan, tmp_path, name):
     status = json.loads((out / "run_status.json").read_text())
     summary = json.loads((out / "train_summary.json").read_text())
     assert status["status"] == "failed" and "研究固有評価は未実装" in status["error"]
+    assert summary["best"]["config"]["fdd"] is True
     assert summary["evaluation_status"] == "not_implemented"
     assert summary["reload_check"]["matched"] and (out / "best.pt").is_file()
     assert not list(out.rglob("metrics.json"))
