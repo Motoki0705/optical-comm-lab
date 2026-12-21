@@ -134,14 +134,6 @@ def reading(base: int, path: Path, expected: os.stat_result):
             unchanged(expected, info_at(parent, path.name), path)
 
 
-def excluded(path: Path) -> bool:
-    parts = path.parts
-    return len(parts) > 1 and (
-        (parts[0] == "outputs" and parts[1] == "forward")
-        or (parts[0] == "datasets" and parts[1].startswith("fwd_"))
-    )
-
-
 @dataclass
 class Inventory:
     files: dict[Path, os.stat_result] = field(default_factory=dict)
@@ -154,9 +146,6 @@ class Inventory:
             self._visit(base, Path(name), cutoff)
 
     def _visit(self, parent: int, path: Path, cutoff: int | None):
-        if excluded(path):
-            self.skipped["excluded"].append(str(path))
-            return
         if path.name.endswith(".lock"):  # Includes .lock and .gpu.lock. Never even stat them.
             self.skipped["lock"].append(str(path))
             return
@@ -189,6 +178,9 @@ class Inventory:
         marker = Path("run_status.json")
         info = info_at(fd, marker.name)
         if info is None:
+            # Forward tracks can nest runs and also contain unmarked physics results.
+            if path.parts[:2] == ("outputs", "forward"):
+                return True
             if len(parts) != 2 or parts[0] in {"qualification", "analysis"}:
                 return True
             reason = "missing_status"
@@ -293,7 +285,6 @@ def load_manifest(dst: int | None):
             or path.parts[0] not in TREES
             or ".." in path.parts
             or str(path) != name
-            or excluded(path)
             or any(part.endswith(".lock") for part in path.parts)
         ):
             raise ValueError(f"invalid manifest path: {name}")

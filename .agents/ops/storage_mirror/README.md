@@ -40,8 +40,9 @@ journalctl --user -u "$unit.service" -n 20 --no-pager
 ## 対象と照合
 
 - `cycle --dry-run` は書き込まず、`copy` に予定ファイル数とバイト数、`skipped_d`・`skipped_e` に理由別のパスを出します。ディレクトリ単位で除外した run の中は数えません。
-- 作業側の `outputs/<track>/<run>/` と `outputs/.stale/<track>/<run>/` は `run_status.json` が `complete`・`capped`・`failed` のときだけ対象です。`running`、未作成、読めない形式は保留します。`qualification/` と `analysis/` の資料には状態ファイルを要求しません。更新後10分未満のファイルは次回以降に再判定します。
-- `.lock`・`*.lock`（`outputs/.gpu.lock` を含む）、シンボリックリンク、特殊ファイルは複製しません。リンクは辿らず、ハードリンクは個別のファイルとして複製します。別担当の `outputs/forward/` と `datasets/fwd_*` は走査対象外です。
+- 作業側の通常の `outputs/<track>/<run>/` と `outputs/.stale/<track>/<run>/` は `run_status.json` が `complete`・`capped`・`failed` のときだけ対象です。`running`、未作成、読めない形式は保留します。`qualification/` と `analysis/` の資料には状態ファイルを要求しません。更新後10分未満のファイルは次回以降に再判定します。
+- `outputs/forward/` では階層の深さを問わず、`run_status.json` があるディレクトリにだけ上記の状態判定を適用します。状態ファイルがなければ走査を続け、既存の物理基準、参照キャッシュ、入力やログも複製します。`datasets/fwd_*/` は HDF5 も対象です。
+- `.lock`・`*.lock`（`outputs/.gpu.lock` を含む）、シンボリックリンク、特殊ファイルは複製しません。リンクは辿らず、ハードリンクは個別のファイルとして複製します。
 - `mountpoint` と `findmnt` でラベル `tennis-data` の ext4 と開いたマウントの一致を確認できない場合は中止します。空きは ext4 と、`/mnt/e` がマウント済みならホスト側でも確認し、コピー予定量に加えて 20 GiB を確保します。
 - 一時ファイルに書き、モードと更新時刻を保存して `fsync` し、読み戻した SHA-256 がコピー元と一致してからファイル単位で置換します。D: にないファイル（`missing_on_d`）、E: のほうが新しいファイル（`newer_on_e`）は E: に残します。
 - 成功のたびに E: のプロジェクト直下の `.storage-mirror.json` を原子的に更新します。`files` のキーが相対パスで、各値はバイト数・更新時刻（ns）・モード・SHA-256 です。照合済みでサイズ・更新時刻・モードが同じファイルは通常のハッシュ計算を省き、7日ごと、または `"${mirror[@]}" cycle --full` で再計算します。

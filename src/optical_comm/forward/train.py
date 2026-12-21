@@ -12,7 +12,8 @@ import json
 import math
 import sys
 import time
-from collections.abc import Sequence
+import traceback
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ import torch
 from torch import Tensor, nn
 
 from optical_comm.data.storage import default_dataset_root, load_config_mapping, read_manifest
+from optical_comm.experiments import runner as experiment_runner
 from optical_comm.forward import data, runner
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
@@ -454,6 +456,33 @@ class _Trainer:
         return loaded
 
 
+@contextlib.contextmanager
+def _training_run(directory: Path) -> Iterator[None]:
+    """Keep the hourly mirror out until setup, training and optional evaluation finish."""
+    directory.mkdir(parents=True, exist_ok=False)
+    path = directory / "run_status.json"
+    record = {"run": directory.name, "started": experiment_runner._now()}
+    runner._write_json(path, {**record, "status": "running"})
+    try:
+        yield
+    except BaseException as exc:
+        runner._write_json(
+            path,
+            {
+                **record,
+                "status": "failed",
+                "finished": experiment_runner._now(),
+                "error": f"{type(exc).__name__}: {exc}",
+                "traceback": traceback.format_exc(),
+            },
+        )
+        raise
+    else:
+        runner._write_json(
+            path, {**record, "status": "complete", "finished": experiment_runner._now()}
+        )
+
+
 def run_training(
     spec: ModelSpec,
     cfg: TrainingConfig,
@@ -483,11 +512,8 @@ def run_training(
     directory = (root or runner.outputs_root()) / track / name
     lock: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
     if torch.device(device).type == "cuda":
-        from optical_comm.experiments.runner import gpu_lock
-
-        lock = gpu_lock()
-    with lock:
-        directory.mkdir(parents=True, exist_ok=False)
+        lock = experiment_runner.gpu_lock()
+    with lock, _training_run(directory):
         (directory / "tmp").mkdir()
         started = time.perf_counter()
         summary: dict[str, Any] = {

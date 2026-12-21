@@ -130,8 +130,11 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
     root, dataset_id, channel = teachers
     loaded = []
     load_split = data.load_span_split
+    out = tmp_path / "common" / name
+    status = out / "run_status.json"
 
     def observe(dataset_id, power, split, **kwargs):
+        assert json.loads(status.read_text())["status"] == "running"
         loaded.append((power, split))
         return load_split(dataset_id, power, split, **kwargs)
 
@@ -146,7 +149,7 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
         dataset_root=root,
     )
     assert loaded == [(p, split) for split in ("train", "val") for p in POWERS]
-    out = tmp_path / "common" / name
+    assert json.loads(status.read_text())["status"] == "complete"
     assert summary["exception"] is None
     assert summary["updates"] == 24 and summary["stop_reason"] == "max_updates"
     assert summary["epochs"] == pytest.approx(24 * 512 / (3 * 2 * 3 * 1024))
@@ -184,7 +187,7 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
     assert physical == pytest.approx(info["validation"]["nmse"]["3.0"], rel=1e-6)
 
 
-@pytest.mark.parametrize("existing", [None, "best.pt", "train_summary.json"])
+@pytest.mark.parametrize("existing", [None, "best.pt", "train_summary.json", "run_status.json"])
 def test_training_rejects_existing_run(tmp_path, monkeypatch, existing):
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path))
     monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "datasets"))
@@ -198,6 +201,47 @@ def test_training_rejects_existing_run(tmp_path, monkeypatch, existing):
     assert {p.name: p.read_bytes() for p in run.iterdir()} == (
         {existing: b"keep"} if existing else {}
     )
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_training_status_through_evaluation(teachers, tmp_path, monkeypatch, fail):
+    root, dataset_id, _ = teachers
+    path = tmp_path / "common/trial/run_status.json"
+    cfg = replace(TINY, learning_rates=(1e-3,), candidate_updates=1, max_updates=1)
+    observed = []
+
+    def evaluate(*args, **kwargs):
+        observed.append(json.loads(path.read_text()))
+        if fail:
+            raise RuntimeError("evaluation failed")
+
+    monkeypatch.setattr(train.runner, "evaluate_method", evaluate)
+
+    def run():
+        train.run_training(
+            small_spec("fdd_bilstm"),
+            cfg,
+            dataset_id,
+            run="trial",
+            device="cpu",
+            root=tmp_path,
+            dataset_root=root,
+            evaluate=True,
+        )
+
+    if fail:
+        with pytest.raises(RuntimeError, match="evaluation failed"):
+            run()
+    else:
+        run()
+    final = json.loads(path.read_text())
+    running = {"status": "running", "run": "trial", "started": final["started"]}
+    assert observed == [running] * (1 if fail else len(POWERS))
+    assert final["finished"] >= final["started"]
+    assert final["status"] == ("failed" if fail else "complete")
+    if fail:
+        assert final["error"] == "RuntimeError: evaluation failed"
+        assert final["error"] in final["traceback"]
 
 
 def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatch):

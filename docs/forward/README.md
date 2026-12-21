@@ -191,6 +191,10 @@ GPU は `$M/outputs/.gpu.lock` で共有します。`train.py` が候補の選�
 | `$M/outputs/logs/` | ジョブのログとキューの記録 |
 | `reports/forward/` | 図、点の由来を追える CSV、日本語報告 |
 
+`$M/datasets/fwd_*/`（HDF5 を含む）と `$M/outputs/forward/` は[毎時 E: に複製](../../.agents/ops/storage_mirror/README.md)します。ロックは除外し、更新後10分未満のファイルは保留します。
+
+`train.py` は実行ディレクトリを作ると `run_status.json` に `running` を記録し、学習と指定した評価が終わると `complete`、例外時は `failed` に更新します。ミラーは状態ファイルがあるディレクトリでは `complete`・`capped`・`failed` のときだけ配下を複製します。状態ファイルがない階層も走査するため、電力ごとに完成した `metrics.json` を公開する物理基準や参照キャッシュ、入力、ログも対象です。
+
 開発は `$M/.worktrees/` 配下で行います。テストと smoke は作業ツリーのルートで、専用のシェルを使います。表示されるパスが `$PWD/src/` 配下にあることを確かめます。smoke には毎回新しい実行名を付けます。
 
 ```sh
