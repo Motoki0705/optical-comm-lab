@@ -6,10 +6,14 @@ import argparse
 import csv
 import json
 import math
+import re
 import statistics
+from collections import Counter
 from collections.abc import Sequence
-from dataclasses import asdict
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 from matplotlib import font_manager, rc_context
@@ -17,12 +21,19 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
-from optical_comm.data.storage import repo_root
+from optical_comm.data.storage import canonical_json, read_manifest, repo_root
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
 from optical_comm.forward import runner, timing, train
-from optical_comm.forward.data import load_forward_dataset_config, power_dir
-from optical_comm.forward.evaluate import PAPER_TARGET_BER, fixed_dbp, paired_difference
-from optical_comm.simulation.config import load_channel_config
+from optical_comm.forward.data import ForwardDatasetConfig, SplitSpec, dataset_id_for, power_dir
+from optical_comm.forward.evaluate import (
+    GUARD_SYMBOLS,
+    PAPER_TARGET_BER,
+    fixed_dbp,
+    paired_difference,
+)
+from optical_comm.forward.models import MODELS
+from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
 type Record = dict[str, Any]
 PHYSICS = ("precise", "linear", "ssfm1", "ssfm2", "ssfm4", "ssfm8")
@@ -30,6 +41,7 @@ LINK = ("direct_bilstm", "cgan")
 POWERS = (0, 3, 6)
 WAVE = "fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978"
 Q64 = "fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0"
+DATASETS = repo_root() / "datasets"
 COST = "real_mults_per_pol_symbol"
 RX_FIELDS = (
     "delta_snr_db delta_q_db delta_q_status delta_q_low95_db delta_q_high95_db "
@@ -63,16 +75,97 @@ def _read(path: Path) -> Record:
     return record
 
 
-def _training(path: Path) -> tuple[Record, Record]:
+@dataclass(frozen=True)
+class _Conditions:
+    channel: ChannelConfig
+    root_seed: int
+    wave: SplitSpec
+    q: SplitSpec
+
+
+def _conditions() -> _Conditions:
+    # Read the versioned manifests, independent of the mutable data-generation YAML.
+    wave_manifest = read_manifest(DATASETS / WAVE)
+    q_manifest = read_manifest(DATASETS / Q64)
+    wave = ForwardDatasetConfig.from_mapping(wave_manifest["config"])
+    q = ForwardDatasetConfig.from_mapping(q_manifest["config"])
+    channel = load_channel_config(wave.channel)
+    for name, manifest, cfg in ((WAVE, wave_manifest, wave), (Q64, q_manifest, q)):
+        _check(manifest["dataset_id"] == name == dataset_id_for(cfg, channel), "manifest ID")
+    _check(wave.channel == q.channel and wave.root_seed == q.root_seed, "Q dataset")
+    return _Conditions(channel, wave.root_seed, wave.splits["test"], q.splits["test"])
+
+
+def _selection(
+    s: Record, spec: train.ModelSpec, cfg: train.TrainingConfig, channel: ChannelConfig
+) -> None:
+    # run_training records the original spec, then injects physics and materializes
+    # the model's dataclass defaults before it writes each candidate.
+    _check(canonical_json(s["model"]) == canonical_json(asdict(spec)), "model spec")
+    config_class = MODELS[spec.model][1]
+    expected: list[tuple[str, float]] = []
+    for config in spec.candidates():
+        if spec.model in ("learned_ssfm", "ssfm_fno", "pino"):
+            config["physics"] = span_parameters(channel, cfg.scale)
+        params = canonical_json(asdict(config_class(**config)))
+        expected.extend((params, rate) for rate in cfg.learning_rates)
+    actual = [(canonical_json(c["config"]), c["learning_rate"]) for c in s["candidates"]]
+    _check(Counter(actual) == Counter(expected), "candidate grid")
+
+    _check(
+        all("validation" in c or c.get("stop_reason") == "diverged" for c in s["candidates"]),
+        "missing candidate validation",
+    )
+    viable = [c for c in s["candidates"] if "validation" in c]
+    _check(
+        bool(viable) and all(math.isfinite(c["validation"]["score"]) for c in viable),
+        "candidate validation",
+    )
+    chosen = min(viable, key=lambda c: c["validation"]["score"])
+    _check(chosen == s["selected"], "selected candidate is not validation minimum")
+    stages = s["stages"]
+    names = [stage["stage"] for stage in stages]
+    _check(
+        names == ["main"] or (spec.model in train.SEQ_MODELS and names == ["main", "transfer"]),
+        "training stages",
+    )
+    rate = chosen["learning_rate"]
+    rates = {"main": rate, "transfer": rate * cfg.transfer_lr_ratio}
+    best = s["best"]
+    _check(best["stage"] in names and best["model"] == spec.model, "best stage/model")
+    for stage in (*stages, best):
+        _check(
+            stage["config"] == chosen["config"] and stage["learning_rate"] == rates[stage["stage"]],
+            "stage config/learning_rate",
+        )
+
+    # Match the tolerances used by _Trainer.fit when it reloads best.pt.
+    before = best["validation"]
+    after = s["reload_check"]["validation"]
+    metric = {"direct_bilstm": "received_nmse", "cgan": "abs_delta_snr_db"}.get(spec.model, "nmse")
+    _check(
+        before.keys() == after.keys() == {"score", metric}
+        and math.isfinite(before["score"])
+        and math.isclose(before["score"], after["score"], abs_tol=1e-6)
+        and before[metric].keys() == after[metric].keys() == set(map(str, cfg.powers_dbm))
+        and all(
+            math.isclose(v, after[metric][power], rel_tol=1e-6, abs_tol=1e-12)
+            for power, v in before[metric].items()
+        ),
+        "reload_check validation",
+    )
+
+
+def _training(path: Path, channel: ChannelConfig) -> tuple[Record, Record]:
     _check(path.is_dir(), "missing run directory")
     status = _read(path / "run_status.json")
     _check(status["status"] == "complete", f"run_status={status['status']}")
     s = _read(path / "train_summary.json")
     _check(s["run"] == s["model"]["name"] == path.name == status["run"], "run/model")
     # TrainingConfig accepts tuples, which the run JSON stores as lists.
-    expected = json.loads(json.dumps(asdict(train.load_training_config())))
+    training = train.load_training_config()
+    expected = json.loads(json.dumps(asdict(training)))
     _check(s["training"] == expected, "training config/seed")
-    _check(s["model"]["model"] == train.load_model_spec(path.name).model, "model architecture")
     _check(s["exception"] is None, f"training exception {s['exception']}")
     _check(s["reload_check"]["matched"] is True, "reload_check failed")
     _check(s["dataset_id"] == WAVE and s["track"] == "common", "training dataset/track")
@@ -81,16 +174,10 @@ def _training(path: Path) -> tuple[Record, Record]:
         file = path / name
         _check(file.is_file() and file.stat().st_size > 0, f"missing or empty {name}")
 
-    # Use the recorded validation choice, including the original LR before any transfer.
+    spec = train.load_model_spec(repo_root() / "configs/forward/model" / f"{path.name}.yaml")
+    _selection(s, spec, training, channel)
     chosen = s["selected"]
     cfg = chosen["config"]
-    _check(chosen in s["candidates"] and cfg == s["best"]["config"], "selected candidate")
-    _check(chosen["learning_rate"] in s["training"]["learning_rates"], "learning_rate")
-    _check(
-        math.isfinite(chosen["validation"]["score"])
-        and math.isfinite(s["best"]["validation"]["score"]),
-        "validation score",
-    )
     _check(
         math.isfinite(s["wall_time_s"]) and s["wall_time_s"] >= s["main_wall_time_s"] > 0,
         "training time",
@@ -117,7 +204,7 @@ def _difference(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else a - b
 
 
-def _receiver(t: Record, comparison: str) -> Record:
+def _receiver(t: Record, comparison: str, q: SplitSpec) -> Record:
     model, ref = t["model"], t["reference"]
     delta = t[comparison]
     _check(delta == paired_difference(model, ref), f"{comparison} differences")
@@ -126,7 +213,7 @@ def _receiver(t: Record, comparison: str) -> Record:
     intervals = []
     for side in (model, ref):
         b = side["ber"]
-        _check(b["bits"] == 64 * (65536 - 2048) * 8, "test bits")
+        _check(b["bits"] == q.frames * (q.symbols - 2 * GUARD_SYMBOLS) * 8, "test bits")
         _check(side["q_is_lower_bound"] == (b["errors"] == 0), "Q bound")
         _check(side["q_db"] == ber_report(b["errors"], b["bits"])["q_db"], "Q/counts")
         intervals.append(ber_report(b["errors"], b["bits"], 0.975))
@@ -156,14 +243,50 @@ def _receiver(t: Record, comparison: str) -> Record:
     )
 
 
-def _metrics(r: Record, row: Record, training: Record | None, reference: Record) -> Record:
+def _complexity(count: Record, family: str, symbols: int, spans: int) -> None:
+    _check(
+        count["unit"] == "real multiplications per polarization symbol, all spans"
+        and count["n_spans"] == spans
+        and count["n_symbols"] == symbols
+        and count["total"] > 0,
+        "complexity unit/dimensions",
+    )
+    if family == "physics":
+        return  # Checked independently against physics_summary.csv.
+    link = family == "link"
+    parts = count["per_link" if link else "per_span"]
+    keys = (
+        ("network", "scaling", "linear_ase") if link else ("network", "scaling", "linear", "gain")
+    )
+    _check(
+        set(parts) == (set(keys) if link else {*keys, "total"})
+        and all(math.isfinite(parts[k]) and parts[k] >= 0 for k in keys),
+        "complexity parts",
+    )
+    subtotal = sum(parts[k] for k in keys)
+    if not link:
+        _check(math.isclose(parts["total"], subtotal, rel_tol=1e-12), "per_span total")
+    expected = subtotal if link else subtotal * spans
+    _check(math.isclose(count["total"], expected, rel_tol=1e-12), "complexity total")
+
+
+def _metrics(
+    r: Record, row: Record, training: Record | None, reference: Record, conditions: _Conditions
+) -> Record:
     p = row["power_dbm"]
     _check(r["method"] == row["method"] and r["power_dbm"] == p, "method/power_dbm")
     _check(r["track"] == ("common" if training else "common/physics"), "track")
     _check(r["dataset_id"] == WAVE and r["split"] == "test", "dataset_id/split")
-    _check((r["n_frames"], r["n_symbols_per_frame"], r["n_spans"]) == (4, 65536, 20), "link")
+    wave, q = conditions.wave, conditions.q
+    spans = conditions.channel.fiber.n_spans
     _check(
-        r["transmission_frames"] == dict(dataset_id=Q64, n_frames=64, n_symbols_per_frame=65536),
+        (r["n_frames"], r["n_symbols_per_frame"], r["n_spans"])
+        == (wave.frames, wave.symbols, spans),
+        "link",
+    )
+    _check(
+        r["transmission_frames"]
+        == dict(dataset_id=Q64, n_frames=q.frames, n_symbols_per_frame=q.symbols),
         "transmission_frames",
     )
     prov = r["provenance"]
@@ -180,9 +303,7 @@ def _metrics(r: Record, row: Record, training: Record | None, reference: Record)
         "params": count["window"]["params"] if training else 0,
         "git_commit": prov["git_commit"],
     }
-    _check(
-        count["total"] > 0 and count["n_spans"] == 20 and count["n_symbols"] == 65536, "complexity"
-    )
+    _complexity(count, row["family"], wave.symbols, spans)
     _check(not training or values["params"] > 0, "params")
     comparison = row["comparison"]
     if row["family"] == "link":
@@ -190,7 +311,7 @@ def _metrics(r: Record, row: Record, training: Record | None, reference: Record)
         values["received_nmse"] = r["received_nmse"]
     else:
         for key in ("one_step", "chained"):
-            _check([x["span"] for x in r[key]] == list(range(1, 21)), f"{key} spans")
+            _check([x["span"] for x in r[key]] == list(range(1, spans + 1)), f"{key} spans")
         one = r["one_step"]
         values["one_step_nmse"] = sum(x["sum_sq_error"] for x in one) / sum(
             x["sum_sq_signal"] for x in one
@@ -204,9 +325,13 @@ def _metrics(r: Record, row: Record, training: Record | None, reference: Record)
         _check(t["reference"] == base["reference"], f"{rx} reference")
         for key in ("noise_seed", "noise_sigma", "ber_reference"):
             _check(t["noise_loaded"][key] == base["noise_loaded"][key], f"{rx} {key}")
-        for field, value in _receiver(t, comparison).items():
+        for field, value in _receiver(t, comparison, q).items():
             values[f"{rx}_{field}"] = value
 
+    _check(
+        r["timing"]["n_symbols"] == wave.symbols and r["timing"]["n_spans"] == spans,
+        "timing dimensions",
+    )
     values.update(_timing(r["timing"], reference["timing"]))
     _check(all(math.isfinite(x) for x in values.values() if isinstance(x, float)), "nonfinite")
     return values
@@ -215,10 +340,7 @@ def _metrics(r: Record, row: Record, training: Record | None, reference: Record)
 def _timing(t: Record, baseline: Record) -> Record:
     values: Record = {}
     _check(t["device"] == "cuda" and t["device_name"] == baseline["device_name"], "GPU")
-    _check(
-        t["precision"] == "torch.complex128" and t["n_symbols"] == 65536 and t["n_spans"] == 20,
-        "timing setup",
-    )
+    _check(t["precision"] == "torch.complex128", "timing setup")
     _check(t["warmup"] == timing.WARMUP and t["repeats"] == timing.REPEATS, "repeats")
     _check(t["peak_extra_memory_bytes"] > 0, "GPU memory")
     values["peak_extra_memory_bytes"] = t["peak_extra_memory_bytes"]
@@ -234,7 +356,19 @@ def _timing(t: Record, baseline: Record) -> Record:
     return values
 
 
-def _physics_row(index: list[Record], row: Record, values: Record) -> None:
+def _invocations(path: Path) -> list[tuple[str, str, str]]:
+    if not path.is_file():
+        return []
+    return re.findall(
+        r"^\| `fwd78-physics-(\w+)-p(\d+)` \| `([a-f0-9]{32})` \|",
+        path.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+
+
+def _physics_row(
+    index: list[Record], runs: list[tuple[str, str, str]], row: Record, values: Record
+) -> None:
     """Join the archived physics table, including its host invocation, only on agreement."""
     matches = [
         entry
@@ -251,7 +385,17 @@ def _physics_row(index: list[Record], row: Record, values: Record) -> None:
             _check(bool(cell) and float(cell) == value, f"physics_summary.csv mismatch in {field}")
         else:
             _check(cell == (value or ""), f"physics_summary.csv mismatch in {field}")
-    values["invocation"] = source["invocation"]
+    invocation = source["invocation"]
+    _check(
+        bool(invocation) and sum(r["invocation"] == invocation for r in index) == 1,
+        "empty or duplicate invocation in physics_summary.csv",
+    )
+    ids = [i for m, p, i in runs if m == row["method"] and p == str(row["power_dbm"])]
+    _check(
+        ids == [invocation] and sum(i == invocation for _, _, i in runs) == 1,
+        "missing, duplicate or mismatched invocation in run_log.md",
+    )
+    values["invocation"] = invocation
 
 
 def collect(root: Path) -> list[Record]:
@@ -261,8 +405,11 @@ def collect(root: Path) -> list[Record]:
     if table.is_file():
         with table.open(encoding="utf-8", newline="") as stream:
             index = list(csv.DictReader(stream))
-    channel = load_channel_config("sc_dp16qam_32gbd_20x80km")
-    root_seed = load_forward_dataset_config("fwd_sc_dp16qam_32gbd_20x80km").root_seed
+    runs = _invocations(root / "run_log.md")
+    conditions = _conditions()
+    channel = conditions.channel
+    root_seed = conditions.root_seed
+    gpu = None
     models = sorted(p.stem for p in (repo_root() / "configs/forward/model").glob("*.yaml"))
     refs: dict[int, Record] = {}
     rows: list[Record] = []
@@ -284,7 +431,7 @@ def collect(root: Path) -> list[Record]:
         ]
         rows.extend(group)
         try:
-            training, meta = (None, {}) if physical else _training(path)
+            training, meta = (None, {}) if physical else _training(path, channel)
         except errors as exc:
             for row in group:
                 row["exclusion_reason"] = str(exc)
@@ -299,10 +446,19 @@ def collect(root: Path) -> list[Record]:
                     _check(record["fixed_dbp"] == fixed_dbp(channel, p).to_dict(), "fixed_dbp")
                 else:
                     _check(p in refs, "missing valid precise SSFM")
-                values = _metrics(record, row, training, refs.get(p, record))
+                device = record["timing"]["device_name"]
+                _check(
+                    isinstance(device, str)
+                    and bool(device.strip())
+                    and (gpu is None or device == gpu),
+                    f"GPU mismatch ({device} vs {gpu})",
+                )
+                values = _metrics(record, row, training, refs.get(p, record), conditions)
                 if physical:
-                    _physics_row(index, row, values)
+                    _physics_row(index, runs, row, values)
                     if name == "precise":
+                        if gpu is None:  # First valid precise in fixed power order.
+                            gpu = device
                         refs[p] = record
                 elif pending:
                     for key in (COST, "params"):
@@ -467,16 +623,28 @@ def comparison_figure(records: list[Record], name: str) -> Figure:
             "target_missed": "基準 BER 4% 未達",
             "undefined_q": "Q 未定義",
         }
-        exclusions = sorted(
-            {
-                f"{rx.upper()} {_power(r['power_dbm'])}（{reasons[status]}）"
-                for r in rows
-                for rx in runner.RECEIVERS
-                if (status := r[f"{rx}_loaded_status"]) != "target_met"
-            }
-        )
+        exclusions = []
+        for rx in runner.RECEIVERS:
+            for power in POWERS:
+                group = [r for r in rows if r["power_dbm"] == power]
+                for status, reason in reasons.items():
+                    methods = [r["method"] for r in group if r[f"{rx}_loaded_status"] == status]
+                    if not methods:
+                        continue
+                    scope = "全方式" if len(methods) == len(group) else "・".join(methods)
+                    if len(scope) > 40:
+                        scope = f"{len(methods)} 方式（内訳は CSV）"
+                    exclusions.append(f"{rx.upper()} {_power(power)}（{scope}、{reason}）")
         if exclusions:
-            fig.text(0.5, 0.035, "除外　" + "、".join(exclusions), ha="center", wrap=True)
+            fig.text(
+                0.5,
+                0.02,
+                "除外　" + "、".join(exclusions),
+                ha="center",
+                wrap=True,
+                va="bottom",
+                fontsize=9,
+            )
     else:
         fig.text(0.075, 0.054, "× 誤りゼロで Q が下限　＋ Q 未定義（いずれも点推定なし）")
         fig.text(0.57, 0.14, "+3 / +6 dBm は |ΔSNR| を主指標とする")
@@ -492,7 +660,25 @@ def _font() -> str:
     for name in ("Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "Yu Gothic", "Hiragino Sans"):
         if name in names:
             return name
-    raise SystemExit("CSV 作成済み。作図には Noto Sans CJK JP 等の日本語フォントが必要です。")
+    raise SystemExit("作図には Noto Sans CJK JP 等の日本語フォントが必要です。")
+
+
+def _publish(out: Path, staged: Path) -> None:
+    """Replace just our seven files, restoring the previous set on a failed rename."""
+    files = [f"{plot}.{ext}" for plot in PLOTS for ext in ("png", "svg")] + ["summary.csv"]
+    with ExitStack() as rollback:
+        for name in files:
+            target = out / name
+            if target.exists() or target.is_symlink():
+                if not target.is_file():
+                    raise OSError(f"invalid output file {target}")
+                backup = target.replace(staged / f"old-{name}")
+                rollback.callback(backup.replace, target)
+            source = staged / name
+            if source.exists():
+                source.replace(target)
+                rollback.callback(target.unlink)
+        rollback.pop_all()
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -503,20 +689,25 @@ def main(argv: Sequence[str] | None = None) -> None:
     rows = collect(runner.outputs_root() / args.track)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
-    with (out / "summary.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
     for row in rows:
         if reason := row["exclusion_reason"]:
             print(f"除外 {row['method']} {_power(row['power_dbm'])}　{reason}")
-    if all(row["exclusion_reason"] for row in rows):
+    empty = all(row["exclusion_reason"] for row in rows)
+    with TemporaryDirectory(dir=out) as directory:
+        staged = Path(directory)
+        if not empty:
+            with rc_context({"font.family": _font()}):
+                for name in PLOTS:
+                    fig = comparison_figure(rows, name)
+                    for ext in ("png", "svg"):
+                        fig.savefig(staged / f"{name}.{ext}", dpi=160)
+        with (staged / "summary.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+        _publish(out, staged)
+    if empty:
         raise SystemExit("集計できる結果がありません。summary.csv の除外理由を確認してください。")
-    with rc_context({"font.family": _font()}):
-        for name in PLOTS:
-            fig = comparison_figure(rows, name)
-            for ext in ("png", "svg"):
-                fig.savefig(out / f"{name}.{ext}", dpi=160)
 
 
 if __name__ == "__main__":

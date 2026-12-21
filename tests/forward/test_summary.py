@@ -8,9 +8,12 @@ import pytest
 import torch
 
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
-from optical_comm.forward import data, summary, train
+from optical_comm.forward import data, physics, runner, summary, train
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.evaluate import fixed_dbp, paired_difference
+from optical_comm.forward.link import ForwardLink
+from optical_comm.forward.models import MODELS
+from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.simulation.config import load_channel_config
 
 BITS = 32_505_856
@@ -62,9 +65,32 @@ def run(root, method):
     provenance = dict(git_commit=COMMIT, git_dirty_src=False)
     if not physical:
         spec = train.load_model_spec(method)
-        choice = dict(config=spec.candidates()[0], learning_rate=0.001, validation={"score": 0.2})
-        best = dict(config=choice["config"], validation={"score": 0.1})
-        stage = dict(updates=101)
+        training = train.load_training_config()
+        candidates = []
+        for config in spec.candidates():
+            if method == "pino":
+                config["physics"] = span_parameters(
+                    load_channel_config("sc_dp16qam_32gbd_20x80km"), training.scale
+                )
+            for rate in training.learning_rates:
+                candidates.append(
+                    dict(
+                        config=asdict(MODELS[spec.model][1](**config)),
+                        learning_rate=rate,
+                        validation={"score": 0.5},
+                    )
+                )
+        choice = candidates[1]
+        choice["validation"]["score"] = 0.2
+        metric = {"direct_bilstm": "received_nmse", "cgan": "abs_delta_snr_db"}.get(method, "nmse")
+        validation = {"score": 0.1, metric: dict.fromkeys(map(str, training.powers_dbm), 0.1)}
+        stage = dict(
+            stage="main",
+            config=choice["config"],
+            learning_rate=choice["learning_rate"],
+            updates=101,
+        )
+        best = dict(stage, model=spec.model, validation=validation)
         if method == "pino":
             stage["physics_gpu_s"] = 9.5
         write(path / "run_status.json", dict(status="complete", run=method))
@@ -74,13 +100,13 @@ def run(root, method):
                 **provenance,
                 run=method,
                 model=asdict(spec),
-                training=asdict(train.load_training_config()),
+                training=asdict(training),
                 exception=None,
-                reload_check={"matched": True},
+                reload_check={"matched": True, "validation": validation},
                 dataset_id=summary.WAVE,
                 track="common",
                 device="cuda",
-                candidates=[dict(choice, learning_rate=0.003, validation={"score": 0.5}), choice],
+                candidates=candidates,
                 selected=choice,
                 best=best,
                 stages=[stage],
@@ -95,7 +121,6 @@ def run(root, method):
             (path / filename).write_bytes(b"x")
 
     channel = load_channel_config("sc_dp16qam_32gbd_20x80km")
-    archived = []
     for p in (0, 3, 6):
         seconds = 3 + p if physical else 1
         tx = {rx: transmission(rx, p, method) for rx in ("dbp", "cdc")}
@@ -115,6 +140,7 @@ def run(root, method):
             provenance=provenance,
             transmission=tx,
             complexity=dict(
+                unit="real multiplications per polarization symbol, all spans",
                 total=500 if physical else 200.5,
                 n_symbols=65536,
                 n_spans=20,
@@ -134,50 +160,77 @@ def run(root, method):
             ),
         )
         if method in ("direct_bilstm", "cgan"):
+            metrics["complexity"]["per_link"] = dict(network=180.5, scaling=16, linear_ase=4)
             metrics.update(
                 received_nmse=0.12, comparison="unpaired" if method == "cgan" else "paired"
             )
         else:
+            metrics["complexity"]["per_span"] = dict(
+                network=5.025, scaling=2, linear=2, gain=1, total=10.025
+            )
             metrics.update(
                 one_step=[dict(span=k, sum_sq_error=1, sum_sq_signal=k) for k in range(1, 21)],
                 chained=[dict(span=k, nmse=k / 100) for k in range(1, 21)],
             )
         write(path / power_dir(p) / "metrics.json", metrics)
-        if physical:
-            row = dict(
-                method=method,
-                power_dbm=p,
-                invocation=f"run{p}",
-                real_mults_per_pol_symbol=500,
-                one_step_nmse=20 / 210,
-                chained_nmse_20=0.2,
-                propagation_s=seconds,
-                chain_s=seconds + 1,
-                propagation_speedup=1,
-                peak_extra_memory_bytes=1024,
-            )
-            for rx, t in tx.items():
-                report = ber_report(t["reference"]["ber"]["errors"], BITS, 0.975)
-                width = report["q_db_ci_high"] - report["q_db_ci_low"] if report["errors"] else None
-                missed = rx == "cdc" and p == 6
-                row.update(
-                    {
-                        f"{rx}_delta_snr_db": 0,
-                        f"{rx}_delta_q_db": 0 if width else None,
-                        f"{rx}_delta_q_status": "measured" if width else "zero_errors_lower_bound",
-                        f"{rx}_delta_q_low95_db": -width if width else None,
-                        f"{rx}_delta_q_high95_db": width,
-                        f"{rx}_loaded_delta_q_db": None if missed else 0,
-                        f"{rx}_loaded_status": "reference_above_target" if missed else "target_met",
-                        f"{rx}_loaded_reference_ber": t["noise_loaded"]["ber_reference"],
-                    }
-                )
-            archived.append(row)
     if physical:
-        with (root / "physics_summary.csv").open("w", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(archived[0]))
-            writer.writeheader()
-            writer.writerows(archived)
+        archive(root)
+
+
+def archive(root):
+    """Companion CSV and host log for synthetic or CPU-generated precise jobs."""
+    rows = []
+    log = []
+    for p in (0, 3, 6):
+        r = json.loads((root / "physics/precise" / power_dir(p) / "metrics.json").read_text())
+        invocation = f"{p + 1:032x}"
+        log.append(f"| `fwd78-physics-precise-p{p}` | `{invocation}` | 06:38:01 |")
+        one = r["one_step"]
+        row = dict(
+            method="precise",
+            power_dbm=p,
+            invocation=invocation,
+            real_mults_per_pol_symbol=r["complexity"]["total"],
+            one_step_nmse=sum(x["sum_sq_error"] for x in one)
+            / sum(x["sum_sq_signal"] for x in one),
+            chained_nmse_20=r["chained"][-1]["nmse"],
+            propagation_s=r["timing"]["propagation_s"]["median"],
+            chain_s=r["timing"]["chain_s"]["median"],
+            propagation_speedup=1,
+            peak_extra_memory_bytes=r["timing"]["peak_extra_memory_bytes"] or 1024,
+        )
+        for rx, t in r["transmission"].items():
+            a, b = (
+                ber_report(side["ber"]["errors"], side["ber"]["bits"], 0.975)
+                for side in (t["model"], t["reference"])
+            )
+            for end, other in (("low", "high"), ("high", "low")):
+                x, y = a["q_db_ci_" + end], b["q_db_ci_" + other]
+                row[f"{rx}_delta_q_{end}95_db"] = None if x is None or y is None else x - y
+            for key in ("delta_snr_db", "delta_q_db", "delta_q_status"):
+                row[f"{rx}_{key}"] = t["paired"][key]
+            noise = t["noise_loaded"]
+            br = noise["ber_reference"]
+            status = "target_met"
+            if b["ber"] > 0.04:
+                status = "reference_above_target"
+            elif abs(br - 0.04) > 1 / b["bits"]:
+                status = "target_missed"
+            elif noise["delta_q_db"] is None:
+                status = "undefined_q"
+            row[f"{rx}_loaded_status"] = status
+            row[f"{rx}_loaded_delta_q_db"] = noise["delta_q_db"] if status == "target_met" else None
+            row[f"{rx}_loaded_reference_ber"] = br
+        rows.append(row)
+    (root / "run_log.md").write_text("\n".join(log) + "\n")
+    write_table(root, rows)
+
+
+def write_table(root, rows):
+    with (root / "physics_summary.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 @pytest.fixture
@@ -190,19 +243,22 @@ def common(tmp_path, monkeypatch):
     return root
 
 
-def test_csv(common, tmp_path, monkeypatch, capsys):
+@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
+def test_csv_and_images(common, tmp_path, monkeypatch, capsys):
     out = tmp_path / "out"
-    # The CSV remains usable even on a host without a Japanese font.
-    monkeypatch.setattr(summary.font_manager.fontManager, "ttflist", [])
-    with pytest.raises(SystemExit, match="日本語フォント"):
-        summary.main(["--track", "common", "--out", str(out)])
+    # Exercise both renderers even on CI without a Japanese font.
+    monkeypatch.setattr(summary, "_font", lambda: "DejaVu Sans")
+    summary.main(["--track", "common", "--out", str(out)])
+    for name in ("complexity", "gpu", "loaded"):
+        assert (out / f"{name}.png").read_bytes().startswith(b"\x89PNG")
+        assert "<svg" in (out / f"{name}.svg").read_text()
     assert "除外 seno 0 dBm" in capsys.readouterr().out
     with (out / "summary.csv").open() as stream:
         records = list(csv.DictReader(stream))
     rows = {(r["method"], int(r["power_dbm"])): r for r in records}
     assert len(records) == len(rows) == 69
     assert sum(not r["exclusion_reason"] for r in records) == 15
-    assert rows["precise", 3]["invocation"] == "run3"
+    assert rows["precise", 3]["invocation"] == f"{4:032x}"
     assert rows["precise", 3]["root_seed"] == "20261220"
     assert rows["precise", 3]["dataset_id"] == summary.WAVE
     assert rows["precise", 3]["q_dataset_id"] == summary.Q64
@@ -324,20 +380,43 @@ def tiny_teachers(tmp_path_factory):
     torch.set_num_threads(1)
     try:
         root = tmp_path_factory.mktemp("summary-teachers")
-        dataset = data.load_forward_dataset_config("tiny")
+        powers = (0.0, 3.0, 6.0)
+        dataset = replace(
+            data.load_forward_dataset_config("tiny"),
+            splits={
+                "train": data.SplitSpec(1, 1024, powers),
+                "val": data.SplitSpec(1, 1024, powers),
+                "test": data.SplitSpec(1, 4096, powers),
+            },
+        )
         dataset_id = data.generate(dataset, root=root, device="cpu", log=lambda _: None)
-        yield root, dataset_id, dataset.splits["train"].powers_dbm
+        channel = load_channel_config(dataset.channel)
+        for power in powers:
+            link = ForwardLink.build(channel, power, 4096, "cpu")
+            runner.evaluate_method(
+                "precise",
+                physics.precise,
+                dataset_id,
+                power,
+                track="common/physics",
+                count=runner.physics_count("precise", link),
+                device="cpu",
+                root=root,
+                dataset_root=root,
+            )
+        archive(root / "common")
+        yield root, dataset_id, powers, channel
     finally:
         torch.set_num_threads(previous)
 
 
 @pytest.mark.parametrize("name", ["fdd_bilstm", "direct_bilstm", "pino"])
 def test_training_reads_real_cpu_run(tiny_teachers, tmp_path, monkeypatch, name):
-    root, dataset_id, powers = tiny_teachers
+    root, dataset_id, powers, channel = tiny_teachers
     cfg = replace(
         train.load_training_config(),
         powers_dbm=powers,
-        scale_powers_mw=(1.0, 2.5),
+        scale_powers_mw=(1.0, 2.0, 4.0),
         learning_rates=(0.001, 0.003),
         batch_positions=256,
         candidate_updates=1,
@@ -350,9 +429,11 @@ def test_training_reads_real_cpu_run(tiny_teachers, tmp_path, monkeypatch, name)
     else:
         spec = replace(spec, windows=(5, 9), config=dict(spec.config, hidden=4, layers=1))
     result = train.run_training(
-        spec, cfg, dataset_id, device="cpu", root=tmp_path, dataset_root=root
+        spec, cfg, dataset_id, device="cpu", root=tmp_path, dataset_root=root, evaluate=True
     )
     path = tmp_path / "common" / name
+    for entry in ("physics", "physics_summary.csv", "run_log.md"):
+        (path.parent / entry).symlink_to(root / "common" / entry)
     saved = json.loads((path / "train_summary.json").read_text())
     assert isinstance(result["training"]["learning_rates"], tuple)
     assert saved["training"]["learning_rates"] == list(cfg.learning_rates)
@@ -368,12 +449,20 @@ def test_training_reads_real_cpu_run(tiny_teachers, tmp_path, monkeypatch, name)
             assert record["device"] == "cpu"
             assert isinstance(record["git_dirty_src"], bool)
             record.update(device="cuda", git_dirty_src=False)
+        elif file.name == "metrics.json":
+            assert record["timing"]["device"] == "cpu"
+            assert record["timing"]["peak_extra_memory_bytes"] is None
+            record["timing"].update(device="cuda", device_name="GPU", peak_extra_memory_bytes=1024)
+            record["provenance"]["git_dirty_src"] = False
         return record
 
     monkeypatch.setattr(summary, "_read", read_as_common)
     monkeypatch.setattr(summary, "WAVE", dataset_id)
+    monkeypatch.setattr(summary, "Q64", dataset_id)
+    monkeypatch.setattr(summary, "DATASETS", root)
+    monkeypatch.setattr(train, "load_model_spec", lambda _: spec)
     monkeypatch.setattr(train, "load_training_config", lambda: cfg)
-    record, meta = summary._training(path)
+    record, meta = summary._training(path, channel)
     chosen = min(saved["candidates"], key=lambda c: c["validation"]["score"])
     assert record["selected"] == chosen
     assert record["best"]["validation"] == saved["reload_check"]["validation"]
@@ -389,6 +478,269 @@ def test_training_reads_real_cpu_run(tiny_teachers, tmp_path, monkeypatch, name)
     assert meta["main_wall_time_s"] == saved["main_wall_time_s"]
     assert meta["train_gpu_s"] is None
 
+    rows = summary.collect(path.parent)
+    accepted = [r for r in rows if r["method"] in ("precise", name)]
+    assert len(accepted) == 6
+    assert not [r["exclusion_reason"] for r in accepted if r["exclusion_reason"]]
+    for row in accepted:
+        if row["method"] == name:
+            metrics = json.loads((path / power_dir(row["power_dbm"]) / "metrics.json").read_text())
+            assert row["real_mults_per_pol_symbol"] == metrics["complexity"]["total"]
+            assert (
+                row["dbp_delta_snr_db"] == metrics["transmission"]["dbp"]["paired"]["delta_snr_db"]
+            )
+            assert row["params"] == metrics["complexity"]["window"]["params"]
+
     monkeypatch.setattr(train, "load_training_config", lambda: replace(cfg, seed=cfg.seed + 1))
     with pytest.raises(ValueError, match="training config/seed"):
-        summary._training(path)
+        summary._training(path, channel)
+
+
+@pytest.mark.parametrize("field", ["fdd", "hidden", "windows", "pads", "assumptions"])
+def test_model_spec_mismatch(common, field):
+    path = common / "fdd_bilstm/train_summary.json"
+    s = json.loads(path.read_text())
+    if field in ("fdd", "hidden"):
+        s["model"]["config"][field] = False if field == "fdd" else 12
+    else:
+        s["model"][field].append("other" if field == "assumptions" else 7)
+    write(path, s)
+    rows = [r for r in summary.collect(common) if r["method"] == "fdd_bilstm"]
+    assert len(rows) == 3 and all("model spec" in r["exclusion_reason"] for r in rows)
+
+
+@pytest.mark.parametrize("issue", ["physics", "missing", "duplicate", "learning_rate"])
+def test_candidate_grid(common, issue):
+    path = common / "pino/train_summary.json"
+    s = json.loads(path.read_text())
+    candidates = s["candidates"]
+    if issue == "physics":
+        candidates[-1]["config"]["physics"]["scale"] *= 2
+    elif issue == "missing":
+        candidates.pop()
+    elif issue == "duplicate":
+        candidates[-1] = candidates[0]
+    else:
+        candidates[-1]["learning_rate"] = 1.0
+    write(path, s)
+    with pytest.raises(ValueError, match="candidate grid"):
+        summary._training(path.parent, summary._conditions().channel)
+
+
+@pytest.mark.parametrize(
+    ("issue", "reason"),
+    [
+        ("worse", "validation minimum"),
+        ("missing", "missing candidate validation"),
+        ("learning_rate", "stage config/learning_rate"),
+        ("config", "stage config/learning_rate"),
+        ("reload_score", "reload_check validation"),
+        ("reload_power", "reload_check validation"),
+    ],
+)
+def test_selection_history(common, issue, reason):
+    path = common / "fdd_bilstm/train_summary.json"
+    s = json.loads(path.read_text())
+    if issue == "worse":
+        # Same window, worse validation. Keep both the stage and checkpoint LR consistent.
+        s["selected"] = s["candidates"][0]
+        for stage in (s["stages"][0], s["best"]):
+            stage["learning_rate"] = s["selected"]["learning_rate"]
+    elif issue == "missing":
+        del s["candidates"][0]["validation"]
+    elif issue == "learning_rate":
+        s["stages"][0]["learning_rate"] = 0.003
+    elif issue == "config":
+        s["stages"][0]["config"]["hidden"] += 1
+    elif issue == "reload_score":
+        s["reload_check"]["validation"]["score"] += 0.01
+    else:
+        s["reload_check"]["validation"]["nmse"]["3.0"] += 0.01
+    write(path, s)
+    with pytest.raises(ValueError, match=reason):
+        summary._training(path.parent, summary._conditions().channel)
+
+
+def test_transfer_and_diverged_candidate(common):
+    run(common, "seq2seq_fdd")
+    path = common / "seq2seq_fdd/train_summary.json"
+    s = json.loads(path.read_text())
+    s["candidates"][0].pop("validation")
+    s["candidates"][0]["stop_reason"] = "diverged"
+    transfer = dict(s["stages"][0], stage="transfer", updates=2)
+    transfer["learning_rate"] *= s["training"]["transfer_lr_ratio"]
+    s["stages"].append(transfer)
+    s["updates"] += 2
+    s["best"].update(stage="transfer", learning_rate=transfer["learning_rate"])
+    s["reload_check"]["validation"]["score"] += 1e-8
+    write(path, s)
+    _, meta = summary._training(path.parent, summary._conditions().channel)
+    assert meta["learning_rate"] == s["selected"]["learning_rate"]
+
+
+@pytest.mark.parametrize(
+    ("method", "field"),
+    [
+        ("fdd_bilstm", "total"),
+        ("fdd_bilstm", "per_span"),
+        ("cgan", "per_link"),
+        ("direct_bilstm", "total"),
+        ("direct_bilstm", "unit"),
+        ("fdd_bilstm", "n_symbols"),
+        ("cgan", "n_spans"),
+    ],
+)
+def test_inconsistent_complexity_at_every_power(common, method, field):
+    for p in (0, 3, 6):
+        path = common / method / power_dir(p) / "metrics.json"
+        r = json.loads(path.read_text())
+        count = r["complexity"]
+        if field == "unit":
+            count[field] = "per frame"
+        elif field.startswith("per_"):
+            count[field]["network"] += 1
+        else:
+            count[field] += 1
+        write(path, r)
+    rows = [r for r in summary.collect(common) if r["method"] == method]
+    assert len(rows) == 3 and all(
+        "total" in r["exclusion_reason"] or "complexity" in r["exclusion_reason"] for r in rows
+    )
+
+
+@pytest.mark.parametrize("change_reference", [True, False])
+def test_one_gpu_across_powers(common, change_reference):
+    paths = [common / "direct_bilstm"]
+    if change_reference:
+        paths.append(common / "physics/precise")
+    for path in paths:
+        file = path / power_dir(6) / "metrics.json"
+        r = json.loads(file.read_text())
+        r["timing"]["device_name"] = "other GPU"
+        write(file, r)
+    rows = summary.collect(common)
+    assert not rows[0]["exclusion_reason"] and not rows[1]["exclusion_reason"]
+    assert ("GPU mismatch" in rows[2]["exclusion_reason"]) == change_reference
+    for r in rows:
+        if r["method"] == "direct_bilstm":
+            assert r["exclusion_reason"]
+        if r["method"] == "cgan":
+            assert bool(r["exclusion_reason"]) == change_reference
+
+
+@pytest.mark.parametrize("issue", ["empty", "duplicate", "swapped", "duplicate_log", "missing_log"])
+def test_invocation_must_match_host_log(common, issue):
+    with (common / "physics_summary.csv").open() as stream:
+        table = list(csv.DictReader(stream))
+    log = common / "run_log.md"
+    if issue == "empty":
+        table[0]["invocation"] = ""
+    elif issue == "duplicate":
+        table[0]["invocation"] = table[1]["invocation"]
+    elif issue == "swapped":
+        table[0]["invocation"], table[1]["invocation"] = (
+            table[1]["invocation"],
+            table[0]["invocation"],
+        )
+    elif issue == "duplicate_log":
+        log.write_text(log.read_text() + log.read_text().splitlines()[0] + "\n")
+    else:
+        log.unlink()
+    write_table(common, table)
+    rows = summary.collect(common)
+    assert "invocation" in rows[0]["exclusion_reason"]
+    if issue in ("duplicate", "swapped"):
+        assert "invocation" in rows[1]["exclusion_reason"]
+
+
+def test_manifest_identity(common, tmp_path, monkeypatch):
+    name = summary.WAVE
+    manifest = json.loads((summary.DATASETS / name / "manifest.json").read_text())
+    manifest["config"]["root_seed"] += 1
+    write(tmp_path / name / "manifest.json", manifest)
+    q = summary.Q64
+    write(
+        tmp_path / q / "manifest.json",
+        json.loads((summary.DATASETS / q / "manifest.json").read_text()),
+    )
+    monkeypatch.setattr(summary, "DATASETS", tmp_path)
+    with pytest.raises(ValueError, match="manifest ID"):
+        summary.collect(common)
+
+
+def test_undefined_q_and_missed_target(common):
+    path = common / "cgan" / power_dir(0) / "metrics.json"
+    r = json.loads(path.read_text())
+    t = r["transmission"]["dbp"]
+    t["model"] = side(BITS // 2, 3)
+    t["unpaired"] = paired_difference(t["model"], t["reference"])
+    t["noise_loaded"].update(ber_model=0.5, delta_q_db=None)
+    write(path, r)
+    for path in common.glob("**/p+3.0dBm/metrics.json"):
+        r = json.loads(path.read_text())
+        noise = r["transmission"]["cdc"]["noise_loaded"]
+        noise.update(
+            ber_reference=0.045, delta_q_db=q_from_ber(noise["ber_model"]) - q_from_ber(0.045)
+        )
+        write(path, r)
+    archive(common)
+    rows = summary.collect(common)
+    good = [r for r in rows if not r["exclusion_reason"]]
+    assert len(good) == 15
+    target = next(r for r in good if r["method"] == "cgan" and not r["power_dbm"])
+    assert target["dbp_delta_q_status"] == target["dbp_loaded_status"] == "undefined_q"
+    q = summary.comparison_figure(rows, "complexity").axes[0]
+    assert [line.get_gid() for line in q.lines if line.get_marker() == "+"] == [
+        "missing-dbp_delta_q_db-cgan-0"
+    ]
+    assert all(
+        r["cdc_loaded_status"] == "target_missed" and r["cdc_loaded_delta_q_db"] is None
+        for r in good
+        if r["power_dbm"] == 3
+    )
+    fig = summary.comparison_figure(rows, "loaded")
+    assert [len(ax.lines) for ax in fig.axes] == [14, 5]
+    text = " ".join(t.get_text() for t in fig.texts)
+    assert "DBP 0 dBm（cgan、Q 未定義）" in text
+    assert "CDC +3 dBm（全方式、基準 BER 4% 未達）" in text
+
+
+def test_no_accepted_rows_removes_stale_figures(common, tmp_path):
+    (common / "physics_summary.csv").unlink()
+    out = tmp_path / "reports"
+    out.mkdir()
+    (out / "gpu.png").write_bytes(b"old")
+    (out / "notes.md").write_text("keep")
+    with pytest.raises(SystemExit, match="集計できる結果"):
+        summary.main(["--out", str(out)])
+    with (out / "summary.csv").open() as stream:
+        records = list(csv.DictReader(stream))
+    assert len(records) == 69 and all(row["exclusion_reason"] for row in records)
+    assert not (out / "gpu.png").exists()
+    assert (out / "notes.md").read_text() == "keep"
+
+
+@pytest.mark.parametrize("failure", ["font", "render", "publish"])
+def test_no_partial_publication(common, tmp_path, monkeypatch, failure):
+    out = tmp_path / "reports"
+    out.mkdir()
+    for file in ("summary.csv", "complexity.png", "gpu.svg"):
+        (out / file).write_text("previous")
+
+    def save(fig, path, **kwargs):
+        if failure == "render" and path.name == "gpu.svg":
+            raise OSError("render failed")
+        path.write_text("new")
+
+    monkeypatch.setattr(summary.Figure, "savefig", save)
+    if failure == "font":
+        monkeypatch.setattr(summary.font_manager.fontManager, "ttflist", [])
+    else:
+        monkeypatch.setattr(summary, "_font", lambda: "DejaVu Sans")
+    if failure == "publish":
+        (out / "gpu.svg").unlink()
+        (out / "gpu.svg").mkdir()
+    with pytest.raises((SystemExit, OSError), match="日本語フォント|render failed|invalid output"):
+        summary.main(["--out", str(out)])
+    assert sorted(p.name for p in out.iterdir()) == ["complexity.png", "gpu.svg", "summary.csv"]
+    assert all(p.read_text() == "previous" for p in out.iterdir() if p.is_file())
