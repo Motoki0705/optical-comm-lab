@@ -24,7 +24,7 @@ import torch
 
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
-from optical_comm.forward.surrogate import LinkMap
+from optical_comm.forward.surrogate import LinkMap, SpanMap
 
 WARMUP = 2
 REPEATS = 5
@@ -102,10 +102,16 @@ def measure(
             peak = int(torch.cuda.max_memory_allocated(device) - base)
         t_prop = _timed(propagation, device, warmup, repeats)
         t_chain = _timed(chain, device, warmup, repeats)
+    model = factory.model if isinstance(factory, (LinkMap, SpanMap)) else None
+    parameter = next(model.parameters(), None) if model is not None else None
     return {
         "device": str(device),
         "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
         "precision": str(link.propagator.dtype),
+        "network_precision": str(parameter.dtype) if parameter is not None else None,
+        "network_field_precision": (
+            str(model.input_dtype) if model and model.kind == "field" else None
+        ),
         "n_symbols": link.n_symbols,
         "n_spans": link.n_spans,
         "warmup": warmup,
@@ -113,5 +119,5 @@ def measure(
         "propagation_s": {"median": statistics.median(t_prop), "all": t_prop},
         "chain_s": {"median": statistics.median(t_chain), "all": t_chain},
         "peak_extra_memory_bytes": peak,
-        "scope": scope,
+        "scope": scope + ". Neither scope includes the receiver or DSP.",
     }

@@ -194,6 +194,8 @@ def test_one_map_per_frame_timing_and_seed(teachers, name):
     model.register_forward_hook(lambda m, args, out: calls.append(len(out)))
     measured = timing.measure(factory, link, seed, warmup=0, repeats=1)
     assert calls == [128, 128]
+    assert measured["precision"] == "torch.complex128"
+    assert measured["network_precision"] == "torch.float32"
     assert measured["chain_s"]["median"] > 0 and measured["propagation_s"]["median"] > 0
     _, _, x = link.launch(seed)
     output = factory.predict(link, x, factory.draw(link, seed))
@@ -226,12 +228,29 @@ def test_cgan_both_networks_update():
     g_opt = torch.optim.Adam(model.parameters(), lr=0.001)
     d_opt = torch.optim.Adam(d.parameters(), lr=model.config.discriminator_lr)
     before = [next(net.parameters()).detach().clone() for net in (model, d)]
+    # Snapshot immediately after D.step(), before the G forward pass through D.
+    frozen = {}
+    d_opt.register_step_post_hook(
+        lambda *_: frozen.update({k: v.clone() for k, v in d.state_dict().items()})
+    )
+    generated = []
+    model.register_forward_hook(lambda m, args, out: generated.append(out))
     x = torch.randn(16, 5, 17)
     x[:, :, -1] = 2
-    loss, d_loss = train._adversarial_loss(model, x, torch.randn(16, 1, 16), d, d_opt, 1.0)
+    target = torch.randn(16, 1, 16)
+    loss, d_loss = train._adversarial_loss(model, x, target, d, d_opt, 1.0)
     assert torch.isfinite(d_loss) and torch.isfinite(loss)
+    l1 = (generated[0] - target).abs().sum(dim=-1).mean()
+    adversarial = loss - model.config.l1_weight * l1
+    gradients = torch.autograd.grad(adversarial, tuple(model.parameters()), retain_graph=True)
+    assert any(g.abs().max() > 0 for g in gradients)
     loss.backward()
     g_opt.step()
+    assert not d.training and not any(p.requires_grad for p in d.parameters())
+    # Includes running means, variances and num_batches_tracked.
+    assert frozen.keys() == d.state_dict().keys()
+    for key, value in d.state_dict().items():
+        assert torch.equal(value, frozen[key])
     for old, net in zip(before, (model, d), strict=True):
         assert not torch.equal(old, next(net.parameters()))
 

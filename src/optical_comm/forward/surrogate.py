@@ -108,7 +108,19 @@ def surrogate_factory(
         raise ValueError("batch_positions must be positive")
     model.eval()
 
-    def factory(link: ForwardLink) -> SpanFn:
+    return SpanMap(model, scale, batch_positions)
+
+
+@dataclass(frozen=True)
+class SpanMap:
+    """Keep model metadata accessible to the same timer as whole-link maps."""
+
+    model: SpanSurrogate
+    scale: float
+    batch_positions: int
+
+    def __call__(self, link: ForwardLink) -> SpanFn:
+        model, scale, batch_positions = self.model, self.scale, self.batch_positions
         if model.sps != link.channel.signal.sps_sim:
             raise ValueError("model and channel disagree on samples per symbol")
         if hasattr(model.config, "physics") and model.config.physics != span_parameters(
@@ -136,8 +148,6 @@ def surrogate_factory(
             return from_target(link, unscaled, True) if model.fdd else unscaled
 
         return span
-
-    return factory
 
 
 def linear_ase(link: ForwardLink, draws: Sequence[Tensor]) -> Tensor:
