@@ -877,7 +877,7 @@ def run_training(
             summary["wall_time_s"] = time.perf_counter() - started
             runner._write_json(path, summary)
             if evaluate:
-                if paper is not None and paper.study not in (3, 9, 13):
+                if paper is not None and not paper.supports_evaluation:
                     summary["evaluation_status"] = "not_implemented"
                     raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装")
                 test_symbols = manifest["config"]["splits"]["test"]["symbols"]
