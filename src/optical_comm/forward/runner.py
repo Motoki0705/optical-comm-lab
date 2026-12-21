@@ -139,6 +139,95 @@ def reference_symbols(
     return symbols
 
 
+def _test_record(
+    name: str,
+    track: str,
+    split: SpanSplit,
+    channel: ChannelConfig | None,
+    device: str,
+    provenance: dict[str, Any] | None,
+) -> tuple[ForwardLink, dict[str, Any]]:
+    power_dbm = split.meta["power_dbm"]
+    if channel is None:
+        channel = load_channel_config(split.meta["channel"])
+    elif channel.name != split.meta["channel"]:
+        raise ValueError("resolved channel does not match the test data")
+    if channel.config_hash() != split.meta["channel_hash"]:
+        raise ValueError("channel config changed since the dataset was generated")
+    link = ForwardLink.build(channel, power_dbm, split.n_symbols, device)
+    record: dict[str, Any] = {
+        "method": name,
+        "track": track,
+        "dataset_id": split.meta["dataset_id"],
+        "split": "test",
+        "power_dbm": float(power_dbm),
+        "n_frames": split.n_frames,
+        "n_symbols_per_frame": split.n_symbols,
+        "n_spans": split.n_spans,
+        "provenance": {
+            **(provenance or {}),
+            **_git(),
+            "python": sys.version.split()[0],
+            "torch": torch.__version__,
+            "platform": platform.platform(),
+            "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        },
+    }
+    return link, record
+
+
+def evaluate_full_band(
+    name: str,
+    factory: SpanFnFactory,
+    dataset_id: str,
+    power_dbm: float,
+    *,
+    channel: ChannelConfig,
+    device: str,
+    provenance: dict[str, Any] | None = None,
+    measure_time: bool = True,
+    root: Path | None = None,
+    dataset_root: Path | None = None,
+) -> dict[str, Any]:
+    """Yang 2022 Fig. 3(b): final pre-EDFA field of all carriers, before the receiver."""
+    if channel.amplifier.ase or channel.signal.n_channels != 5:
+        raise ValueError("study 3 requires five channels and ASE disabled")
+    out = _new_metrics_path("paper", name, power_dbm, root)
+    started = time.perf_counter()
+    split = load_span_split(
+        dataset_id, power_dbm, "test", root=dataset_root, arrays=("x", "tx_symbols")
+    )
+    link, record = _test_record(name, "paper", split, channel, device, provenance)
+    record.update(
+        study_id=3,
+        figure_table="図3(b)",
+        power_mw_per_channel=10.0 ** (power_dbm / 10.0),
+        n_channels=channel.signal.n_channels,
+        distance_km=link.n_spans * channel.fiber.span_length_km,
+        ase=False,
+        nmse_definition=(
+            "sum(|model - precise SSFM|^2) / sum(|precise SSFM|^2), summed over all frames, "
+            "both polarizations and all full-band samples before the final EDFA and receiver"
+        ),
+        chained_without_ase=chain_without_ase(factory, split, link, (link.n_spans,)),
+        fft_length=link.n_samples,
+        complexity=None,
+        complexity_skipped=(
+            "Study 3 omits counts: the radix-2 rule requires a power-of-two FFT length "
+            f"(this run: {link.n_samples})"
+        ),
+        transmission={},
+        transmission_skipped="DBP/CDC ΔQ and ΔSNR are outside the Fig. 3(b) field comparison",
+    )
+    if measure_time:
+        record["timing"] = timing.measure(factory, link, split.frame_seeds()[0])
+    else:
+        record["timing_skipped"] = "disabled by measure_time=False"
+    record["runtime_s"] = time.perf_counter() - started
+    _write_json(out, record, exclusive=True)
+    return record
+
+
 def evaluate_method(
     name: str,
     factory: SpanFnFactory | LinkMap,
@@ -175,33 +264,10 @@ def evaluate_method(
     else:
         split = load_span_split(dataset_id, power_dbm, "test", root=dataset_root)
     paper_channel = channel is not None
-    if channel is None:
-        channel = load_channel_config(split.meta["channel"])
-    elif channel.name != split.meta["channel"]:
-        raise ValueError("resolved channel does not match the test data")
-    if channel.config_hash() != split.meta["channel_hash"]:
-        raise ValueError("channel config changed since the dataset was generated")
-    link = ForwardLink.build(channel, power_dbm, split.n_symbols, device)
-    record: dict[str, Any] = {
-        "method": name,
-        "track": track,
-        "dataset_id": dataset_id,
-        "split": "test",
-        "power_dbm": float(power_dbm),
-        "n_frames": split.n_frames,
-        "n_symbols_per_frame": split.n_symbols,
-        "n_spans": split.n_spans,
-        "fixed_dbp": fixed_dbp(channel, power_dbm).to_dict(),
-        "complexity": count,
-        "provenance": {
-            **(provenance or {}),
-            **_git(),
-            "python": sys.version.split()[0],
-            "torch": torch.__version__,
-            "platform": platform.platform(),
-            "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        },
-    }
+    link, record = _test_record(name, track, split, channel, device, provenance)
+    channel = link.channel
+    record["fixed_dbp"] = fixed_dbp(channel, power_dbm).to_dict()
+    record["complexity"] = count
     if isinstance(factory, LinkMap):
         received = received_fields(factory, split, link)
         record["received_nmse"] = received_nmse(received, split)

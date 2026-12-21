@@ -876,6 +876,24 @@ def run_training(
             summary["wall_time_s"] = time.perf_counter() - started
             runner._write_json(path, summary)
             if evaluate:
+                if paper is not None and paper.study == 3:
+                    span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
+                    for power in cfg.powers_dbm:
+                        runner.evaluate_full_band(
+                            name,
+                            span_factory,
+                            dataset_id,
+                            power,
+                            channel=channel,
+                            device=device,
+                            root=root,
+                            dataset_root=dataset_root,
+                            measure_time=measure_time,
+                            provenance={"checkpoint": "best.pt", **summary["best"]},
+                        )
+                    summary["evaluation_status"] = "full_band_nmse"
+                    runner._write_json(path, summary)
+                    return summary
                 if paper is not None and paper.study != 13:
                     summary["evaluation_status"] = "not_implemented"
                     raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装 (F11b)")
