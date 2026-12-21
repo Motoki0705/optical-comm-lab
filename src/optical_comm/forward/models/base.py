@@ -16,6 +16,9 @@ Coordinates (both in units of the fixed scale ``s = sqrt(P̄/2)``):
   physical output is ``L(s target)`` (one linear step), computed by
   :mod:`optical_comm.forward.surrogate`.
 
+A ``kind = "link"`` window model maps launch to reception, with linear ASE
+restored externally for the direct BiLSTM and generated internally for CGAN.
+
 A *field* surrogate (``kind = "field"``, e.g. Learned SSFM) maps the whole
 normalized frame ``[2, n]`` (complex) to the target instead of windows.
 
@@ -33,7 +36,7 @@ from typing import Any, ClassVar, Literal
 import torch
 from torch import Tensor, nn
 
-Kind = Literal["window", "field"]
+Kind = Literal["window", "field", "link"]
 
 
 @dataclass(frozen=True)

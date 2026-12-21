@@ -211,3 +211,17 @@ def test_counting_frames_extend_the_waveform_test_frames(data, tmp_path):
         "n_symbols_per_frame": 2048,
     }
     assert rec["transmission"]["dbp"]["paired"]["delta_snr_db"] == pytest.approx(0.0, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "track,method", [("a/run_status.json/b", "linear"), ("physics", "run_status.json")]
+)
+def test_physics_rejects_reserved_path_before_io(tmp_path, monkeypatch, track, method):
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path))
+    with pytest.raises(ValueError, match="run_status.json"):
+        runner.main(["--dataset", "unused", "--methods", "precise", method, "--track", track])
+    with pytest.raises(ValueError, match="run_status.json"):
+        evaluate_method(
+            method, physics.linear_span, "unused", 0.0, track=track, count={}, root=tmp_path
+        )
+    assert not list(tmp_path.iterdir())

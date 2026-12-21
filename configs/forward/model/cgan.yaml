@@ -1,0 +1,17 @@
+name: cgan
+model: cgan
+config:
+  fdd: false
+  latent: 10
+  width: 288
+  discriminator_lr: 0.0005
+  l1_weight: 1.0
+windows: [201]
+changes_from_paper:
+  - "Yang 2021 Fig. 5-6 and Eqs. (4)-(5) adapted to two polarizations and 20 x 80 km."
+  - "Common fixed scale, generator schedule and batch size. Select by validation mean absolute DBP SNR difference."
+assumptions:
+  - "G and D each use three dense hidden layers of width 288 with BN and LeakyReLU(0.2), then a linear output."
+  - "One D then one G update on the same batch. D uses joint real/fake batch statistics, G sees frozen D."
+  - "Uniform D labels in [0.7,1.2] and [0,0.3]. Minimax G plus unit-weight sum of 16 absolute errors per symbol."
+  - "Independent standard normal latent per position. Fixed frame seed stream 3 for validation and test."
