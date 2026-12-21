@@ -222,6 +222,33 @@ def test_kno_paper_run(tiny_plan, tmp_path, symbols):
         paper.main(argv)
 
 
+def test_unsupported_study_stops_after_reload(tiny_plan, tmp_path, monkeypatch):
+    path, out = tiny_plan("kno")
+    plan = replace(paper.load_plan(path), study=1)
+    for power in plan.training.powers_dbm:
+        (tmp_path / "datasets" / plan.dataset_id / power_dir(power) / "test.h5").unlink()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected common evaluation")
+
+    monkeypatch.setattr(runner, "evaluate_method", forbidden)
+    with pytest.raises(NotImplementedError, match="研究1"):
+        train.run_training(
+            plan.model,
+            plan.training,
+            plan.dataset_id,
+            track="paper",
+            device="cpu",
+            evaluate=True,
+            paper=plan,
+        )
+    summary = json.loads((out / "train_summary.json").read_text())
+    assert summary["reload_check"]["matched"] and (out / "best.pt").is_file()
+    assert summary["evaluation_status"] == "not_implemented"
+    assert json.loads((out / "run_status.json").read_text())["status"] == "failed"
+    assert not list(out.rglob("metrics.json"))
+
+
 def test_kno_rejects_swapped_test_seeds_on_reuse_and_evaluation(tiny_plan, tmp_path):
     path, out = tiny_plan("kno", test_frames=2)
     plan = paper.load_plan(path)
@@ -238,6 +265,28 @@ def test_kno_rejects_swapped_test_seeds_on_reuse_and_evaluation(tiny_plan, tmp_p
     assert json.loads((out / "train_summary.json").read_text())["reload_check"]["matched"]
     assert json.loads((out / "run_status.json").read_text())["status"] == "failed"
     assert not list(out.rglob("metrics.json"))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"fiber": {"n_spans": 19}},
+        {"fiber": {"span_length_km": 81}},
+        {"amplifier": {"ase": False}},
+        {"signal": {"precompensation_fraction": 0.5}},
+    ],
+)
+def test_distance_cdc_rejects_other_conditions(overrides, monkeypatch):
+    channel = paper.load_plan("co_lstm").channel.with_overrides(overrides)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected test data access")
+
+    monkeypatch.setattr(runner, "load_span_split", forbidden)
+    with pytest.raises(ValueError, match="study 9 requires"):
+        runner.evaluate_distance_cdc(
+            "wrong", physics.precise, "unused", 0, channel=channel, count={}, device="cpu"
+        )
 
 
 def test_co_lstm_paper_run(tiny_plan, monkeypatch):
