@@ -44,6 +44,7 @@ from optical_comm.forward import complexity, physics, timing
 from optical_comm.forward.data import SpanSplit, load_span_split, power_dir
 from optical_comm.forward.evaluate import (
     GUARD_SYMBOLS,
+    cdc_by_distance,
     chain,
     chain_without_ase,
     fixed_dbp,
@@ -192,6 +193,8 @@ def evaluate_full_band(
     """Yang 2022 Fig. 3(b): final pre-EDFA field of all carriers, before the receiver."""
     if channel.amplifier.ase or channel.signal.n_channels != 5:
         raise ValueError("study 3 requires five channels and ASE disabled")
+    if channel.fiber.n_spans != 5 or channel.fiber.span_length_km != 80:
+        raise ValueError("study 3 Fig. 3(b) requires 5 spans of 80 km")
     out = _new_metrics_path("paper", name, power_dbm, root)
     started = time.perf_counter()
     split = load_span_split(
@@ -218,6 +221,69 @@ def evaluate_full_band(
         ),
         transmission={},
         transmission_skipped="DBP/CDC ΔQ and ΔSNR are outside the Fig. 3(b) field comparison",
+    )
+    if measure_time:
+        record["timing"] = timing.measure(factory, link, split.frame_seeds()[0])
+    else:
+        record["timing_skipped"] = "disabled by measure_time=False"
+    record["runtime_s"] = time.perf_counter() - started
+    _write_json(out, record, exclusive=True)
+    return record
+
+
+def evaluate_distance_cdc(
+    name: str,
+    factory: SpanFnFactory,
+    dataset_id: str,
+    power_dbm: float,
+    *,
+    channel: ChannelConfig,
+    count: dict[str, Any],
+    device: str,
+    provenance: dict[str, Any] | None = None,
+    measure_time: bool = True,
+    root: Path | None = None,
+    dataset_root: Path | None = None,
+) -> dict[str, Any]:
+    """Zheng 2024: compare post-CDC constellation SNR and separate noiseless field NMSE."""
+    spans = (10, 20)
+    if (
+        channel.fiber.n_spans != spans[-1]
+        or channel.fiber.span_length_km != 80
+        or not channel.amplifier.ase
+        or channel.signal.precompensation_fraction != 0
+    ):
+        raise ValueError("study 9 requires 20 spans of 80 km, ASE and no pre-compensation")
+    out = _new_metrics_path("paper", name, power_dbm, root)
+    started = time.perf_counter()
+    split = load_span_split(
+        dataset_id, power_dbm, "test", root=dataset_root, arrays=("x", "tx_symbols")
+    )
+    link, record = _test_record(name, "paper", split, channel, device, provenance)
+    record.update(
+        study_id=9,
+        ase=True,
+        reported_values={
+            "delta_snr_db": {
+                "source": "R",
+                "figure_table": "§5.1.2",
+                "metric": "SNR差",
+                "relation": "<",
+                "value": 0.5,
+                "unit": "dB",
+            },
+            "chained_without_ase": {
+                "source": "原報",
+                "figure_table": "図4",
+                "metric": "NMSE",
+                "ase": False,
+                "csv_row": None,
+            },
+        },
+        complexity=count,
+        transmission={"cdc": cdc_by_distance(factory, split, link, spans)},
+        dbp_skipped="Post-DBP ΔQ is outside the study 9 constellation SNR comparison",
+        chained_without_ase=chain_without_ase(factory, split, link, spans),
     )
     if measure_time:
         record["timing"] = timing.measure(factory, link, split.frame_seeds()[0])

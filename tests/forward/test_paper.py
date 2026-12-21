@@ -6,12 +6,14 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 import yaml
 
 from optical_comm.data.storage import load_config_mapping
-from optical_comm.forward import paper, physics, runner, train
+from optical_comm.dsp import chain as dsp
+from optical_comm.forward import evaluate, paper, physics, runner, train
 from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import ForwardLink, reference_steps
@@ -137,6 +139,9 @@ def tiny_plan(tmp_path, monkeypatch):
             # Retain 5 × 80 km and all carriers, with a short frame and coarse SSFM grid.
             channel["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
             channel["ssfm"].update(max_step_km=80.0, max_nonlinear_phase_deg=5.0)
+        elif name == "co_lstm":
+            # Keep both CDC lengths and all amplifier indices in the CPU tests.
+            channel["ssfm"].update(max_step_km=80.0, max_nonlinear_phase_deg=5.0)
         else:
             channel.setdefault("fiber", {}).update(n_spans=2, span_length_km=1.0)
             channel["ssfm"].update(max_step_km=1.0, max_nonlinear_phase_deg=5.0)
@@ -235,23 +240,164 @@ def test_kno_rejects_swapped_test_seeds_on_reuse_and_evaluation(tiny_plan, tmp_p
     assert not list(out.rglob("metrics.json"))
 
 
-def test_pending_co_lstm_evaluation(tiny_plan, tmp_path):
-    path, out = tiny_plan("co_lstm")
-    plan = paper.load_plan(path)
-    # Even missing test data must not interfere with candidate selection or best reload.
-    for file in (tmp_path / "datasets" / plan.dataset_id).glob("*/test.h5"):
-        file.unlink()
-    with pytest.raises(NotImplementedError, match="研究固有評価は未実装"):
-        paper.main(["--plan", str(path), "train", "--device", "cpu"])
-    status = json.loads((out / "run_status.json").read_text())
+def test_co_lstm_paper_run(tiny_plan, monkeypatch):
+    path, out = tiny_plan("co_lstm", 4096)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected DBP or common evaluation")
+
+    monkeypatch.setattr(runner, "evaluate_method", forbidden)
+    monkeypatch.setattr(evaluate, "fixed_dbp", forbidden)
+    paper.main(["--plan", str(path), "train", "--device", "cpu"])
+    assert json.loads((out / "run_status.json").read_text())["status"] == "complete"
     summary = json.loads((out / "train_summary.json").read_text())
-    assert status["status"] == "failed" and "研究固有評価は未実装" in status["error"]
     assert summary["best"]["config"]["fdd"] is True
-    assert summary["evaluation_status"] == "not_implemented"
+    assert summary["evaluation_status"] == "distance_cdc_snr"
     assert summary["reload_check"]["matched"] and (out / "best.pt").is_file()
+    assert summary["train_positions"] == 2 * 20 * 1024
+    assert summary["epochs"] == 2 * 128 / (2 * 20 * 1024)
+    rec = json.loads((out / power_dir(0.0) / "metrics.json").read_text())
+    assert rec["study_id"] == 9 and rec["split"] == "test" and rec["ase"]
+    assert rec["provenance"]["validation"] == summary["reload_check"]["validation"]
+    assert rec["complexity"]["total"] > 0 and rec["timing"]["n_spans"] == 20
+    assert "DBP" in rec["dbp_skipped"] and "dbp" not in rec["transmission"]
+    with (PAPER.parents[2] / "docs/forward/reported_values.csv").open() as stream:
+        (reported,) = [
+            row
+            for row in csv.DictReader(stream)
+            if row["study_id"] == "9" and row["metric"] == "SNR差"
+        ]
+    snr = rec["reported_values"]["delta_snr_db"]
+    assert snr["value"] == float(reported["value"])
+    for key in ("figure_table", "source", "metric", "unit", "relation"):
+        assert snr[key] == reported[key]
+    assert rec["reported_values"]["chained_without_ase"]["figure_table"] == "図4"
+    for k, quiet, cdc in zip(
+        (10, 20), rec["chained_without_ase"], rec["transmission"]["cdc"], strict=True
+    ):
+        assert quiet["span"] == cdc["span"] == k and math.isfinite(quiet["nmse"])
+        assert cdc["distance_km"] == 80 * k and cdc["guard_symbols"] == 1024
+        assert set(cdc["polarizations"]) == {"X", "Y"}
+        for row in cdc["polarizations"].values():
+            assert row["delta_snr_db"] == row["model"]["snr_db"] - row["reference"]["snr_db"]
+
+
+def test_co_lstm_missing_test_fails_only_after_reload(tiny_plan, tmp_path):
+    path, out = tiny_plan("co_lstm", 4096)
+    plan = paper.load_plan(path)
+    (tmp_path / "datasets" / plan.dataset_id / power_dir(0.0) / "test.h5").unlink()
+    with pytest.raises(FileNotFoundError):
+        paper.main(["--plan", str(path), "train", "--device", "cpu"])
+    assert json.loads((out / "train_summary.json").read_text())["reload_check"]["matched"]
+    assert json.loads((out / "run_status.json").read_text())["status"] == "failed"
     assert not list(out.rglob("metrics.json"))
-    assert summary["train_positions"] == 2 * 2 * 1024
-    assert summary["epochs"] == 2 * 128 / (2 * 2 * 1024)
+
+
+def invert_first(link):
+    def span(field, index):
+        y = link.reference_span(field, index)
+        return -y if index == 0 else y
+
+    return span
+
+
+@pytest.mark.parametrize("factory", [physics.precise, invert_first])
+def test_distance_fields_and_ase(tiny_plan, monkeypatch, factory):
+    path, _ = tiny_plan("co_lstm", 4096)
+    plan = paper.load_plan(path)
+    split = runner.load_span_split(plan.dataset_id, 0.0, "test")
+    link = ForwardLink.build(plan.channel, 0.0, split.n_symbols, "cpu")
+    (seed,) = split.frame_seeds()
+    x = link.propagator.to_tensor(split.x[0, 0].astype(np.complex128))
+    spans = (10, 20)
+    expected = []
+    for k in spans:
+        channel = plan.channel.with_overrides({"fiber": {"n_spans": k}})
+        independent = ForwardLink.build(channel, 0.0, split.n_symbols, "cpu")
+        expected.append(independent.propagate(x, seed))
+        expected.append(independent.propagate(x, seed, factory(independent)))
+    noise = [link.ase(seed, k) for k in range(20)]
+    draws: list[int] = []
+    fields: list[int] = []
+    ase, receive = ForwardLink.ase, ForwardLink.receive
+
+    def check_ase(self, frame_seed, amplifier):
+        draw = ase(self, frame_seed, amplifier)
+        draws.append(amplifier)
+        assert torch.equal(draw, noise[amplifier])
+        return draw
+
+    def check_field(self, field):
+        np.testing.assert_array_equal(field, expected[len(fields)].numpy())
+        fields.append(self.n_spans)
+        return receive(self, field)
+
+    monkeypatch.setattr(ForwardLink, "ase", check_ase)
+    monkeypatch.setattr(ForwardLink, "receive", check_field)
+    rows = evaluate.cdc_by_distance(factory, split, link, spans)
+    assert draws == list(range(10)) * 2 + list(range(10, 20)) * 2
+    assert fields == [10, 10, 20, 20]
+    for row in rows:
+        for pol in row["polarizations"].values():
+            if factory is physics.precise:
+                assert pol["reference"] == pol["model"]
+                assert pol["delta_snr_db"] == 0
+            else:
+                assert pol["reference"] != pol["model"]
+
+
+def test_linear_cdc_recovers_both_distances(tiny_plan, monkeypatch):
+    path, _ = tiny_plan("co_lstm", 4096)
+    plan = paper.load_plan(path)
+    split = runner.load_span_split(plan.dataset_id, 0.0, "test")
+    channel = plan.channel.with_overrides(
+        {"fiber": {"gamma_per_w_km": 0.0}, "amplifier": {"ase": False}}
+    )
+    link = ForwardLink.build(channel, 0.0, split.n_symbols, "cpu")
+    lengths = []
+    compensate = dsp.compensate_dispersion
+
+    def observe(field, rate, length, *args):
+        lengths.append(length)
+        return compensate(field, rate, length, *args)
+
+    monkeypatch.setattr(dsp, "compensate_dispersion", observe)
+    rows = evaluate.cdc_by_distance(physics.precise, split, link, (10, 20))
+    assert lengths == [800_000, 800_000, 1_600_000, 1_600_000]
+    for row in rows:
+        for pol in row["polarizations"].values():
+            for system in ("reference", "model"):
+                assert pol[system]["sum_sq_error"] < 1e-12 * pol[system]["sum_sq_signal"]
+
+
+def test_polarization_snr_pools_energies_after_guard_removal():
+    tx = np.full((2, 2, 2050), 100.0, dtype=np.complex128)
+    tx[0, :, 1024:-1024] = 1
+    tx[1, :, 1024:-1024] = 3j
+    ref = tx + 1
+    model = ref.copy()
+    model[1, 0, 1024:-1024] += 2j
+    model[:, :, :1024] = model[:, :, -1024:] = -100
+    rows = evaluate.polarization_snr(tx, ref, model)
+    # Two retained positions per frame. Signal = 2(1+9), error = 2(1+5) for X.
+    assert rows["X"]["model"]["sum_sq_signal"] == 20
+    assert rows["X"]["model"]["sum_sq_error"] == pytest.approx(12)
+    assert rows["X"]["model"]["snr_db"] == pytest.approx(10 * math.log10(20 / 12))
+    assert rows["X"]["delta_snr_db"] == pytest.approx(10 * math.log10(4 / 12))
+    assert rows["Y"]["reference"] == rows["Y"]["model"] == rows["X"]["reference"]
+    assert rows["Y"]["delta_snr_db"] == 0
+    for a, b in ((tx, tx), (tx, ref), (ref, tx)):
+        for pol in evaluate.polarization_snr(tx, a, b).values():
+            assert pol["delta_snr_db"] is None
+
+
+@pytest.mark.parametrize("overrides", [{"n_spans": 4}, {"span_length_km": 81}])
+def test_full_band_rejects_other_distances(overrides):
+    channel = paper.load_plan("fdd_bilstm").channel.with_overrides({"fiber": overrides})
+    with pytest.raises(ValueError, match="5 spans of 80 km"):
+        runner.evaluate_full_band(
+            "wrong", physics.precise, "unused", 0, channel=channel, device="cpu"
+        )
 
 
 def test_fdd_full_band_run(tiny_plan, monkeypatch):
@@ -328,6 +474,9 @@ def test_full_band_reference_and_outer_carrier_error(tiny_plan, monkeypatch):
         return end
 
     assert evaluate("precise", physics.precise)["nmse"] == 0.0
+
+    # Both polarizations keep the initial sign reversal throughout noiseless Manakov propagation.
+    assert evaluate("invert_first", invert_first)["nmse"] == pytest.approx(4.0, rel=1e-12)
     calls = []
     amplitude = 0.001
 

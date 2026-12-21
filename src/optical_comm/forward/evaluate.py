@@ -210,6 +210,65 @@ def recovered_symbols(
     raise ValueError(f"unknown receiver {receiver!r}")
 
 
+def polarization_snr(
+    tx: np.ndarray, reference: np.ndarray, model: np.ndarray, guard: int = GUARD_SYMBOLS
+) -> dict[str, Any]:
+    """Pool [frame, polarization, symbol] energies before taking any logarithms."""
+    window = eval_positions(tx.shape[-1], guard)
+    target = tx[:, :, window].astype(np.complex128)
+    signal = np.sum(np.abs(target) ** 2, axis=(0, 2))
+    results: dict[str, Any] = {"X": {}, "Y": {}}
+    for system, recovered in (("reference", reference), ("model", model)):
+        error = np.sum(np.abs(recovered[:, :, window] - target) ** 2, axis=(0, 2))
+        for pol, row in enumerate(results.values()):
+            row[system] = {
+                "sum_sq_signal": float(signal[pol]),
+                "sum_sq_error": float(error[pol]),
+                "snr_db": float(10 * np.log10(signal[pol] / error[pol]))
+                if error[pol] > 0 and signal[pol] > 0
+                else None,
+            }
+    for row in results.values():
+        ref_db, model_db = row["reference"]["snr_db"], row["model"]["snr_db"]
+        row["delta_snr_db"] = (
+            model_db - ref_db if ref_db is not None and model_db is not None else None
+        )
+    return results
+
+
+@torch.no_grad()
+def cdc_by_distance(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, spans: Sequence[int]
+) -> list[dict[str, Any]]:
+    """Continue both post-EDFA fields at each checkpoint. CDC sees only the distance so far."""
+    span_fn = factory(link)
+    receivers = {
+        k: replace(link, channel=link.channel.with_overrides({"fiber": {"n_spans": k}}))
+        for k in spans
+    }
+    reference = {k: np.empty_like(split.tx_symbols) for k in spans}
+    model = {k: np.empty_like(split.tx_symbols) for k in spans}
+    for frame, seed in enumerate(split.frame_seeds()):
+        tx = split.tx_symbols[frame]
+        x_ref = x_model = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
+        first = 0
+        for k, rx in receivers.items():
+            x_ref = link.propagate(x_ref, seed, n_spans=k - first, first_span=first)
+            x_model = link.propagate(x_model, seed, span_fn, n_spans=k - first, first_span=first)
+            first = k
+            reference[k][frame] = recovered_symbols(x_ref.cpu().numpy(), tx, rx, "cdc")
+            model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
+    return [
+        {
+            "span": k,
+            "distance_km": rx.channel.link_length / 1000,
+            "guard_symbols": GUARD_SYMBOLS,
+            "polarizations": polarization_snr(split.tx_symbols, reference[k], model[k]),
+        }
+        for k, rx in receivers.items()
+    ]
+
+
 def symbol_metrics(
     symbols: Sequence[np.ndarray], split: SpanSplit, guard: int = GUARD_SYMBOLS
 ) -> dict[str, Any]:
