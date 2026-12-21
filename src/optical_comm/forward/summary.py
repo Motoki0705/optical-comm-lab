@@ -69,7 +69,9 @@ def _training(path: Path) -> tuple[Record, Record]:
     _check(status["status"] == "complete", f"run_status={status['status']}")
     s = _read(path / "train_summary.json")
     _check(s["run"] == s["model"]["name"] == path.name == status["run"], "run/model")
-    _check(s["training"] == asdict(train.load_training_config()), "training config/seed")
+    # TrainingConfig accepts tuples, which the run JSON stores as lists.
+    expected = json.loads(json.dumps(asdict(train.load_training_config())))
+    _check(s["training"] == expected, "training config/seed")
     _check(s["model"]["model"] == train.load_model_spec(path.name).model, "model architecture")
     _check(s["exception"] is None, f"training exception {s['exception']}")
     _check(s["reload_check"]["matched"] is True, "reload_check failed")

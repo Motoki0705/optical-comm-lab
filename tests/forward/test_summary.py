@@ -1,13 +1,14 @@
-"""Synthetic common runs, including independent physics jobs and one shared validation choice."""
+"""Common-track aggregation with synthetic metrics and real CPU training records."""
 
 import csv
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import pytest
+import torch
 
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
-from optical_comm.forward import summary, train
+from optical_comm.forward import data, summary, train
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.evaluate import fixed_dbp, paired_difference
 from optical_comm.simulation.config import load_channel_config
@@ -315,3 +316,79 @@ def test_drawn_points(common):
         refs = [line for line in ax.lines if line.get_gid().startswith("ref-")]
         assert [line.get_xdata()[0] for line in refs] == [3, 6, 9]
         assert len(ax.lines) == 18
+
+
+@pytest.fixture(scope="module")
+def tiny_teachers(tmp_path_factory):
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        root = tmp_path_factory.mktemp("summary-teachers")
+        dataset = data.load_forward_dataset_config("tiny")
+        dataset_id = data.generate(dataset, root=root, device="cpu", log=lambda _: None)
+        yield root, dataset_id, dataset.splits["train"].powers_dbm
+    finally:
+        torch.set_num_threads(previous)
+
+
+@pytest.mark.parametrize("name", ["fdd_bilstm", "direct_bilstm", "pino"])
+def test_training_reads_real_cpu_run(tiny_teachers, tmp_path, monkeypatch, name):
+    root, dataset_id, powers = tiny_teachers
+    cfg = replace(
+        train.load_training_config(),
+        powers_dbm=powers,
+        scale_powers_mw=(1.0, 2.5),
+        learning_rates=(0.001, 0.003),
+        batch_positions=256,
+        candidate_updates=1,
+        max_updates=2,
+        validation_interval=1,
+    )
+    spec = train.load_model_spec(name)
+    if name == "pino":
+        spec = replace(spec, config=dict(spec.config, width=8, layers=1, basis=4, points=4))
+    else:
+        spec = replace(spec, windows=(5, 9), config=dict(spec.config, hidden=4, layers=1))
+    result = train.run_training(
+        spec, cfg, dataset_id, device="cpu", root=tmp_path, dataset_root=root
+    )
+    path = tmp_path / "common" / name
+    saved = json.loads((path / "train_summary.json").read_text())
+    assert isinstance(result["training"]["learning_rates"], tuple)
+    assert saved["training"]["learning_rates"] == list(cfg.learning_rates)
+    assert saved["selected"] == result["selected"]
+    assert saved["best"] == result["best"]
+
+    # Keep the files intact. Adapt only the production environment checks on read.
+    read = summary._read
+
+    def read_as_common(file):
+        record = read(file)
+        if file.name == "train_summary.json":
+            assert record["device"] == "cpu"
+            assert isinstance(record["git_dirty_src"], bool)
+            record.update(device="cuda", git_dirty_src=False)
+        return record
+
+    monkeypatch.setattr(summary, "_read", read_as_common)
+    monkeypatch.setattr(summary, "WAVE", dataset_id)
+    monkeypatch.setattr(train, "load_training_config", lambda: cfg)
+    record, meta = summary._training(path)
+    chosen = min(saved["candidates"], key=lambda c: c["validation"]["score"])
+    assert record["selected"] == chosen
+    assert record["best"]["validation"] == saved["reload_check"]["validation"]
+    metric = "received_nmse" if name == "direct_bilstm" else "nmse"
+    assert set(chosen["validation"][metric]) == set(map(str, cfg.powers_dbm))
+    assert meta["learning_rate"] == chosen["learning_rate"]
+    if name == "pino":
+        assert meta["selected_pad"] == chosen["config"]["pad"]
+        assert meta["selected_window"] is None
+    else:
+        assert meta["selected_window"] == 2 * chosen["config"]["half_window"] + 1
+    assert meta["updates"] == cfg.max_updates and meta["stop_reason"] == "max_updates"
+    assert meta["main_wall_time_s"] == saved["main_wall_time_s"]
+    assert meta["train_gpu_s"] is None
+
+    monkeypatch.setattr(train, "load_training_config", lambda: replace(cfg, seed=cfg.seed + 1))
+    with pytest.raises(ValueError, match="training config/seed"):
+        summary._training(path)
