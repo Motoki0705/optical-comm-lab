@@ -197,7 +197,7 @@ def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatc
     model_path.write_text(json.dumps(asdict(spec)))
     training_path.write_text(json.dumps(asdict(TINY)))
     monkeypatch.setenv("NLC_DATASET_ROOT", str(root))
-    monkeypatch.setattr(train.runner, "outputs_root", lambda: tmp_path)
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path))
     train.main(
         [
             "--config",
@@ -216,7 +216,7 @@ def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatc
             "--no-timing",
         ]
     )
-    out = tmp_path / "common" / spec.name
+    out = tmp_path / "forward" / "common" / spec.name
     summary = json.loads((out / "train_summary.json").read_text())
     assert summary["reload_check"]["matched"]
     for power in POWERS:

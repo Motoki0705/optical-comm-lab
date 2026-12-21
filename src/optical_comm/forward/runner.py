@@ -32,6 +32,7 @@ import numpy as np
 import torch
 
 from optical_comm.data.storage import repo_root
+from optical_comm.experiments.spec import outputs_root as shared_outputs_root
 from optical_comm.forward import complexity, physics, timing
 from optical_comm.forward.data import SpanSplit, load_span_split, power_dir
 from optical_comm.forward.evaluate import (
@@ -56,7 +57,7 @@ QUIET_SPANS = (1, 5, 10, 20)
 
 
 def outputs_root() -> Path:
-    return repo_root() / "outputs" / "forward"
+    return shared_outputs_root() / "forward"
 
 
 def _git() -> dict[str, Any]:
