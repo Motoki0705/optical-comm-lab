@@ -1,0 +1,29 @@
+# Yi 2025, Tables I, II, IV and V. The 0.1 km comparator is our teacher assumption.
+study: 13
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal: {symbol_rate_gbaud: 28.0}
+    fiber: {dispersion_ps_per_nm_km: 16.0, gamma_per_w_km: 1.32}
+    ssfm: {max_step_km: 0.1}
+dataset:
+  name: fwd_paper_kno
+  channel: paper_kno
+  root_seed: 780013
+  splits:
+    train: {frames: 4, symbols: 16384, powers_dbm: [-3.0, 0.0, 3.0, 6.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: [-3.0, 0.0, 3.0, 6.0]}
+    test:  {frames: 2, symbols: 16384, powers_dbm: [-3.0, 0.0, 3.0, 6.0]}
+model:
+  name: kno
+  model: kno
+  config: {fdd: false, layers: 4, width: 32, block: 512, pad: 64}
+  changes_from_paper: ["Omit dispersion slope. Use the common kernel, MSE and Adam schedule."]
+  assumptions: ["One channel at 4 sps, shared span weights and four training powers."]
+training:
+  base: common
+  overrides:
+    powers_dbm: [-3.0, 0.0, 3.0, 6.0]
+    scale_powers_mw: [0.5, 1.0, 2.0, 4.0]
+training_spans: all

@@ -1,0 +1,29 @@
+# Zheng 2024, Table 1 and Fig. 6. Proposal only, see docs/forward/paper.md.
+study: 9
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal: {sps_sim: 8}
+    ssfm: {max_step_km: 0.1}
+dataset:
+  name: fwd_paper_co_lstm
+  channel: paper_co_lstm
+  root_seed: 780009
+  splits:
+    train: {frames: 4, symbols: 16384, powers_dbm: [0.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: [0.0]}
+    test:  {frames: 2, symbols: 16384, powers_dbm: [0.0]}
+model:
+  name: co_lstm
+  model: co_lstm
+  config: {fdd: true, layers: 2, hidden: 80, block: 512}
+  windows: [5, 13]
+  changes_from_paper: ["16384 symbols per frame instead of the reported input length 13000."]
+  assumptions: ["Shared span weights, common ASE injection, width and inference reset interval."]
+training:
+  base: common
+  overrides:
+    powers_dbm: [0.0]
+    scale_powers_mw: [1.0]
+training_spans: all
