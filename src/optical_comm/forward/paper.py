@@ -33,6 +33,10 @@ class PaperPlan:
     source: dict[str, Any]
 
     @property
+    def supports_evaluation(self) -> bool:
+        return self.study in STUDIES
+
+    @property
     def dataset_id(self) -> str:
         return data.dataset_id_for(self.dataset, self.channel)
 
