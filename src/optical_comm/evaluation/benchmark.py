@@ -22,6 +22,7 @@ import torch
 from optical_comm.data.windowing import method_name
 from optical_comm.models.base import Equalizer
 
+_DEFAULT_BATCH_POSITIONS = 4096
 _DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16}
 
 PROTOCOL = (
@@ -45,12 +46,16 @@ def measure(
     model: Equalizer,
     device: torch.device | str,
     precision: str = "fp32",
-    batch_positions: int = 4096,
+    batch_positions: int = _DEFAULT_BATCH_POSITIONS,
     warmup: int = 20,
     iters: int = 100,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Latency per batch, throughput and peak memory, with the measurement setting."""
+    """Latency per batch, throughput and peak memory, with the measurement setting.
+
+    Round the default target up to whole windows (e.g. 21 × 196 for OFDM).
+    Report and use the actual position count. Custom sizes must fit exactly.
+    """
     device = torch.device(device)
     if precision not in ("fp32", *_DTYPES):
         raise ValueError(f"precision must be fp32, bf16 or fp16, got {precision!r}")
@@ -59,8 +64,12 @@ def measure(
     if iters < 1 or warmup < 0:
         raise ValueError("need iters >= 1 and warmup >= 0")
     spec = model.context_spec()
-    if batch_positions % spec.out:
-        raise ValueError(f"batch_positions={batch_positions} must be a multiple of out={spec.out}")
+    if remainder := batch_positions % spec.out:
+        if batch_positions != _DEFAULT_BATCH_POSITIONS:
+            raise ValueError(
+                f"batch_positions={batch_positions} must be a multiple of out={spec.out}"
+            )
+        batch_positions += spec.out - remainder
     windows = batch_positions // spec.out
     generator = torch.Generator().manual_seed(seed)
     x = torch.randn(windows, spec.length, 4, generator=generator).to(device)

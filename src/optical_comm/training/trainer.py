@@ -225,11 +225,11 @@ class Trainer:
             device=self.device,
             pad_mode=cfg.pad_mode,
         )
-        steps_per_epoch = math.ceil(int(train_split.eval_mask.sum()) / cfg.batch_positions)
+        self.steps_per_epoch = math.ceil(self.batches.n_positions / cfg.batch_positions)
         self.schedule = WarmupCosine(
             cfg.lr,
-            round(cfg.warmup_epochs * steps_per_epoch),
-            steps_per_epoch * cfg.schedule_epochs,
+            round(cfg.warmup_epochs * self.steps_per_epoch),
+            self.steps_per_epoch * cfg.schedule_epochs,
             cfg.min_lr_ratio,
         )
         self.gmi_loss = (
@@ -318,6 +318,11 @@ class Trainer:
         for key in ("model_name", "model_config", "dataset_id", "power_dbm", "training_config"):
             if state[key] != expected[key]:
                 raise ValueError(f"cannot resume {self.run_dir}: {key} differs from last.pt")
+        if state["step"] != state["epoch"] * self.steps_per_epoch:
+            raise ValueError(
+                f"cannot resume {self.run_dir}: last.pt has {state['step']} steps in "
+                f"{state['epoch']} epochs, expected {self.steps_per_epoch} steps per epoch"
+            )
         self.model.load_state_dict(state["model_state"])
         self.optimizer.load_state_dict(state["optimizer_state"])
         self.epoch, self.step = int(state["epoch"]), int(state["step"])
@@ -349,7 +354,7 @@ class Trainer:
         positions = steps = 0
         clip = self.cfg.grad_clip if self.cfg.grad_clip is not None else math.inf
         lr = self.schedule.lr_at(self.step)
-        for windows, targets in self.batches.epoch():
+        for windows, targets in self.batches.epoch(expected_steps=self.steps_per_epoch):
             lr = self.schedule.lr_at(self.step)
             for group in self.optimizer.param_groups:
                 group["lr"] = lr
