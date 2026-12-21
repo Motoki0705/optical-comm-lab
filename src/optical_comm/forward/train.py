@@ -15,6 +15,7 @@ import time
 import traceback
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -876,10 +877,18 @@ def run_training(
             summary["wall_time_s"] = time.perf_counter() - started
             runner._write_json(path, summary)
             if evaluate:
-                if paper is not None and paper.study == 3:
+                test_symbols = manifest["config"]["splits"]["test"]["symbols"]
+                if paper is not None and paper.study in (3, 9):
                     span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
+                    if paper.study == 3:
+                        evaluate_power = runner.evaluate_full_band
+                        status = "full_band_nmse"
+                    else:
+                        count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
+                        evaluate_power = partial(runner.evaluate_distance_cdc, count=count)
+                        status = "distance_cdc_snr"
                     for power in cfg.powers_dbm:
-                        runner.evaluate_full_band(
+                        evaluate_power(
                             name,
                             span_factory,
                             dataset_id,
@@ -891,13 +900,9 @@ def run_training(
                             measure_time=measure_time,
                             provenance={"checkpoint": "best.pt", **summary["best"]},
                         )
-                    summary["evaluation_status"] = "full_band_nmse"
+                    summary["evaluation_status"] = status
                     runner._write_json(path, summary)
                     return summary
-                if paper is not None and paper.study != 13:
-                    summary["evaluation_status"] = "not_implemented"
-                    raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装 (F11b)")
-                test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
                 factory = (
                     LinkMap(model, cfg.scale, cfg.batch_positions)

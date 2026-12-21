@@ -108,27 +108,29 @@ export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$
 
 - `kno` は best の validation 一致後、独立 test で電力別の `metrics.json` に1段・累積 NMSE と乗算数を記録します。専用の Q データは使わず、同じ paper test の両端各1024シンボルを除いて固定 DBP・CDC 後の ΔQ と ΔSNR を測ります。評価位置が残らない場合は受信評価を省き理由を記録します。ゼロ誤り等で ΔQ を決められない場合は状態を記録します。
 - `fdd_bilstm`（研究3）は下記の全帯域 NMSE を5電力で保存します。評価完了時に `train_summary.json` の `evaluation_status` は `full_band_nmse`、`run_status.json` は `complete` になります。
-- `co_lstm`（研究9）は best の照合後に「研究固有評価は未実装」として非ゼロ終了します。`run_status.json` は `failed`、`train_summary.json` の `evaluation_status` は `not_implemented` です。test を読み込まず、計数・評価結果を出しません。
+- `co_lstm`（研究9）は best の validation 一致後、独立 test で下記の距離別・偏波別評価を行います。完了時に `train_summary.json` の `evaluation_status` は `distance_cdc_snr`、`run_status.json` の `status` は `complete` になります。
 
 ### 研究3の全帯域評価と事前検証（F11b、実装済み）
 
-paper の研究3だけ、best の再読込と validation 一致を確認してから、`chain_count` を呼ぶ前に `runner.evaluate_full_band` へ分岐します。独立 test の各フレームで同じ送信場から精密 SSFM とモデルを独立に伝搬します。5波・ASE なしの設定を確認し、`evaluate.chain_without_ase` に終端の段数だけを渡します。図3(b) の設定では 80 km × 5 段で止めます。
+paper の研究3だけ、best の再読込と validation 一致を確認してから、`chain_count` を呼ぶ前に `runner.evaluate_full_band` へ分岐します。独立 test の各フレームで同じ送信場から精密 SSFM とモデルを独立に伝搬します。5波・ASE なしの設定を確認し、`evaluate.chain_without_ase` に終端の段数だけを渡します。図3(b) の条件を識別するため、スパン長が 80 km、段数が 5 の両方を満たす場合だけ評価し、それ以外は拒否します。
 
 各電力の `metrics.json` で `chained_without_ase` の第5段（400 km）の `nmse` を読みます。第5段の EDFA 直前で、両偏波・全帯域の全サンプル・全フレームについて誤差エネルギー Σ|モデル場 − 精密 SSFM 場|² と基準エネルギー Σ|精密 SSFM 場|² を別々に合計し、前者を後者で割ります。増幅後も比は同じです。分子と分母は `sum_sq_error` と `sum_sq_signal`、定義は `nmse_definition` に残します。
 
 - [原報値CSV](reported_values.csv) との対応には `study_id` が 3、`figure_table` が「図3(b)」の行で、`condition` の電力と `power_mw_per_channel`（0.1／0.25／0.5／1／2 mW/ch）を照合します。5波合計の学習用尺度とは区別します。
 - 実際の FFT 長は 8192 × 10 ＝ 81920（5 × 2¹⁴）点で、共通の基数2の計数規則では数えられません。`complexity` は欠測（null）とし、理由を `complexity_skipped` に残します。FFT 長の丸めや時間外挿による計数は行いません。
 - 図3(b) の比較点は受信器前なので、DBP・CDC 後の ΔQ・ΔSNR を計算せず `transmission_skipped` に理由を残します。モデルの計時には既存の `timing.measure` を使い、無効にした場合は `timing_skipped` に記録します。
-- [CPU テスト](../../tests/forward/test_paper.py) では 10240 点の短い合成フレームと粗い SSFM 刻みで、計数・受信処理の迂回、5段での終了、5電力の保存を確認します。精密 SSFM 同士で NMSE が0になることと、エネルギーの異なる2フレームで片偏波の隣接波だけに加えた誤差が手計算に一致することを検査します。本条件での学習と精度判定は未実施です。
+- [CPU テスト](../../tests/forward/test_paper.py) では 10240 点の短い合成フレームと粗い SSFM 刻みで、計数・受信処理の迂回、5段での終了、5電力の保存を確認します。精密 SSFM 同士で NMSE が0になることと、エネルギーの異なる2フレームで片偏波の隣接波だけに加えた誤差が手計算に一致することを検査します。さらに第1段だけ両偏波の符号を反転し、第2段以降を精密 SSFM で伝搬すると、反転が終端まで残り NMSE が 4 になることを確認します。本条件での学習と精度判定は未実施です。
 
-### 研究9の距離別・偏波別評価と事前検証（後続PR）
+### 研究9の距離別・偏波別評価と事前検証（F11c、実装済み）
 
-共通評価の `runner.py` が受信処理へ渡すASEありの場は最終段だけです。`evaluate.symbol_metrics`（216–242行）は両偏波を合算し、`dsp/chain.py:132–146` のCDCは設定の全距離を使います。順方向側に次の処理を追加すれば共有DSPの変更は不要です。
+paper の研究9では `runner.evaluate_distance_cdc` が 80 km × 20 段、ASE あり、送信側の事前分散補償なしを確認します。計数は 16384 × 8 ＝ 131072 点の FFT に既存の `chain_count` を使い、20 段分を `complexity` に残します。DBP 後の ΔQ は原報の星座 SNR の比較対象外なので計算せず、理由を `dbp_skipped` に記録します。
 
-1. フレームごとに同一の送信場から精密SSFMとCo-LSTMを独立に連鎖させます。`ForwardLink.propagate` を各系で10段ずつ2回呼び、最初の戻り値を保存してそのまま後半へ渡します。フレームseedは共通、`first_span` は0→10とし、増幅器番号と偏波ごとのASEを両系で一致させます。10・20段の**EDFA後**の場をそれぞれ参照・モデルの対にします。無ASE累積NMSEは別に測ります。
-2. 各場に `link.receive` を適用します。受信処理用に `channel.with_overrides({"fiber": {"n_spans": k}})` で k=10,20 の設定を作り、同じ距離の両系に同じ設定で `common_dsp` を1回ずつ適用します。送信側の事前分散補償は0なので、CDC長は各800、1600 kmです。途中場への1600 km補償や二重補償を防ぎます。
-3. 各フレームの両端1024シンボルを除き、距離・偏波X/Y・系ごとに送信信号エネルギーと復元誤差エネルギーを全フレームで別々に加算します。SNRは10 log₁₀(信号和/誤差和) [dB] とし、2距離×2偏波で参照値・モデル値・差（モデル−参照）を残します。誤差和0では有限の差を報告しません。
-4. **実行前の検証**　合成入力で10段の参照場を独立の800 km伝搬、20段の参照場を分割なしの1600 km伝搬と照合します。全段のASE一致と後半の番号継続、精密SSFM同士の差0、各距離のCDC長と線形伝搬時の復元を検査します。片偏波だけに既知誤差を加えた集計で他偏波の値が変わらず、ガード除外とフレーム間のエネルギー集計が手計算に一致することを確認します。
+1. `evaluate.cdc_by_distance` はフレームごとに同じ送信場から精密 SSFM と Co-LSTM を独立に伝搬します。`ForwardLink.propagate` を各系で 10 段ずつ 2 回呼び、10 段目の EDFA 後の場をそのまま各系の後半へ渡します。フレーム seed は共通、`first_span` は 0 → 10 とし、全増幅器で偏波ごとの ASE を両系で一致させます。
+2. 10・20 段の EDFA 後の各場に、`channel.with_overrides({"fiber": {"n_spans": k}})` で作った距離別の受信用設定を使います。同じ距離の両系に同じ設定で `recovered_symbols` を呼び、`link.receive` と `common_dsp` を各 1 回適用します。CDC 長は 800、1600 km です。
+3. `metrics.json` の `transmission.cdc` の各距離（`distance_km`）で、`polarizations` の X・Y 別に `reference` と `model` を記録します。各フレームの両端 1024 シンボルを除き、送信信号エネルギー（`sum_sq_signal`）と復元誤差エネルギー（`sum_sq_error`）を全フレームで別々に加算します。`snr_db` は 10 log₁₀(信号和/誤差和) [dB]、`delta_snr_db` はモデル − 参照です。誤差和が 0 の系の SNR とその対の差は null とします。無 ASE の累積電界 NMSE は `chain_without_ase` で別に測り、`chained_without_ase` の第 10・20 段に残します。
+4. [CPU テスト](../../tests/forward/test_paper.py) は短い合成フレームと粗い SSFM 刻みで、10・20 段の場をそれぞれ分割なしの 800・1600 km 伝搬と照合します。全段の ASE と番号の継続、精密 SSFM 同士の SNR 差 0、各距離の CDC 長と線形伝搬時の復元を検査します。片偏波だけに既知誤差を加え、他偏波の値が変わらず、ガード除外後のエネルギー集計が手計算に一致することも確認します。本条件での学習と精度判定は未実施です。
+
+[原報値 CSV](reported_values.csv) は `study_id` が 9 で、`reported_values.delta_snr_db` と出典 R、§5.1.2、指標「SNR差」が一致する行を参照します。総説の <0.5 dB は参考値です。`reported_values.chained_without_ase` は原報の図4を指します。[台帳](ledger.md) に図の説明があり、CSV に図4の数値行はないため `csv_row` は null です。総説の ASE あり・なしを含む nMSE の行とは区別します。
 
 ## GPU時間の見積もり
 
