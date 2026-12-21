@@ -60,7 +60,7 @@ from optical_comm.forward.evaluate import (
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
 from optical_comm.forward.surrogate import LinkMap
-from optical_comm.simulation.config import load_channel_config
+from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
 RECEIVERS = ("dbp", "cdc")
 QUIET_SPANS = (1, 5, 10, 20)
@@ -154,6 +154,7 @@ def evaluate_method(
     dataset_root: Path | None = None,
     guard: int = GUARD_SYMBOLS,
     q_dataset_id: str | None = None,
+    channel: ChannelConfig | None = None,
 ) -> dict[str, Any]:
     """Full evaluation of one method; writes and returns ``metrics.json``.
 
@@ -173,7 +174,11 @@ def evaluate_method(
         )
     else:
         split = load_span_split(dataset_id, power_dbm, "test", root=dataset_root)
-    channel = load_channel_config(split.meta["channel"])
+    paper_channel = channel is not None
+    if channel is None:
+        channel = load_channel_config(split.meta["channel"])
+    elif channel.name != split.meta["channel"]:
+        raise ValueError("resolved channel does not match the test data")
     if channel.config_hash() != split.meta["channel_hash"]:
         raise ValueError("channel config changed since the dataset was generated")
     link = ForwardLink.build(channel, power_dbm, split.n_symbols, device)
@@ -207,7 +212,10 @@ def evaluate_method(
         record["one_step"] = one_step_errors(factory, split, link)
         per_span, received = chain(factory, split, link)
         record["chained"] = per_span
-        record["chained_without_ase"] = chain_without_ase(factory, split, link, QUIET_SPANS)
+        spans: tuple[int, ...] = QUIET_SPANS
+        if paper_channel:
+            spans = tuple(k for k in QUIET_SPANS if k < link.n_spans) + (link.n_spans,)
+        record["chained_without_ase"] = chain_without_ase(factory, split, link, spans)
     q_split, q_link = split, link
     if q_dataset_id is not None:  # transmission metrics on the counting-only test frames
         q_split = load_span_split(
@@ -227,7 +235,13 @@ def evaluate_method(
         "n_symbols_per_frame": q_split.n_symbols,
     }
     transmission: dict[str, Any] = {}
-    for receiver in RECEIVERS:
+    receivers: tuple[str, ...] = RECEIVERS
+    if paper_channel and q_dataset_id is None:
+        record["transmission_frames"]["q_dataset_status"] = "no separate Q dataset"
+        if q_split.n_symbols <= 2 * guard:
+            record["transmission_skipped"] = "no test symbols remain after guard removal"
+            receivers = ()
+    for receiver in receivers:
         ref = reference_symbols(q_split, q_link, receiver, root=root)
         mine = [
             recovered_symbols(r, q_split.tx_symbols[f], q_link, receiver)

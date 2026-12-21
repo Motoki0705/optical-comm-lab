@@ -1,12 +1,16 @@
-"""Check the proposed paper settings without constructing a model or a dataset."""
+"""Resolve the original plans and exercise only tiny CPU variants in temporary directories."""
 
+import json
 import math
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import torch
+import yaml
 
 from optical_comm.data.storage import load_config_mapping
+from optical_comm.forward import paper, train
 from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import reference_steps
@@ -45,6 +49,10 @@ def test_paper_plan(path: Path) -> None:
     link = load_channel_config(channel["base"]).with_overrides(channel["overrides"], name)
     cfg = replace(load_training_config(training["base"]), **training["overrides"])
     data = ForwardDatasetConfig.from_mapping(plan["dataset"])
+    resolved = paper.load_plan(path.stem)
+    assert (resolved.channel, resolved.dataset, resolved.training) == (link, data, cfg)
+    assert resolved.dataset_id == paper.load_plan(path).dataset_id
+    assert resolved.dataset_id.startswith(f"{data.name}-")
     assert data.channel == link.name and data.name == f"fwd_{name}"
     assert set(data.splits) == {"train", "val", "test"}
     assert len({power_dir(p) for p in cfg.powers_dbm}) == len(cfg.powers_dbm)
@@ -112,3 +120,130 @@ def test_paper_fdd_fft_counting_constraint() -> None:
     assert length == 81920
     with pytest.raises(ValueError, match="power-of-two FFT length"):
         linear_operator_mults(length)
+
+
+@pytest.fixture
+def tiny_plan(tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "datasets"))
+
+    def make(name, test_symbols=1024):
+        values, _ = load_config_mapping(name, "forward/paper")
+        channel = values["channel"]["overrides"]
+        channel.setdefault("fiber", {}).update(n_spans=2, span_length_km=1.0)
+        channel["ssfm"].update(max_step_km=1.0, max_nonlinear_phase_deg=5.0)
+        model = values["model"]["config"]
+        if name == "kno":
+            model.update(width=4, layers=1, block=64, pad=8)
+        else:
+            model.update(hidden=4, layers=1)
+        if name == "fdd_bilstm":
+            # Keep all five carriers and a non-radix-2 FFT on the shorter frame.
+            channel["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
+        for split, spec in values["dataset"]["splits"].items():
+            spec.update(
+                frames=2 if split == "train" else 1,
+                symbols=test_symbols if split == "test" else 1024,
+            )
+        values["training"]["overrides"].update(
+            batch_positions=128,
+            learning_rates=[0.001, 0.003],
+            max_updates=2,
+            candidate_updates=1,
+            validation_interval=1,
+        )
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump(values))
+        paper.main(["--plan", str(path), "generate", "--device", "cpu"])
+        return path, tmp_path / "outputs/forward/paper" / name
+
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield make
+    finally:
+        torch.set_num_threads(previous)
+
+
+@pytest.mark.parametrize("symbols", [1024, 4096])
+def test_kno_paper_run(tiny_plan, tmp_path, symbols):
+    path, out = tiny_plan("kno", symbols)
+    plan = paper.load_plan(path)
+    manifest = json.loads((tmp_path / "datasets" / plan.dataset_id / "manifest.json").read_text())
+    assert manifest["channel"] == plan.channel.to_dict()
+    assert "optical_comm.forward.paper --plan" in manifest["regenerate"]
+    assert paper.generate(plan, "cpu") == plan.dataset_id
+    argv = ["--plan", str(path), "train", "--device", "cpu"]
+    paper.main(argv)
+    status = json.loads((out / "run_status.json").read_text())
+    summary = json.loads((out / "train_summary.json").read_text())
+    config = json.loads((out / "config.json").read_text())
+    assert status["status"] == "complete"
+    assert status["track"] == config["track"] == summary["track"] == "paper"
+    assert summary["dataset_id"] == config["dataset_id"] == plan.dataset_id
+    assert config["channel"] == manifest["channel"]
+    assert config["training"]["seed"] == 0 and config["training"]["max_updates"] == 2
+    assert config["dataset"] == manifest["config"]
+    assert config["candidates"] == [summary["best"]["config"]]
+    assert summary["updates"] == len(summary["candidates"]) == 2
+    assert summary["reload_check"]["matched"]
+    assert summary["train_positions"] == 4 * 2 * 2 * 1024
+    for power in (-3.0, 0.0, 3.0, 6.0):
+        rec = json.loads((out / power_dir(power) / "metrics.json").read_text())
+        assert rec["track"] == "paper" and rec["dataset_id"] == plan.dataset_id
+        assert rec["split"] == "test" and rec["power_dbm"] == power
+        assert rec["provenance"]["validation"] == summary["reload_check"]["validation"]
+        assert rec["complexity"]["total"] > 0
+        for key in ("one_step", "chained", "chained_without_ase"):
+            assert [row["span"] for row in rec[key]] == [1, 2]
+            assert all(math.isfinite(row["nmse"]) for row in rec[key])
+        if symbols == 1024:
+            assert not rec["transmission"] and "guard" in rec["transmission_skipped"]
+        else:
+            for receiver in ("dbp", "cdc"):
+                paired = rec["transmission"][receiver]["paired"]
+                assert "delta_q_status" in paired and math.isfinite(paired["delta_snr_db"])
+    assert not (tmp_path / "outputs/forward/common").exists()
+    with pytest.raises(FileExistsError):
+        paper.main(argv)
+
+
+@pytest.mark.parametrize("name", ["co_lstm", "fdd_bilstm"])
+def test_pending_paper_evaluation(tiny_plan, tmp_path, name):
+    path, out = tiny_plan(name)
+    plan = paper.load_plan(path)
+    # Even missing test data must not interfere with candidate selection or best reload.
+    for file in (tmp_path / "datasets" / plan.dataset_id).glob("*/test.h5"):
+        file.unlink()
+    with pytest.raises(NotImplementedError, match="研究固有評価は未実装"):
+        paper.main(["--plan", str(path), "train", "--device", "cpu"])
+    status = json.loads((out / "run_status.json").read_text())
+    summary = json.loads((out / "train_summary.json").read_text())
+    assert status["status"] == "failed" and "研究固有評価は未実装" in status["error"]
+    assert summary["evaluation_status"] == "not_implemented"
+    assert summary["reload_check"]["matched"] and (out / "best.pt").is_file()
+    assert not list(out.rglob("metrics.json"))
+    rows = 2 * len(plan.training.powers_dbm) * (1 if name == "fdd_bilstm" else 2)
+    assert summary["train_positions"] == rows * 1024
+    assert summary["epochs"] == 2 * 128 / (rows * 1024)
+    if name == "fdd_bilstm":
+        args = (plan.training, plan.channel)
+        full = train.load_examples(plan.dataset_id, "train", *args, fdd=True, device="cpu")
+        first = train.load_examples(
+            plan.dataset_id, "train", *args, fdd=True, device="cpu", training_spans=[0]
+        )
+        assert torch.equal(first.inputs, full.inputs[::2])
+        assert torch.equal(first.targets, full.targets[::2])
+        val = train.load_examples(plan.dataset_id, "val", *args, fdd=True, device="cpu")
+        model, _ = train.load_best(out / "best.pt")
+        assert train.validate(model, val, 128) == summary["reload_check"]["validation"]
+
+
+@pytest.mark.parametrize("spans", [[], [0, 0], [-1], [20], [False], "first"])
+def test_reject_invalid_training_spans(tmp_path, spans):
+    values, _ = load_config_mapping("kno", "forward/paper")
+    values["training_spans"] = spans
+    path = tmp_path / "invalid.yaml"
+    path.write_text(yaml.safe_dump(values))
+    with pytest.raises(ValueError, match="training_spans"):
+        paper.load_plan(path)

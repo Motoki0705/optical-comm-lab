@@ -292,6 +292,8 @@ def generate(
     root: Path | str | None = None,
     device: str = "cuda",
     log: Callable[[str], None] = print,
+    channel: ChannelConfig | None = None,
+    regenerate: str | None = None,
     file_lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
 ) -> str:
     """Generate, or verify and reuse, every file; return the dataset id.
@@ -299,7 +301,10 @@ def generate(
     ``file_lock`` is entered around the propagation of each file (the shared GPU
     lock for CUDA runs), so the GPU is released between files.
     """
-    channel = load_channel_config(cfg.channel)
+    if channel is None:
+        channel = load_channel_config(cfg.channel)
+    elif channel.name != cfg.channel:
+        raise ValueError("resolved channel does not match dataset.channel")
     dataset_id = dataset_id_for(cfg, channel)
     dataset_dir = Path(root or default_dataset_root()) / dataset_id
     with generation_lock(dataset_dir):
@@ -320,8 +325,8 @@ def generate(
                 "split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000",
                 "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to "
                 "simulate_frame); y_k is the span output before its EDFA, without new ASE",
-                "regenerate": "python -m optical_comm.forward.data --config "
-                + _relative(cfg.source),
+                "regenerate": regenerate
+                or "python -m optical_comm.forward.data --config " + _relative(cfg.source),
                 "files": {},
             }
         for power, split in cfg.files():

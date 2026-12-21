@@ -85,17 +85,33 @@
 
 ## 先行3件の実施契約
 
-[設定案](../../configs/forward/paper/) は1研究1ファイルです。`channel` と `training` は既存の名前を base に指定し overrides を上書きします。dataset と model は既存の順方向の形式です。これは計画用の組で、現行CLIには直接渡せません。実装時は順方向側で解決したチャネルを個別のYAMLとして読み込めるようにし、dataset.channel の論理名をその参照に結びます。共通条件の名前空間と設定は保持します。
+[設定案](../../configs/forward/paper/) は1研究1ファイルです。`channel` と `training` は既存の名前を base に指定し overrides を上書きします。dataset と model は既存の順方向の形式です。順方向側で解決したチャネルに `dataset.channel` の論理名を付け、生成・学習・評価で共有します。共通条件の名前空間と設定は保持します。
 
-- 3件とも原報の学習量に不明点があるため、[README §5](README.md) の予算、Adam、正規化MSE、seed 0を適用します。9、13は全段共有、3は `training_spans: [0]` で訓練行を限定する処理を `forward.train.load_examples` 側に加え、epochの分母も変更します。3のSmooth L1・300 epoch、13の改良損失・Adam 0.005・重み減衰10⁻⁵は使いません。3の固定尺度は5波合計の平均電力を2偏波に折半する仮定です。
+- 3件とも原報の学習量に不明点があるため、[README §5](README.md) の予算、Adam、正規化MSE、seed 0を適用します。9、13は全段共有、3は `training_spans: [0]` を指定し、`forward.train.load_examples` で訓練行とepochの分母を第1スパンに限定します。3のSmooth L1・300 epoch、13の改良損失・Adam 0.005・重み減衰10⁻⁵は使いません。3の固定尺度は5波合計の平均電力を2偏波に折半する仮定です。
 - 3の50 GHzは8192×50/30が整数にならないため、最寄りの13653番ビン（49.998779296875 GHz、差 −1.220703125 MHz）に固定します。間隔を一致させるには順方向でNを3の倍数に拡張します。原報が約2×波長数とするspsは10に固定し、Wの4×波長数は使いません。位相上限0.05°と距離上限の併用でも3件の全電力で固定刻みになることを設定テストで確認します。
 - フレームを先に分割し同じ送信系列を別分割に流用しません。validationの全スパン1段NMSEの電力別log10平均で選択・停止し、best再読込で一致した後に独立testを一度評価します。各電力を省略せず失敗・未収束も残します。特に13では原報表VのMSEと抄録の正規化MSEを同一視しません。
 - 9は800/1600 kmの無ASE累積NMSEと、同一ASE・各距離に合わせたCDC後の偏波別星座SNR差を記録します。13は−3/0/+3/+6 dBmで1600 kmの累積電界NMSEと実乗算を記録します。いずれも教師はASEあり、無ASE比較は同じ送信場から別途伝搬します。3はASEなし、5波全電界で400 km終端の誤差エネルギーを基準エネルギーで割ります。全波の誤差を中央波DBPで代用しません。
 - 各条件で変わる要因が複数あるため、共通条件との差は単一要因の効果と断定しません。解決後の設定、差分、版、seed、データID、実更新数、選択値、停止理由、機器と計時範囲は `outputs/forward/paper/<run>/` に記録します。原報値はCSV、今回の測定はpaper、共通本学習はcommon、派生・未学習条件は別系統に置きます。[README §8](README.md) の共通散布図から原報条件を除外します。
 
+### paper 系統の実行手順（F11a）
+
+本実験は実行許可と共通キューの終了を確認し、M（main チェックアウトの `main`）から1件ずつ進めます。研究13の例です。CUDA では共通の `$NLC_OUTPUTS_ROOT/.gpu.lock` を教師生成はファイルごと、学習は候補選択から評価終了まで保持します。
+
+```bash
+cd /home/kamimura/projects/optical-comm-lab
+export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$PWD/datasets"
+.venv-nlc/bin/python -m optical_comm.forward.paper --plan kno generate --device cuda
+.venv-nlc/bin/python -m optical_comm.forward.paper --plan kno train --device cuda
+```
+
+`--plan` は `configs/forward/paper/` の研究名または YAML パスです。`generate` は `$NLC_DATASET_ROOT/fwd_paper_<研究名>-<ハッシュ>/` に教師を保存します。manifest は追跡し、HDF5 は管理外です。再生成時は既存データのハッシュを照合します。`train` は同じ設定からデータ ID を求め、`$NLC_OUTPUTS_ROOT/forward/paper/<研究名>/` に解決済み設定と元の指定（`config.json`）、状態、学習記録、重みを保存します。既存の実行先は上書きしません。
+
+- `kno` は best の validation 一致後、独立 test で電力別の `metrics.json` に1段・累積 NMSE と乗算数を記録します。専用の Q データは使わず、同じ paper test の両端各1024シンボルを除いて固定 DBP・CDC 後の ΔQ と ΔSNR を測ります。評価位置が残らない場合は受信評価を省き理由を記録します。ゼロ誤り等で ΔQ を決められない場合は状態を記録します。
+- `co_lstm`（研究9）と `fdd_bilstm`（研究3）は F11b まで、best の照合後に「研究固有評価は未実装」として非ゼロ終了します。`run_status.json` は `failed`、`train_summary.json` の `evaluation_status` は `not_implemented` です。test を読み込まず、計数・評価結果を出しません。
+
 ### 研究3の全帯域評価と事前検証（後続PR）
 
-現行版ではbest再読込後、評価の冒頭で `train.py:831` の `chain_count` がFDDの線形演算を数えます。`surrogate.py:248` から `complexity.py:30–39` の `linear_operator_mults` → `fft_real_mults` に渡す長さは8192×10＝81920（5×2¹⁴）です。基数2の計数規則がこの長さを拒否し、各電力の評価前に `ValueError` で停止します。設定の解決と第1スパン選択だけでは実行できません。
+共通評価に進めた場合、best再読込後に `train.py` の `chain_count` がFDDの線形演算を数えます。`surrogate.py:248` から `complexity.py:30–39` の `linear_operator_mults` → `fft_real_mults` に渡す長さは8192×10＝81920（5×2¹⁴）です。基数2の計数規則がこの長さを拒否し、各電力の評価前に `ValueError` で停止します。設定の解決と第1スパン選択だけでは実行できません。
 
 - **推奨案**　paperの研究3だけ、計数の呼出し前に400 km全帯域NMSE専用の経路へ分岐します。best再読込とvalidation一致を必須とし、`evaluate.chain_without_ase` に対象段 `(5,)` を明示します。共通の `QUIET_SPANS` は20段まで伝搬するので使いません。両系で同じ送信場から5段だけ進め、受信器前の両偏波・全サンプルについてフレーム間で誤差と基準のエネルギーを別々に合計してから割ります。第5段の増幅前後で比は同じです。5電力別にNMSEを保存し、乗算数は欠測として非2冪未対応の理由を記録します。図3(b)との比較に必要な指標を確保でき、共通の計数規則は変わりません。
 - **計数も必要な場合**　[README §7](README.md) の実FFT長、複素乗算1回＝実乗算4回、偏波シンボル単位を保ち、基数5の演算と回転因子を含む混合基数の理論計数を定義します。SSFMとFDDの双方に適用し、基数2の既存結果を維持する検証が追加で必要です。長さを2冪に丸めると周期と周波数格子が変わります。下記の時間外挿の M log₂ M も乗算数には転用しません。
@@ -103,7 +119,7 @@
 
 ### 研究9の距離別・偏波別評価と事前検証（後続PR）
 
-現行の `runner.py:208–210,230–243` が受信処理へ渡すASEありの場は最終段だけです。`evaluate.symbol_metrics`（216–242行）は両偏波を合算し、`dsp/chain.py:132–146` のCDCは設定の全距離を使います。順方向側に次の処理を追加すれば共有DSPの変更は不要です。
+共通評価の `runner.py` が受信処理へ渡すASEありの場は最終段だけです。`evaluate.symbol_metrics`（216–242行）は両偏波を合算し、`dsp/chain.py:132–146` のCDCは設定の全距離を使います。順方向側に次の処理を追加すれば共有DSPの変更は不要です。
 
 1. フレームごとに同一の送信場から精密SSFMとCo-LSTMを独立に連鎖させます。`ForwardLink.propagate` を各系で10段ずつ2回呼び、最初の戻り値を保存してそのまま後半へ渡します。フレームseedは共通、`first_span` は0→10とし、増幅器番号と偏波ごとのASEを両系で一致させます。10・20段の**EDFA後**の場をそれぞれ参照・モデルの対にします。無ASE累積NMSEは別に測ります。
 2. 各場に `link.receive` を適用します。受信処理用に `channel.with_overrides({"fiber": {"n_spans": k}})` で k=10,20 の設定を作り、同じ距離の両系に同じ設定で `common_dsp` を1回ずつ適用します。送信側の事前分散補償は0なので、CDC長は各800、1600 kmです。途中場への1600 km補償や二重補償を防ぎます。
