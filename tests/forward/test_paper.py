@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from optical_comm.data.storage import load_config_mapping
+from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import reference_steps
 from optical_comm.forward.models import MODELS
@@ -67,3 +68,47 @@ def test_paper_plan(path: Path) -> None:
         steps = reference_steps(link, power)
         assert len(steps) == round(link.fiber.span_length_km / step)
         assert steps == pytest.approx(step * 1000)
+
+
+@pytest.mark.parametrize(
+    ("name", "study", "model", "powers_dbm", "scales_mw"),
+    [
+        ("co_lstm", 9, "co_lstm", [0.0], [1.0]),
+        # Nominal normalization levels, not exact conversions from dBm.
+        ("kno", 13, "kno", [-3.0, 0.0, 3.0, 6.0], [0.5, 1.0, 2.0, 4.0]),
+        (
+            "fdd_bilstm",
+            3,
+            "bilstm",
+            [10 * math.log10(p) for p in (0.1, 0.25, 0.5, 1.0, 2.0)],
+            [0.5, 1.25, 2.5, 5.0, 10.0],  # Sum over five WDM channels.
+        ),
+    ],
+)
+def test_paper_study_contract(
+    name: str, study: int, model: str, powers_dbm: list[float], scales_mw: list[float]
+) -> None:
+    plan, _ = load_config_mapping(PAPER / f"{name}.yaml", "forward/paper")
+    spec = ModelSpec(**plan["model"])
+    assert (plan["study"], spec.name, spec.model) == (study, name, model)
+    training = plan["training"]
+    cfg = replace(load_training_config(training["base"]), **training["overrides"])
+    assert cfg.powers_dbm == pytest.approx(powers_dbm, abs=1e-12)
+    assert list(cfg.scale_powers_mw) == scales_mw
+    assert cfg.scale == pytest.approx(math.sqrt(1e-3 * sum(scales_mw) / (2 * len(scales_mw))))
+    assert plan["training_spans"] == ([0] if study == 3 else "all")
+
+
+def test_paper_fdd_fft_counting_constraint() -> None:
+    """Keep the current radix-2 limitation visible until the paper evaluation PR."""
+    plan, _ = load_config_mapping(PAPER / "fdd_bilstm.yaml", "forward/paper")
+    channel = plan["channel"]
+    link = load_channel_config(channel["base"]).with_overrides(channel["overrides"])
+    assert link.amplifier.ase is False
+    assert plan["model"]["config"]["fdd"] is True
+    assert link.signal.n_channels == link.fiber.n_spans == 5
+    data = ForwardDatasetConfig.from_mapping(plan["dataset"])
+    length = data.splits["test"].symbols * link.signal.sps_sim
+    assert length == 81920
+    with pytest.raises(ValueError, match="power-of-two FFT length"):
+        linear_operator_mults(length)
