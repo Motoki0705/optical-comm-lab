@@ -13,8 +13,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+import torch
 from torch import Tensor, nn
 
 from optical_comm.forward.models.base import (
@@ -71,11 +72,16 @@ class Seq2SeqConfig:
 
 class Seq2SeqSpan(SpanSurrogate):
     name = "seq2seq"
+    code_width = 0
 
     def __init__(self, config: Seq2SeqConfig, sps: int) -> None:
         super().__init__(config, sps)
         self.lstm = nn.LSTM(
-            self.features, config.hidden, config.layers, batch_first=True, bidirectional=True
+            self.features + self.code_width,
+            config.hidden,
+            config.layers,
+            batch_first=True,
+            bidirectional=True,
         )
         self.head = nn.Linear(2 * config.hidden, self.features)
         self.block = config.block
@@ -98,6 +104,34 @@ class Seq2SeqSpan(SpanSurrogate):
     def op_count(self) -> WindowOps:
         c = self.config
         ctx = self.context()
-        mults, evals = lstm_ops(ctx.length, self.features, c.hidden, c.layers, True)
+        mults, evals = lstm_ops(ctx.length, self.lstm.input_size, c.hidden, c.layers, True)
         mults += linear_ops(ctx.out, 2 * c.hidden, self.features)
         return WindowOps(mults, evals, self.n_params(), ctx.out, "block output")
+
+
+class ParamSeq2SeqSpan(Seq2SeqSpan):
+    """Encode the nominal launch power once per block, including its two margins."""
+
+    name = "param_seq2seq"
+    requires_power = True
+    code_width = 4
+
+    def __init__(self, config: Seq2SeqConfig, sps: int) -> None:
+        super().__init__(config, sps)
+        if not config.fdd:
+            raise ValueError("param_seq2seq requires FDD")
+        self.encode = nn.Linear(1, self.code_width)
+
+    def forward(self, x: Tensor) -> Tensor:
+        if x.shape[-1] != self.features + 1:
+            raise ValueError("expected waveform features and nominal launch power in mW")
+        code = self.encode(x[:, 0, -1:]).unsqueeze(1)
+        return super().forward(torch.cat((x[..., :-1], code.expand(-1, x.shape[1], -1)), dim=-1))
+
+    def op_count(self) -> WindowOps:
+        ops = super().op_count()
+        return replace(
+            ops,
+            real_mults=ops.real_mults + linear_ops(1, 1, self.code_width),
+            notes="One power projection per block, broadcast to all BiLSTM inputs.",
+        )

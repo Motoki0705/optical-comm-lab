@@ -335,3 +335,63 @@ def test_reload_mismatch_prevents_test_and_records_error(teachers, tmp_path, mon
     summary = json.loads((tmp_path / "common" / spec.name / "train_summary.json").read_text())
     assert not summary["reload_check"]["matched"]
     assert "reloaded best" in summary["exception"]
+
+
+@pytest.mark.parametrize(
+    "track,run",
+    [("common", "run_status.json"), ("run_status.json", "ok"), ("a/run_status.json/b", "ok")],
+)
+def test_mirror_status_name_is_reserved(tmp_path, track, run):
+    with pytest.raises(ValueError, match="run_status.json"):
+        train.run_training(
+            train.load_model_spec("ofdm_transformer"),
+            TINY,
+            "unused",
+            device="cpu",
+            root=tmp_path,
+            track=track,
+            run=run,
+        )
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("name", ["ofdm_transformer", "param_seq2seq", "seno"])
+def test_model_c_one_update_per_stage(teachers, tmp_path, name):
+    root, dataset_id, _ = teachers
+    spec = train.load_model_spec(name)
+    transfer = name == "param_seq2seq"
+    if transfer:
+        spec = replace(spec, config=dict(spec.config, hidden=4, block=32))
+    elif name == "seno":
+        spec = replace(spec, config=dict(spec.config, width=8, ffn=16, head_width=4))
+    else:
+        spec = replace(spec, config=dict(spec.config, width=16, ffn=32))
+    cfg = replace(
+        TINY,
+        learning_rates=(1e-3,),
+        candidate_updates=1,
+        max_updates=2 if transfer else 1,
+        transfer_min_updates=1,
+    )
+    summary = train.run_training(
+        spec,
+        cfg,
+        dataset_id,
+        device="cpu",
+        root=tmp_path,
+        dataset_root=root,
+        evaluate=True,
+        measure_time=False,
+    )
+    assert len(summary["candidates"]) == (4 if name == "seno" else 2)
+    assert all("validation" in candidate for candidate in summary["candidates"])
+    assert summary["reload_check"]["matched"]
+    assert summary["updates"] == cfg.max_updates
+    if transfer:
+        assert [s["block"] for s in summary["stages"]] == [4, 32]
+    for p in POWERS:
+        path = tmp_path / "common" / name / data.power_dir(p) / "metrics.json"
+        metrics = json.loads(path.read_text())
+        assert metrics["provenance"]["validation"] == summary["best"]["validation"]
+        assert metrics["split"] == "test" and len(metrics["one_step"]) == 3
+        assert set(metrics["transmission"]) == {"dbp", "cdc"}

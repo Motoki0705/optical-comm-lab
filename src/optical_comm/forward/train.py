@@ -35,9 +35,17 @@ from optical_comm.forward.models.base import (
 )
 from optical_comm.forward.models.bilstm import Seq2SeqSpan
 from optical_comm.forward.models.ssfm import span_parameters
-from optical_comm.forward.surrogate import chain_count, predict_steps, surrogate_factory, to_target
+from optical_comm.forward.surrogate import (
+    chain_count,
+    launch_powers_mw,
+    predict_steps,
+    surrogate_factory,
+    to_target,
+)
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 from optical_comm.training.schedulers import WarmupCosine
+
+SEQ_MODELS = ("seq2seq", "param_seq2seq")
 
 
 @dataclass(frozen=True)
@@ -56,13 +64,27 @@ class ModelSpec:
             if self.pads or self.windows or not self.steps or min(self.steps) < 1:
                 raise ValueError("Learned SSFM needs positive step counts")
             return [dict(self.config, steps=k) for k in self.steps]
+        if self.model == "seno":
+            if (
+                self.pads
+                or not self.steps
+                or min(self.steps) < 1
+                or not self.windows
+                or any(w < 9 or w % 2 == 0 for w in self.windows)
+            ):
+                raise ValueError("SENO needs positive step counts and odd windows >= 9")
+            return [
+                dict(self.config, steps=k, half_window=w // 2)
+                for k in self.steps
+                for w in self.windows
+            ]
         if self.steps:
-            raise ValueError("step candidates are only for Learned SSFM")
+            raise ValueError("step candidates are only for Learned SSFM and SENO")
         if self.model in ("fno", "kno", "ssfm_fno"):
             if self.windows or self.pads:
                 raise ValueError("full-frame operators have a fixed training crop")
             return [dict(self.config)]
-        if self.model == "seq2seq":
+        if self.model in SEQ_MODELS:
             if self.windows or not self.pads or min(self.pads) < 0:
                 raise ValueError("Seq2Seq needs non-negative padding candidates")
             return [dict(self.config, pad=m) for m in self.pads]
@@ -153,8 +175,18 @@ class Examples:
     def positions(self) -> int:
         return self.inputs.shape[0] * self.inputs.shape[1]
 
+    def power_mw(self) -> Tensor:
+        """Nominal launch powers, in the same order as the rows of inputs."""
+        powers = launch_powers_mw(self.powers, self.inputs.device)
+        return powers.repeat_interleave(len(self.inputs) // len(self.powers))
+
     def sample(
-        self, ctx: SpanContext, positions: int, generator: torch.Generator
+        self,
+        ctx: SpanContext,
+        positions: int,
+        generator: torch.Generator,
+        *,
+        power_mw: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         if positions % ctx.out:
             raise ValueError("batch_positions must be divisible by the output block length")
@@ -165,7 +197,7 @@ class Examples:
         starts = torch.randint(symbols, size, device=device, generator=generator)
         indices = torch.stack((series, starts), dim=1)
         return (
-            cyclic_windows(self.inputs, indices, ctx),
+            cyclic_windows(self.inputs, indices, ctx, power_mw),
             cyclic_windows(self.targets, indices, SpanContext(0, ctx.out, 0)),
         )
 
@@ -218,7 +250,12 @@ def load_examples(
 def validate(model: SpanSurrogate, val: Examples, batch_positions: int) -> dict[str, Any]:
     """Full one-step energy ratio per power, evaluated with the inference context."""
     model.eval()
-    predicted = predict_steps(model, val.inputs, batch_positions)
+    predicted = predict_steps(
+        model,
+        val.inputs,
+        batch_positions,
+        power_mw=val.power_mw() if model.requires_power else None,
+    )
 
     def energy(x: Tensor) -> Tensor:
         return x.reshape(len(val.powers), -1).square().sum(dim=1, dtype=torch.float64)
@@ -315,6 +352,7 @@ class _Trainer:
         if isinstance(model, Seq2SeqSpan):
             model.set_block(model.config.block if stage == "transfer" else cfg.initial_block)
         ctx = model.context()
+        power_mw = self.train.power_mw() if model.requires_power else None
         warmup = 0 if stage == "transfer" else round(budget * cfg.warmup_fraction)
         schedule = WarmupCosine(rate, warmup, budget)
         optimizer = torch.optim.Adam(model.parameters(), lr=rate)
@@ -332,7 +370,7 @@ class _Trainer:
         for step in range(1, budget + 1):
             lr = schedule.lr_at(step - 1)
             optimizer.param_groups[0]["lr"] = lr
-            x, target = self.train.sample(ctx, cfg.batch_positions, generator)
+            x, target = self.train.sample(ctx, cfg.batch_positions, generator, power_mw=power_mw)
             optimizer.zero_grad(set_to_none=True)
             loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
             loss.backward()
@@ -378,7 +416,7 @@ class _Trainer:
     def fit(self) -> SpanSurrogate:
         cfg = self.cfg
         device = self.train.inputs.device
-        seq = self.spec.model == "seq2seq"
+        seq = self.spec.model in SEQ_MODELS
         budget = cfg.first_stage_budget() if seq else cfg.max_updates
         if seq:
             block = self.spec.config["block"]
@@ -507,6 +545,8 @@ def run_training(
         or name in ("", "..")
     ):
         raise ValueError("expected a relative track and a single run name")
+    if "run_status.json" in (*Path(track).parts, name):
+        raise ValueError("run_status.json is reserved for the mirror status file")
     if q_dataset_id is not None and not evaluate:
         raise ValueError("--q-dataset requires --evaluate")
     directory = (root or runner.outputs_root()) / track / name

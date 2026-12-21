@@ -4,7 +4,9 @@ A *windowed* surrogate sees ``left + out + right`` symbol time steps of the span
 input and returns the ``out`` central symbol time steps of its target. One time
 step is one symbol: ``sps`` samples x (Re X, Im X, Re Y, Im Y) = ``4 sps`` real
 features (Shi et al., arXiv:2501.07830v3, Eq. (11)). Windows are cyclic within a
-frame (the reference is periodic) and never cross frames or splits.
+frame (the reference is periodic) and never cross frames or splits. For
+``requires_power`` models only, append one nominal launch power in mW per
+time step to the input. Outputs always contain only the waveform.
 
 Coordinates (both in units of the fixed scale ``s = sqrt(P̄/2)``):
 
@@ -70,6 +72,7 @@ class SpanSurrogate(nn.Module):
 
     kind: ClassVar[Kind] = "window"
     name: ClassVar[str] = ""
+    requires_power: ClassVar[bool] = False
     input_dtype: ClassVar[torch.dtype] = torch.complex64
 
     def __init__(self, config: Any, sps: int) -> None:
@@ -89,7 +92,7 @@ class SpanSurrogate(nn.Module):
         raise NotImplementedError
 
     def forward(self, x: Tensor) -> Tensor:
-        """``[B, L, 4 sps] -> [B, out, 4 sps]`` (window) or ``[2, n] -> [2, n]`` complex (field)."""
+        """Window: [B, L, features + requires_power] -> [B, out, features]. Field: [2, n]."""
         raise NotImplementedError
 
     def op_count(self) -> WindowOps:
@@ -163,16 +166,25 @@ def steps_to_field(steps: Tensor, sps: int) -> Tensor:
     return torch.stack((x, y), dim=-2)
 
 
-def cyclic_windows(steps: Tensor, starts: Tensor, ctx: SpanContext) -> Tensor:
+def cyclic_windows(
+    steps: Tensor, starts: Tensor, ctx: SpanContext, power_mw: Tensor | None = None
+) -> Tensor:
     """Windows ``[B, L, F]`` of ``steps`` ``[S, N, F]`` at ``starts`` ``[B, 2]`` (sequence, start).
 
     ``starts[:, 1]`` is the first *output* time step; the window begins ``ctx.left``
     earlier and wraps around within the same sequence (frame and span).
+    If supplied, append one nominal power per sequence as a constant feature.
     """
     n = steps.shape[1]
     offsets = torch.arange(-ctx.left, ctx.out + ctx.right, device=steps.device)
     index = (starts[:, 1:2] + offsets) % n
-    return steps[starts[:, 0:1], index]
+    windows = steps[starts[:, 0:1], index]
+    if power_mw is None:
+        return windows
+    if power_mw.shape != (steps.shape[0],):
+        raise ValueError("expected one launch power per sequence")
+    power = power_mw[starts[:, 0], None, None]
+    return torch.cat((windows, power.expand(-1, ctx.length, -1)), dim=-1)
 
 
 # ----------------------------------------------------------------------- op counting

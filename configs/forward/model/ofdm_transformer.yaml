@@ -1,0 +1,11 @@
+name: ofdm_transformer
+model: ofdm_transformer
+config: {fdd: true, width: 256, ffn: 1024}
+windows: [5, 11]
+changes_from_paper:
+  - "N. Zhang 2022, Figs. 1-3 and Table II. Single-carrier DP, 16 features per symbol."
+  - "FDD, all spans and three mixed powers. Compare the common short window with the reported 11."
+assumptions:
+  - "Flatten each window. Pack eight 32-wide linear projections into one matrix and mix at width 256."
+  - "No attention, embedding or positions. Post-norm residuals around mixing and ReLU FFN, dropout 0."
+  - "One linear head predicts the central symbol. Original CO-OFDM conditions are separate."
