@@ -1,5 +1,6 @@
 """Resolve the original plans and exercise only tiny CPU variants in temporary directories."""
 
+import csv
 import json
 import math
 from dataclasses import replace
@@ -10,10 +11,10 @@ import torch
 import yaml
 
 from optical_comm.data.storage import load_config_mapping
-from optical_comm.forward import paper, train
+from optical_comm.forward import paper, physics, runner, train
 from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
-from optical_comm.forward.link import reference_steps
+from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.train import ModelSpec, load_training_config
 from optical_comm.simulation.config import load_channel_config
@@ -110,7 +111,7 @@ def test_paper_study_contract(
 
 
 def test_paper_fdd_fft_counting_constraint() -> None:
-    """Keep the current radix-2 limitation visible until the paper evaluation PR."""
+    """Study 3 must bypass the unchanged radix-2 counting rule."""
     plan, _ = load_config_mapping(PAPER / "fdd_bilstm.yaml", "forward/paper")
     channel = plan["channel"]
     link = load_channel_config(channel["base"]).with_overrides(channel["overrides"])
@@ -132,8 +133,13 @@ def tiny_plan(tmp_path, monkeypatch):
     def make(name, test_symbols=1024, *, test_frames=1, omit_fdd=False):
         values, _ = load_config_mapping(name, "forward/paper")
         channel = values["channel"]["overrides"]
-        channel.setdefault("fiber", {}).update(n_spans=2, span_length_km=1.0)
-        channel["ssfm"].update(max_step_km=1.0, max_nonlinear_phase_deg=5.0)
+        if name == "fdd_bilstm":
+            # Retain 5 × 80 km and all carriers, with a short frame and coarse SSFM grid.
+            channel["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
+            channel["ssfm"].update(max_step_km=80.0, max_nonlinear_phase_deg=5.0)
+        else:
+            channel.setdefault("fiber", {}).update(n_spans=2, span_length_km=1.0)
+            channel["ssfm"].update(max_step_km=1.0, max_nonlinear_phase_deg=5.0)
         model = values["model"]["config"]
         if omit_fdd:
             del model["fdd"]
@@ -141,9 +147,6 @@ def tiny_plan(tmp_path, monkeypatch):
             model.update(width=4, layers=1, block=64, pad=8)
         else:
             model.update(hidden=4, layers=1)
-        if name == "fdd_bilstm":
-            # Keep all five carriers and a non-radix-2 FFT on the shorter frame.
-            channel["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
         for split, spec in values["dataset"]["splits"].items():
             spec.update(
                 frames=2 if split == "train" else 1,
@@ -232,9 +235,8 @@ def test_kno_rejects_swapped_test_seeds_on_reuse_and_evaluation(tiny_plan, tmp_p
     assert not list(out.rglob("metrics.json"))
 
 
-@pytest.mark.parametrize("name", ["co_lstm", "fdd_bilstm"])
-def test_pending_paper_evaluation(tiny_plan, tmp_path, name):
-    path, out = tiny_plan(name, omit_fdd=name == "fdd_bilstm")
+def test_pending_co_lstm_evaluation(tiny_plan, tmp_path):
+    path, out = tiny_plan("co_lstm")
     plan = paper.load_plan(path)
     # Even missing test data must not interfere with candidate selection or best reload.
     for file in (tmp_path / "datasets" / plan.dataset_id).glob("*/test.h5"):
@@ -248,20 +250,109 @@ def test_pending_paper_evaluation(tiny_plan, tmp_path, name):
     assert summary["evaluation_status"] == "not_implemented"
     assert summary["reload_check"]["matched"] and (out / "best.pt").is_file()
     assert not list(out.rglob("metrics.json"))
-    rows = 2 * len(plan.training.powers_dbm) * (1 if name == "fdd_bilstm" else 2)
-    assert summary["train_positions"] == rows * 1024
-    assert summary["epochs"] == 2 * 128 / (rows * 1024)
-    if name == "fdd_bilstm":
-        args = (plan.training, plan.channel)
-        full = train.load_examples(plan.dataset_id, "train", *args, fdd=True, device="cpu")
-        first = train.load_examples(
-            plan.dataset_id, "train", *args, fdd=True, device="cpu", training_spans=[0]
+    assert summary["train_positions"] == 2 * 2 * 1024
+    assert summary["epochs"] == 2 * 128 / (2 * 2 * 1024)
+
+
+def test_fdd_full_band_run(tiny_plan, monkeypatch):
+    path, out = tiny_plan("fdd_bilstm", omit_fdd=True)
+    plan = paper.load_plan(path)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected count or receiver evaluation")
+
+    monkeypatch.setattr(train, "chain_count", forbidden)
+    monkeypatch.setattr(runner, "fixed_dbp", forbidden)
+    monkeypatch.setattr(ForwardLink, "receive", forbidden)
+    paper.main(["--plan", str(path), "train", "--device", "cpu"])
+    assert json.loads((out / "run_status.json").read_text())["status"] == "complete"
+    summary = json.loads((out / "train_summary.json").read_text())
+    assert summary["evaluation_status"] == "full_band_nmse"
+    assert summary["reload_check"]["matched"] and summary["best"]["config"]["fdd"]
+    assert summary["train_positions"] == 2 * 5 * 1024
+    assert summary["epochs"] == 2 * 128 / (2 * 5 * 1024)
+    args = (plan.training, plan.channel)
+    full = train.load_examples(plan.dataset_id, "train", *args, fdd=True, device="cpu")
+    first = train.load_examples(
+        plan.dataset_id, "train", *args, fdd=True, device="cpu", training_spans=[0]
+    )
+    assert torch.equal(first.inputs, full.inputs[::5])
+    assert torch.equal(first.targets, full.targets[::5])
+    val = train.load_examples(plan.dataset_id, "val", *args, fdd=True, device="cpu")
+    model, _ = train.load_best(out / "best.pt")
+    assert train.validate(model, val, 128) == summary["reload_check"]["validation"]
+
+    with (PAPER.parents[2] / "docs/forward/reported_values.csv").open() as stream:
+        powers = [
+            float(row["condition"].split()[-2])
+            for row in csv.DictReader(stream)
+            if row["study_id"] == "3" and row["figure_table"] == "図3(b)"
+        ]
+    assert len(powers) == len(list(out.glob("*/metrics.json"))) == 5
+    for dbm, mw in zip(plan.training.powers_dbm, powers, strict=True):
+        rec = json.loads((out / power_dir(dbm) / "metrics.json").read_text())
+        assert rec["study_id"] == 3 and rec["figure_table"] == "図3(b)"
+        assert rec["power_dbm"] == dbm and rec["power_mw_per_channel"] == pytest.approx(mw)
+        assert rec["dataset_id"] == plan.dataset_id and rec["split"] == "test"
+        assert rec["provenance"]["validation"] == summary["reload_check"]["validation"]
+        assert rec["n_channels"] == 5 and not rec["ase"] and rec["distance_km"] == 400
+        assert rec["fft_length"] == 10240 and rec["complexity"] is None
+        assert "power-of-two" in rec["complexity_skipped"]
+        assert not rec["transmission"] and "DBP/CDC" in rec["transmission_skipped"]
+        assert rec["timing"]["n_spans"] == 5 and rec["timing"]["chain_s"]["median"] > 0
+        (end,) = rec["chained_without_ase"]
+        assert rec["nmse_definition"] and end["span"] == 5 and math.isfinite(end["nmse"])
+
+
+def test_full_band_reference_and_outer_carrier_error(tiny_plan, monkeypatch):
+    path, _ = tiny_plan("fdd_bilstm", test_frames=2)
+    plan = paper.load_plan(path)
+    split = runner.load_span_split(plan.dataset_id, 0.0, "test")
+    # Unequal frame energies distinguish pooled sums from the mean of two NMSEs.
+    x = split.x.copy()
+    x[1, 0] *= 2
+    monkeypatch.setattr(runner, "load_span_split", lambda *a, **kw: replace(split, x=x))
+
+    def evaluate(name, factory):
+        record = runner.evaluate_full_band(
+            name,
+            factory,
+            plan.dataset_id,
+            0.0,
+            channel=plan.channel,
+            device="cpu",
+            measure_time=False,
         )
-        assert torch.equal(first.inputs, full.inputs[::2])
-        assert torch.equal(first.targets, full.targets[::2])
-        val = train.load_examples(plan.dataset_id, "val", *args, fdd=True, device="cpu")
-        model, _ = train.load_best(out / "best.pt")
-        assert train.validate(model, val, 128) == summary["reload_check"]["validation"]
+        assert record["timing_skipped"]
+        (end,) = record["chained_without_ase"]
+        return end
+
+    assert evaluate("precise", physics.precise)["nmse"] == 0.0
+    calls = []
+    amplitude = 0.001
+
+    def perturbed(link):
+        # +1707 bins is the first adjacent carrier (~50 GHz) on this grid.
+        phase = 2 * math.pi * 1707 * torch.arange(link.n_samples, dtype=torch.double)
+        tone = amplitude * torch.exp(1j * phase / link.n_samples)
+
+        def span(field, index):
+            calls.append(index)
+            y = link.reference_span(field, index)
+            if index == 4:
+                y[1] += tone
+            return y
+
+        return span
+
+    end = evaluate("perturbed", perturbed)
+    assert calls == list(range(5)) * 2
+    # Dispersion and Kerr preserve energy. Only the last span loss is uncompensated.
+    signal = float((abs(x[:, 0].astype("complex128")) ** 2).sum()) / plan.channel.span_gain
+    error = 2 * x.shape[-1] * amplitude**2
+    assert end["sum_sq_error"] == pytest.approx(error, rel=1e-10)
+    assert end["sum_sq_signal"] == pytest.approx(signal, rel=1e-10)
+    assert end["nmse"] == pytest.approx(error / signal, rel=1e-10)
 
 
 @pytest.mark.parametrize("spans", [[], [0, 0], [-1], [20], [False], "first"])

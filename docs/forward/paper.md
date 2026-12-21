@@ -107,15 +107,19 @@ export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$
 `--plan` は `configs/forward/paper/` の研究名または YAML パスです。`generate` は `$NLC_DATASET_ROOT/fwd_paper_<研究名>-<ハッシュ>/` に教師を保存します。manifest は追跡し、HDF5 は管理外です。再生成時は既存データのハッシュを照合します。`train` は同じ設定からデータ ID を求め、`$NLC_OUTPUTS_ROOT/forward/paper/<研究名>/` に解決済み設定と元の指定（`config.json`）、状態、学習記録、重みを保存します。既存の実行先は上書きしません。
 
 - `kno` は best の validation 一致後、独立 test で電力別の `metrics.json` に1段・累積 NMSE と乗算数を記録します。専用の Q データは使わず、同じ paper test の両端各1024シンボルを除いて固定 DBP・CDC 後の ΔQ と ΔSNR を測ります。評価位置が残らない場合は受信評価を省き理由を記録します。ゼロ誤り等で ΔQ を決められない場合は状態を記録します。
-- `co_lstm`（研究9）と `fdd_bilstm`（研究3）は F11b まで、best の照合後に「研究固有評価は未実装」として非ゼロ終了します。`run_status.json` は `failed`、`train_summary.json` の `evaluation_status` は `not_implemented` です。test を読み込まず、計数・評価結果を出しません。
+- `fdd_bilstm`（研究3）は下記の全帯域 NMSE を5電力で保存します。評価完了時に `train_summary.json` の `evaluation_status` は `full_band_nmse`、`run_status.json` は `complete` になります。
+- `co_lstm`（研究9）は best の照合後に「研究固有評価は未実装」として非ゼロ終了します。`run_status.json` は `failed`、`train_summary.json` の `evaluation_status` は `not_implemented` です。test を読み込まず、計数・評価結果を出しません。
 
-### 研究3の全帯域評価と事前検証（後続PR）
+### 研究3の全帯域評価と事前検証（F11b、実装済み）
 
-共通評価に進めた場合、best再読込後に `train.py` の `chain_count` がFDDの線形演算を数えます。`surrogate.py:248` から `complexity.py:30–39` の `linear_operator_mults` → `fft_real_mults` に渡す長さは8192×10＝81920（5×2¹⁴）です。基数2の計数規則がこの長さを拒否し、各電力の評価前に `ValueError` で停止します。設定の解決と第1スパン選択だけでは実行できません。
+paper の研究3だけ、best の再読込と validation 一致を確認してから、`chain_count` を呼ぶ前に `runner.evaluate_full_band` へ分岐します。独立 test の各フレームで同じ送信場から精密 SSFM とモデルを独立に伝搬します。5波・ASE なしの設定を確認し、`evaluate.chain_without_ase` に終端の段数だけを渡します。図3(b) の設定では 80 km × 5 段で止めます。
 
-- **推奨案**　paperの研究3だけ、計数の呼出し前に400 km全帯域NMSE専用の経路へ分岐します。best再読込とvalidation一致を必須とし、`evaluate.chain_without_ase` に対象段 `(5,)` を明示します。共通の `QUIET_SPANS` は20段まで伝搬するので使いません。両系で同じ送信場から5段だけ進め、受信器前の両偏波・全サンプルについてフレーム間で誤差と基準のエネルギーを別々に合計してから割ります。第5段の増幅前後で比は同じです。5電力別にNMSEを保存し、乗算数は欠測として非2冪未対応の理由を記録します。図3(b)との比較に必要な指標を確保でき、共通の計数規則は変わりません。
-- **計数も必要な場合**　[README §7](README.md) の実FFT長、複素乗算1回＝実乗算4回、偏波シンボル単位を保ち、基数5の演算と回転因子を含む混合基数の理論計数を定義します。SSFMとFDDの双方に適用し、基数2の既存結果を維持する検証が追加で必要です。長さを2冪に丸めると周期と周波数格子が変わります。下記の時間外挿の M log₂ M も乗算数には転用しません。
-- **実行前の検証**　現PRの `test_paper_fdd_fft_counting_constraint` で81920点が計数対象外であることを固定します。後続PRでは独立testを開く前に、合成入力で81920点の評価分岐が計数を呼ばず5段で終了し、5電力を漏れなく保存できることを確認します。精密SSFM同士でNMSEが0、片偏波の中央波外だけに既知誤差を与えた場合に全帯域の直接集計と一致すること、共通条件の2冪計数が不変であることも検証します。
+各電力の `metrics.json` で `chained_without_ase` の第5段（400 km）の `nmse` を読みます。第5段の EDFA 直前で、両偏波・全帯域の全サンプル・全フレームについて誤差エネルギー Σ|モデル場 − 精密 SSFM 場|² と基準エネルギー Σ|精密 SSFM 場|² を別々に合計し、前者を後者で割ります。増幅後も比は同じです。分子と分母は `sum_sq_error` と `sum_sq_signal`、定義は `nmse_definition` に残します。
+
+- [原報値CSV](reported_values.csv) との対応には `study_id` が 3、`figure_table` が「図3(b)」の行で、`condition` の電力と `power_mw_per_channel`（0.1／0.25／0.5／1／2 mW/ch）を照合します。5波合計の学習用尺度とは区別します。
+- 実際の FFT 長は 8192 × 10 ＝ 81920（5 × 2¹⁴）点で、共通の基数2の計数規則では数えられません。`complexity` は欠測（null）とし、理由を `complexity_skipped` に残します。FFT 長の丸めや時間外挿による計数は行いません。
+- 図3(b) の比較点は受信器前なので、DBP・CDC 後の ΔQ・ΔSNR を計算せず `transmission_skipped` に理由を残します。モデルの計時には既存の `timing.measure` を使い、無効にした場合は `timing_skipped` に記録します。
+- [CPU テスト](../../tests/forward/test_paper.py) では 10240 点の短い合成フレームと粗い SSFM 刻みで、計数・受信処理の迂回、5段での終了、5電力の保存を確認します。精密 SSFM 同士で NMSE が0になることと、エネルギーの異なる2フレームで片偏波の隣接波だけに加えた誤差が手計算に一致することを検査します。本条件での学習と精度判定は未実施です。
 
 ### 研究9の距離別・偏波別評価と事前検証（後続PR）
 
