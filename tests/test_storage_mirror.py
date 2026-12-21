@@ -113,6 +113,42 @@ def test_run_boundaries_locks_and_quiet_interval(trees, tool, monkeypatch):
     assert (dst / "outputs/progress.md").is_file()
 
 
+def test_forward_mirror(trees, tool):
+    src, dst = trees
+    forward = Path("outputs/forward")
+    teacher = Path("datasets/fwd_teacher")
+    unmarked = [
+        teacher / "p+0.0dBm/train.h5",
+        forward / "common/physics/linear/p+0.0dBm/metrics.json",
+        forward / "common/tmp/check.json",
+        forward / "common/run_log.md",
+        forward / "reference/fwd_teacher/p+0.0dBm/bulk/symbols_dbp.npz",
+        forward / "inputs/config.yaml",
+    ]
+    for path in unmarked:
+        write(src / path)
+    write(src / teacher / ".lock")
+    for status in ("running", "unknown", "complete", "failed", "capped"):
+        run = forward / "common" / status
+        write(src / run / "run_status.json", json.dumps({"status": status}).encode())
+        write(src / run / "p+0.0dBm/metrics.json")
+
+    report = tool.run("cycle")
+    assert report["skipped_d"] == {
+        "lock": ["datasets/fwd_teacher/.lock"],
+        "running": ["outputs/forward/common/running"],
+        "invalid_status": ["outputs/forward/common/unknown"],
+    }
+    assert not (dst / teacher / ".lock").exists()
+    for path in unmarked:
+        assert (dst / path).read_bytes() == b"payload"
+    for status in ("running", "unknown"):
+        assert not (dst / forward / "common" / status).exists()
+    for status in ("complete", "failed", "capped"):
+        assert (dst / forward / "common" / status / "p+0.0dBm/metrics.json").is_file()
+    assert tool.run("verify")["verified"] == len(unmarked) + 6
+
+
 def test_symlinks_on_both_sides_and_nonregular_files(trees, tool, tmp_path):
     src, dst = trees
     outside = write(tmp_path / "other-project/data")
