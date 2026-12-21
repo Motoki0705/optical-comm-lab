@@ -8,6 +8,7 @@ import json
 import math
 import re
 import statistics
+import warnings
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import ExitStack
@@ -21,6 +22,9 @@ from matplotlib import font_manager, rc_context
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
+from matplotlib.patches import ConnectionStyle
+from matplotlib.path import Path as PlotPath
+from matplotlib.transforms import Bbox
 from scipy.optimize import linear_sum_assignment
 
 from optical_comm.data.storage import canonical_json, read_manifest, repo_root
@@ -532,7 +536,40 @@ METHOD_NAMES = {
     "direct_bilstm": "直接 BiLSTM",
     "cgan": "CGAN",
 }
-LETTERS = {method: chr(ord("A") + i) for i, method in enumerate(METHOD_NAMES)}
+LETTERS = {
+    "precise": "A",
+    "linear": "B",
+    "ssfm1": "C",
+    "ssfm2": "D",
+    "ssfm4": "E",
+    "ssfm8": "F",
+    "bilstm": "G",
+    "transformer": "H",
+    "deeponet": "I",
+    "seno": "J",
+    "fno": "K",
+    "kno": "L",
+    "fdd_bilstm": "M",
+    "fdd_transformer": "N",
+    "seq2seq_fdd": "O",
+    "co_lstm": "P",
+    "ofdm_transformer": "Q",
+    "param_seq2seq": "R",
+    "learned_ssfm": "S",
+    "ssfm_fno": "T",
+    "pino": "U",
+    "direct_bilstm": "V",
+    "cgan": "W",
+}
+
+
+def _check_letters() -> None:
+    _check(LETTERS.keys() == METHOD_NAMES.keys(), "method letter missing or unknown")
+    _check(all(re.fullmatch("[A-Z]", code) for code in LETTERS.values()), "invalid method letter")
+    _check(len(set(LETTERS.values())) == len(LETTERS), "duplicate method letter")
+
+
+_check_letters()
 
 
 def _power(p: int) -> str:
@@ -542,6 +579,71 @@ def _power(p: int) -> str:
 # Separate rows for Q without a point estimate, in axes coordinates.
 STRIP_Y = {p: -0.20 - 0.12 * i for i, p in enumerate(POWERS)}
 type LabelGroups = dict[int | None, list[tuple[Line2D, str]]]
+
+
+class _StripLeader(ConnectionStyle.Arc3):
+    """Route between rows, entering both the label and the marker vertically."""
+
+    def connect(self, posA: tuple[float, float], posB: tuple[float, float]) -> PlotPath:
+        x, y = posA
+        u, v = posB
+        # Even on a long run, stay clear of the 6 pt label and 4 pt marker
+        # half-heights. Scale the bends with the 16 pt separation at any DPI.
+        step = (v - y) / 16
+        return PlotPath(
+            [posA, (x, y + 7 * step), (u, v - 5 * step), posB],
+            [PlotPath.MOVETO, PlotPath.LINETO, PlotPath.LINETO, PlotPath.LINETO],
+        )
+
+
+type Leader = ConnectionStyle.Arc3 | ConnectionStyle.Angle
+# Clear even the corners of an 8 pt square marker.
+_MARKER_GAP = math.hypot(4, 4)
+
+
+def _label_layout(
+    anchors: np.ndarray, cells: np.ndarray, costs: np.ndarray, shared: np.ndarray
+) -> tuple[np.ndarray, list[Leader]]:
+    """Check the actual connector shapes and reassign obstructed leaders."""
+    # Allow 0.1 pt for rounding when Matplotlib clips a path in display pixels.
+    markers = [Bbox.from_bounds(x - 4.1, y - 4.1, 8.2, 8.2) for x, y in anchors]
+    coincident = (anchors[:, None] == anchors).all(axis=2)
+    straight = ConnectionStyle.Arc3()
+    vertical = ConnectionStyle.Angle(angleA=0, angleB=90)
+    horizontal = ConnectionStyle.Angle()
+    penalty = costs[np.isfinite(costs)].max() + 1
+    best_count = len(anchors) + 1
+    for _ in range(16):
+        slots = linear_sum_assignment(costs)[1]
+        boxes = [Bbox.from_bounds(x - 8, y - 6, 16, 12) for x, y in cells[slots]]
+        styles: list[Leader] = []
+        conflicts = []
+        for i, slot in enumerate(slots):
+            routes = (
+                (horizontal, vertical, straight) if shared[i] else (straight, vertical, horizontal)
+            )
+            for route in routes:
+                path = route(tuple(cells[slot]), tuple(anchors[i]), shrinkA=0, shrinkB=_MARKER_GAP)
+                if not any(
+                    (not coincident[i, j] and path.intersects_bbox(marker, filled=False))
+                    or (i != j and path.intersects_bbox(boxes[j], filled=False))
+                    for j, marker in enumerate(markers)
+                ):
+                    styles.append(route)
+                    break
+            else:
+                conflicts.append((i, slot))
+                styles.append(routes[0])
+        if not conflicts:
+            return slots, styles
+        if len(conflicts) < best_count:
+            best_count = len(conflicts)
+            best = slots, styles
+        # Avoid merely swapping two labels that point to the same location.
+        for i, slot in conflicts:
+            costs[coincident[i], slot] += penalty
+    warnings.warn(f"{best_count} obstructed leaders remain after label placement", stacklevel=2)
+    return best
 
 
 def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) -> None:
@@ -558,19 +660,35 @@ def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) ->
     )
     # At 8 pt the two characters fit in 16 x 12 pt. Reserve marker space
     # before assigning any labels, including for coincident measurements.
-    xs = np.arange(10, width - 9, 17)
+    # For coincident points, share a horizontal leader with vertical branches
+    # to one row on either side. Two rows of 33 cells fit even 66 equal points.
+    _, group, counts = np.unique(anchors, axis=0, return_inverse=True, return_counts=True)
+    shared = counts[group] > 1
+    xs = np.arange(10, width - 9, 16 if shared.any() else 17)
+    row_step = 13
+    clearance = 11
     if strip:
         ys = np.array([anchors[0, 1] - 16])
     else:
-        ys = np.arange(9, height - 8, 13)
+        ys = np.arange(9, height - 8, row_step)
     cells = np.array([(x, y) for y in ys for x in xs])
     offsets = cells[None, :, :] - anchors[:, None, :]
     costs = (offsets**2).sum(axis=2)
-    blocked = (np.abs(offsets) < [13, 11]).all(axis=2).any(axis=0)
+    blocked = (np.abs(offsets) < [13, clearance]).all(axis=2).any(axis=0)
     costs[:, blocked] = np.inf
-    # Minimum total squared distance keeps leaders short and strip order monotone.
-    indices, slots = linear_sum_assignment(costs)
-    for index, slot in zip(indices, slots, strict=True):
+    if shared.any() and not strip:
+        # Prefer the nearest clear row above and below. Keep other cells
+        # available if a neighbouring group occupies those rows.
+        dy = np.abs(offsets[:, :, 1])
+        outside = (dy < clearance) | (dy >= clearance + row_step)
+        costs[shared[:, None] & outside] += width**2 + height**2
+    if strip:
+        # Minimum squared distance preserves the order along the strip.
+        _, slots = linear_sum_assignment(costs)
+        styles: list[Leader] = [_StripLeader()] * len(points)
+    else:
+        slots, styles = _label_layout(anchors, cells, costs, shared)
+    for index, slot in enumerate(slots):
         line, code = points[index]
         ax.annotate(
             code,
@@ -585,7 +703,14 @@ def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) ->
             color=line.get_color(),
             gid=f"label-{line.get_gid()}",
             bbox=dict(facecolor="white", edgecolor="none", pad=0.3),
-            arrowprops=dict(arrowstyle="-", lw=0.6, color=line.get_color(), shrinkA=0, shrinkB=4),
+            arrowprops=dict(
+                arrowstyle="-",
+                connectionstyle=styles[index],
+                lw=0.6,
+                color=line.get_color(),
+                shrinkA=0,
+                shrinkB=4 if strip else _MARKER_GAP,
+            ),
         )
 
 

@@ -2,12 +2,14 @@
 
 import csv
 import json
+import random
 from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
 import torch
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.text import Annotation
 
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
 from optical_comm.forward import data, physics, runner, summary, train
@@ -352,6 +354,31 @@ def test_inconsistent_physics_is_local_to_power(common):
     )
 
 
+def test_method_letters():
+    methods = (
+        "precise linear ssfm1 ssfm2 ssfm4 ssfm8 bilstm transformer deeponet seno fno kno "
+        "fdd_bilstm fdd_transformer seq2seq_fdd co_lstm ofdm_transformer param_seq2seq "
+        "learned_ssfm ssfm_fno pino direct_bilstm cgan"
+    ).split()
+    assert summary.LETTERS == dict(zip(methods, "ABCDEFGHIJKLMNOPQRSTUVW", strict=True))
+
+
+def test_invalid_method_letters(monkeypatch):
+    monkeypatch.setitem(summary.LETTERS, "unknown", "X")
+    with pytest.raises(ValueError, match="unknown"):
+        summary._check_letters()
+    monkeypatch.delitem(summary.LETTERS, "unknown")
+    monkeypatch.delitem(summary.LETTERS, "precise")
+    with pytest.raises(ValueError, match="missing"):
+        summary._check_letters()
+    monkeypatch.setitem(summary.LETTERS, "precise", "B")
+    with pytest.raises(ValueError, match="duplicate"):
+        summary._check_letters()
+    monkeypatch.setitem(summary.LETTERS, "precise", "")
+    with pytest.raises(ValueError, match="invalid"):
+        summary._check_letters()
+
+
 def test_drawn_points(common):
     rows = summary.collect(common)
     fig = summary.comparison_figure(rows, "complexity")
@@ -382,11 +409,67 @@ def test_drawn_points(common):
         assert len(ax.lines) == 18
 
 
-@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
-@pytest.mark.parametrize(
-    "name", ["complexity", pytest.param("gpu", id="propagation-time"), "loaded"]
-)
-def test_all_methods_labelled(common, name):
+def varied_rows():
+    # F13 synthetic plot fixture. Each tuple gives cost, time and error scale.
+    scales = {
+        "precise": (540840, 1.31, 0),
+        "linear": (6240, 0.014, 2.1),
+        "ssfm1": (12840, 0.03, 1.40),
+        "ssfm2": (19440, 0.052, 0.30),
+        "ssfm4": (32640, 0.087, 0.052),
+        "ssfm8": (59040, 0.158, 0.006),
+        "bilstm": (5e7, 5.8, 3.8),
+        "transformer": (3.6e7, 2.4, 5.3),
+        "deeponet": (4e6, 0.62, 2.5),
+        "seno": (9e7, 8, 4.4),
+        "fno": (3e6, 0.49, 1.85),
+        "kno": (1e6, 0.39, 2.6),
+        "fdd_bilstm": (18638560, 2.2, 0.08),
+        "fdd_transformer": (14e6, 1.16, 0.19),
+        "seq2seq_fdd": (5e6, 0.51, 0.24),
+        "co_lstm": (5.5e6, 0.47, 0.48),
+        "ofdm_transformer": (6.3e6, 0.58, 0.29),
+        "param_seq2seq": (5.1e6, 0.54, 0.22),
+        "learned_ssfm": (21400, 0.073, 0.39),
+        "ssfm_fno": (3.1e6, 0.52, 0.52),
+        "pino": (1.3e7, 4.25, 3.6),
+        "direct_bilstm": (2.9e6, 0.25, 5.9),
+        "cgan": (4.1e5, 0.031, 7.6),
+    }
+    rng = random.Random(78)
+    rows = []
+    for method, (cost, seconds, error) in scales.items():
+        family = (
+            "physics" if method in summary.PHYSICS else "link" if method in summary.LINK else "span"
+        )
+        for j, power in enumerate((0, 3, 6)):
+            if method == "precise":
+                cost = (540840, 633240, 910440)[j]
+                seconds = (1.31, 1.59, 2.33)[j]
+            snr = min(17, error * (1, 3.6, 10)[j] * rng.uniform(0.77, 1.25))
+            dq = snr * rng.uniform(0.09, 0.29)
+            rows.append(
+                dict(
+                    exclusion_reason="",
+                    method=method,
+                    family=family,
+                    power_dbm=power,
+                    comparison="unpaired" if method == "cgan" else "paired",
+                    real_mults_per_pol_symbol=cost,
+                    propagation_s=seconds * rng.uniform(0.96, 1.05),
+                    dbp_delta_q_db=None if power else snr * rng.uniform(0.8, 1.12),
+                    dbp_delta_q_status="zero_errors_lower_bound" if power else "measured",
+                    dbp_delta_snr_db=snr,
+                    dbp_loaded_delta_q_db=dq,
+                    dbp_loaded_status="target_met",
+                    cdc_loaded_delta_q_db=None if power == 6 else dq * rng.uniform(0.3, 2.1),
+                    cdc_loaded_status="reference_above_target" if power == 6 else "target_met",
+                )
+            )
+    return rows
+
+
+def coincident_rows(common):
     # Include all registered methods with deliberately coincident coordinates.
     rows = summary.collect(common)
     templates = {r["power_dbm"]: r for r in rows if r["method"] == "fdd_bilstm"}
@@ -395,6 +478,16 @@ def test_all_methods_labelled(common, name):
             template = templates[row["power_dbm"]]
             row.update({k: v for k, v in template.items() if k not in row})
             row["exclusion_reason"] = ""
+    return rows
+
+
+@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
+@pytest.mark.parametrize(
+    "name", ["complexity", pytest.param("gpu", id="propagation-time"), "loaded"]
+)
+@pytest.mark.parametrize("layout", ["coincident", "varied"])
+def test_all_methods_labelled(common, name, layout):
+    rows = coincident_rows(common) if layout == "coincident" else varied_rows()
     fig = summary.comparison_figure(rows, name)
     FigureCanvasAgg(fig).draw()
     key = {
@@ -409,28 +502,86 @@ def test_all_methods_labelled(common, name):
     assert key["fdd_bilstm"][1] == "FDD-BiLSTM"
     assert key["direct_bilstm"][1] == "直接 BiLSTM"
     assert key["param_seq2seq"][1] == "電力符号付き Seq2Seq-FDD"
-    names = [t.get_window_extent() for t in fig.texts if (t.get_gid() or "").startswith("method-")]
+    codes = {method: code for method, (code, _) in key.items()}
+    check_leaders(fig, codes, (69, 46 if name == "loaded" else 69))
+
+
+NEARBY_POINTS = np.array([(108, 100)] * 3 + [(122, 112)])
+
+
+def nearby_rows(name):
+    # Two endpoints fix the log and symlog limits. Invert the resulting axes
+    # to reproduce the review case in points from the bottom left of each panel.
+    rows = [r for r in varied_rows() if r["power_dbm"] == 0][:6]
+
+    def place(row, x, y):
+        row[summary.COST] = row["propagation_s"] = x
+        row["dbp_delta_q_db"] = row["dbp_delta_snr_db"] = y
+        row["dbp_loaded_delta_q_db"] = row["cdc_loaded_delta_q_db"] = y
+
+    for i, row in enumerate(rows):
+        place(row, 1 + i, i)
+    ax = summary.comparison_figure(rows, name).axes[0]
+    coords = ax.transData.inverted().transform(ax.bbox.min + NEARBY_POINTS * ax.figure.dpi / 72)
+    for row, (x, y) in zip(rows[1:5], coords, strict=True):
+        place(row, x, y)
+    return rows
+
+
+@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
+@pytest.mark.parametrize(
+    "name", ["complexity", pytest.param("gpu", id="propagation-time"), "loaded"]
+)
+def test_nearby_point_and_coincident_leaders(name):
+    fig = summary.comparison_figure(nearby_rows(name), name)
+    FigureCanvasAgg(fig).draw()
     for ax in fig.axes:
-        markers = {
-            line.get_gid(): line.get_window_extent()
+        locations = [
+            line.get_window_extent().get_points().mean(axis=0)
             for line in ax.lines
             if not (line.get_gid() or "").startswith("ref-")
+        ]
+        actual = (np.array(locations[1:5]) - ax.bbox.min) * 72 / fig.dpi
+        np.testing.assert_allclose(actual, NEARBY_POINTS)
+    check_leaders(fig, summary.LETTERS, (6, 6))
+
+
+def check_leaders(fig, codes, expected_counts):
+    names = [t.get_window_extent() for t in fig.texts if (t.get_gid() or "").startswith("method-")]
+    for ax, expected in zip(fig.axes, expected_counts, strict=True):
+        markers = {
+            gid: line.get_window_extent()
+            for line in ax.lines
+            if (gid := line.get_gid()) and not gid.startswith("ref-")
         }
-        assert len(markers) == (46 if ax.get_ylabel().startswith("CDC") else 69)
-        boxes = names.copy()
-        labelled = set()
+        assert len(markers) == expected
+        labels = {}
+        leaders = {}
         for text in ax.texts:
             gid = text.get_gid() or ""
             if not gid.startswith("label-"):
                 continue
             point = gid.removeprefix("label-")
             _, method, power = point.rsplit("-", 2)
-            assert text.get_text() == key[method][0] + power
-            labelled.add(point)
+            assert text.get_text() == codes[method] + power
             patch = text.get_bbox_patch()
             assert patch is not None
-            boxes.append(patch.get_window_extent())
-        assert labelled == markers.keys()
+            labels[point] = patch.get_window_extent()
+            assert isinstance(text, Annotation)
+            arrow = text.arrow_patch
+            assert arrow is not None
+            leaders[point] = arrow.get_path().transformed(arrow.get_transform())
+        assert leaders.keys() == markers.keys()
+        centers = {gid: box.get_points().mean(axis=0) for gid, box in markers.items()}
+        for point, path in leaders.items():
+            for other, box in labels.items():
+                if other != point:
+                    assert not path.intersects_bbox(box, filled=False), (point, other)
+            for other, marker in markers.items():
+                # All markers at the same position are the leader's destination.
+                if not np.array_equal(centers[point], centers[other]):
+                    assert not path.intersects_bbox(marker, filled=False), (point, other)
+        boxes = [*names, *labels.values()]
         for i, box in enumerate(boxes):
             assert not any(box.overlaps(other) for other in boxes[:i])
             assert not any(box.overlaps(marker) for marker in markers.values())
