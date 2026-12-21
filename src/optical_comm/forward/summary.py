@@ -16,10 +16,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
+import numpy as np
 from matplotlib import font_manager, rc_context
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
+from scipy.optimize import linear_sum_assignment
 
 from optical_comm.data.storage import canonical_json, read_manifest, repo_root
 from optical_comm.evaluation.metrics import ber_report, q_from_ber
@@ -504,20 +506,99 @@ PLOTS = {
     "loaded": (COST, "実数乗算数 [回 / 復元位置]"),
 }
 
+# Keep letters stable across figures and as more common runs finish (README §4).
+METHOD_NAMES = {
+    "precise": "精密 SSFM",
+    "linear": "線形",
+    "ssfm1": "SSFM1",
+    "ssfm2": "SSFM2",
+    "ssfm4": "SSFM4",
+    "ssfm8": "SSFM8",
+    "bilstm": "非分離 BiLSTM",
+    "transformer": "Transformer",
+    "deeponet": "DeepONet",
+    "seno": "SENO",
+    "fno": "FNO",
+    "kno": "KNO",
+    "fdd_bilstm": "FDD-BiLSTM",
+    "fdd_transformer": "FDD-Transformer",
+    "seq2seq_fdd": "Seq2Seq-FDD",
+    "co_lstm": "Co-LSTM",
+    "ofdm_transformer": "OFDM Transformer（単一キャリア版）",
+    "param_seq2seq": "電力符号付き Seq2Seq-FDD",
+    "learned_ssfm": "Learned SSFM",
+    "ssfm_fno": "S-SSFM＋FNO",
+    "pino": "PINO",
+    "direct_bilstm": "直接 BiLSTM",
+    "cgan": "CGAN",
+}
+LETTERS = {method: chr(ord("A") + i) for i, method in enumerate(METHOD_NAMES)}
+
 
 def _power(p: int) -> str:
     return f"{p:+d} dBm" if p else "0 dBm"
 
 
-def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> None:
+# Separate rows for Q without a point estimate, in axes coordinates.
+STRIP_Y = {p: -0.20 - 0.12 * i for i, p in enumerate(POWERS)}
+type LabelGroups = dict[int | None, list[tuple[Line2D, str]]]
+
+
+def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) -> None:
+    """Assign labels to distinct cells in physical points, independent of export DPI."""
+    if not points:
+        return
+    units = 72 / ax.figure.dpi
+    width, height = np.asarray(ax.bbox.size) * units
+    anchors = np.array(
+        [
+            (line.get_transform().transform(np.asarray(line.get_xydata())[0]) - ax.bbox.min) * units
+            for line, _ in points
+        ]
+    )
+    # At 8 pt the two characters fit in 16 x 12 pt. Reserve marker space
+    # before assigning any labels, including for coincident measurements.
+    xs = np.arange(10, width - 9, 17)
+    if strip:
+        ys = np.array([anchors[0, 1] - 16])
+    else:
+        ys = np.arange(9, height - 8, 13)
+    cells = np.array([(x, y) for y in ys for x in xs])
+    offsets = cells[None, :, :] - anchors[:, None, :]
+    costs = (offsets**2).sum(axis=2)
+    blocked = (np.abs(offsets) < [13, 11]).all(axis=2).any(axis=0)
+    costs[:, blocked] = np.inf
+    # Minimum total squared distance keeps leaders short and strip order monotone.
+    indices, slots = linear_sum_assignment(costs)
+    for index, slot in zip(indices, slots, strict=True):
+        line, code = points[index]
+        ax.annotate(
+            code,
+            xy=np.asarray(line.get_xydata())[0],
+            xycoords=line.get_transform(),
+            xytext=tuple(offsets[index, slot]),
+            textcoords="offset points",
+            annotation_clip=False,
+            ha="center",
+            va="center",
+            fontsize=8,
+            color=line.get_color(),
+            gid=f"label-{line.get_gid()}",
+            bbox=dict(facecolor="white", edgecolor="none", pad=0.3),
+            arrowprops=dict(arrowstyle="-", lw=0.6, color=line.get_color(), shrinkA=0, shrinkB=4),
+        )
+
+
+def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> LabelGroups:
+    groups: LabelGroups = {None: []}
     ax.set_xscale("log")
     ax.grid(alpha=0.22)
     ax.set_axisbelow(True)
     ax.margins(x=0.08, y=0.15)
-    label_power = 6 if y == "dbp_loaded_delta_q_db" else 0
     for row in rows:
         p, method = row["power_dbm"], row["method"]
         gid = f"{y}-{method}-{p}"
+        code = f"{LETTERS[method]}{p}"
         if method == "precise" and x == "propagation_s":
             ax.axvline(
                 row[x],
@@ -530,18 +611,19 @@ def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> None:
             if y == "dbp_delta_q_db":
                 # A separate categorical strip, never a guessed value on the dB scale.
                 bound = row["dbp_delta_q_status"] == "zero_errors_lower_bound"
-                ax.plot(
+                (line,) = ax.plot(
                     row[x],
-                    -0.23 - 0.06 * POWERS.index(p),
+                    STRIP_Y[p],
                     "x" if bound else "+",
                     transform=ax.get_xaxis_transform(),
                     clip_on=False,
                     color="#744a7a",
                     gid=f"missing-{gid}",
                 )
+                groups.setdefault(p, []).append((line, code))
             continue
         fill, color, _ = FAMILIES[row["family"]]
-        ax.plot(
+        (line,) = ax.plot(
             row[x],
             abs(row[y]),
             marker=MARKERS[p],
@@ -551,26 +633,12 @@ def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> None:
             markersize=8,
             gid=gid,
         )
-        if (
-            method in PHYSICS
-            and p == label_power
-            and y in ("dbp_delta_q_db", "dbp_loaded_delta_q_db")
-        ):
-            label = {"precise": "精密", "linear": "線形"}.get(method, method.upper())
-            ax.annotate(
-                label,
-                (row[x], abs(row[y])),
-                xytext=(0, 9),
-                textcoords="offset points",
-                ha="center",
-                fontsize=8,
-                color=color,
-            )
+        groups[None].append((line, code))
     if y == "dbp_delta_q_db":
-        for i, p in enumerate(POWERS):
+        for p, strip_y in STRIP_Y.items():
             ax.text(
                 -0.01,
-                -0.23 - 0.06 * i,
+                strip_y,
                 _power(p),
                 transform=ax.transAxes,
                 color="#744a7a",
@@ -583,6 +651,7 @@ def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> None:
     ax.set_ylim(bottom=-0.002)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    return groups
 
 
 def comparison_figure(records: list[Record], name: str) -> Figure:
@@ -597,33 +666,13 @@ def comparison_figure(records: list[Record], name: str) -> Figure:
         metrics = ("dbp_delta_q_db", "dbp_delta_snr_db")
         labels = ("固定 DBP 後の |ΔQ| [dB]", "固定 DBP 後の |ΔSNR| [dB]")
         title = "精密 SSFM との差（追加雑音なし）"
-    fig = Figure(figsize=(14, 6 if loaded else 7))
-    fig.subplots_adjust(
-        left=0.075, right=0.98, bottom=0.2 if loaded else 0.32, top=0.79, wspace=0.21
-    )
-    fig.suptitle(title, fontsize=16, y=0.98)
-    fig.text(0.98, 0.95, "縦軸は 0.01 dB まで線形、以降は対数", ha="right", fontsize=9)
-    axes = fig.subplots(1, 2, sharex=True)
-    for ax, y, ylabel in zip(axes, metrics, labels, strict=True):
-        _panel(ax, rows, x, y)
-        ax.set(xlabel=xlabel, ylabel=ylabel)
-    legend = [
-        Line2D([], [], marker=m, ls="", color="0.3", label=_power(p)) for p, m in MARKERS.items()
-    ]
-    legend.extend(
-        Line2D([], [], marker="o", ls="", fillstyle=style, color=color, label=text)
-        for style, color, text in FAMILIES.values()
-    )
-    fig.legend(
-        handles=legend, loc="upper center", ncols=6, bbox_to_anchor=(0.5, 0.915), frameon=False
-    )
+    exclusions: list[str] = []
     if loaded:
         reasons = {
             "reference_above_target": "基準 BER が既に 4% 超",
             "target_missed": "基準 BER 4% 未達",
             "undefined_q": "Q 未定義",
         }
-        exclusions = []
         for rx in runner.RECEIVERS:
             for power in POWERS:
                 group = [r for r in rows if r["power_dbm"] == power]
@@ -635,23 +684,82 @@ def comparison_figure(records: list[Record], name: str) -> Figure:
                     if len(scope) > 40:
                         scope = f"{len(methods)} 方式（内訳は CSV）"
                     exclusions.append(f"{rx.upper()} {_power(power)}（{scope}、{reason}）")
-        if exclusions:
-            fig.text(
-                0.5,
-                0.02,
-                "除外　" + "、".join(exclusions),
-                ha="center",
-                wrap=True,
-                va="bottom",
-                fontsize=9,
-            )
-    else:
-        fig.text(0.075, 0.054, "× 誤りゼロで Q が下限　＋ Q 未定義（いずれも点推定なし）")
-        fig.text(0.57, 0.14, "+3 / +6 dBm は |ΔSNR| を主指標とする")
+    families = {r["method"]: r["family"] for r in rows}
+    key = [m for m in METHOD_NAMES if m in families]
+    # Reserve a separate four-column key below both plots and the bound strip.
+    key_height = 0.28 * math.ceil(len(key) / 4)
+    footer = 0.20 * max(0, len(exclusions) - 1)
+    bottom = key_height + footer + (1.15 if loaded else 3.18)
+    height = bottom + 6.4
+    fig = Figure(figsize=(18, height))
+    fig.subplots_adjust(
+        left=0.065, right=0.98, bottom=bottom / height, top=1 - 1.25 / height, wspace=0.18
+    )
+    fig.suptitle(title, fontsize=16, y=1 - 0.10 / height)
+    fig.text(0.98, 1 - 0.34 / height, "縦軸は 0.01 dB まで線形、以降は対数", ha="right", fontsize=9)
+    fig.text(
+        0.5,
+        1 - 1.03 / height,
+        "英字は方式、数字は送信電力 [dBm]（例　A3 ＝ 精密 SSFM、+3 dBm）",
+        ha="center",
+        fontsize=10,
+    )
+    for i, method in enumerate(key):
+        row, column = divmod(i, 4)
+        fig.text(
+            0.055 + column * 0.235,
+            (key_height + footer + 0.24 - row * 0.28) / height,
+            f"{LETTERS[method]}　{METHOD_NAMES[method]}",
+            color=FAMILIES[families[method]][1],
+            fontsize=10,
+            gid=f"method-{method}",
+        )
+    axes = fig.subplots(1, 2, sharex=True)
+    panels = []
+    for ax, y, ylabel in zip(axes, metrics, labels, strict=True):
+        panels.append(_panel(ax, rows, x, y))
+        ax.set(xlabel=xlabel, ylabel=ylabel)
+    # The second panel can extend the shared x limits.
+    for ax, groups in zip(axes, panels, strict=True):
+        for strip_power, points in groups.items():
+            _point_labels(ax, points, strip=strip_power is not None)
+    legend = [
+        Line2D([], [], marker=m, ls="", color="0.3", label=_power(p)) for p, m in MARKERS.items()
+    ]
+    legend.extend(
+        Line2D([], [], marker="o", ls="", fillstyle=style, color=color, label=text)
+        for style, color, text in FAMILIES.values()
+    )
+    fig.legend(
+        handles=legend,
+        loc="upper center",
+        ncols=6,
+        bbox_to_anchor=(0.5, 1 - 0.43 / height),
+        frameon=False,
+    )
+    if exclusions:
+        fig.text(
+            0.5,
+            0.08 / height,
+            "除外　" + "、".join(exclusions),
+            ha="center",
+            wrap=True,
+            va="bottom",
+            fontsize=9,
+        )
+    elif not loaded:
+        fig.text(
+            0.55,
+            (bottom - 1.13) / height,
+            "× 誤りゼロで Q が下限　＋ Q 未定義（いずれも点推定なし）",
+        )
+        fig.text(0.55, (bottom - 1.55) / height, "+3 / +6 dBm は |ΔSNR| を主指標とする")
         if name == "gpu":
-            fig.text(0.57, 0.09, "精密 SSFM の縦線　破線 0、一点鎖線 +3、点線 +6 dBm")
+            fig.text(
+                0.55, (bottom - 1.97) / height, "精密 SSFM の縦線　破線 0、一点鎖線 +3、点線 +6 dBm"
+            )
     if any(r["comparison"] == "unpaired" for r in rows):
-        fig.text(0.02, 0.95, "CGAN は非対比較", fontsize=9)
+        fig.text(0.04, 1 - 0.34 / height, "CGAN は非対比較", fontsize=9)
     return fig
 
 
