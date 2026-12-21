@@ -186,3 +186,109 @@ def test_co_lstm_reused_states_match_explicit_left_and_right_contexts():
     assert model.context() == SpanContext(2, 8, 2)
     expected = torch.stack([from_final_states(x, i) for i in range(2, 10)], dim=1)
     torch.testing.assert_close(model(x), expected)
+
+
+@pytest.mark.parametrize(
+    "name,params,totals",
+    [
+        ("ofdm_transformer", [617232, 641808], [6165960, 6411720]),
+        ("param_seq2seq", [377624] * 2, [3787672.578125, 3845897.578125]),
+        ("seno", [413616] * 4, [20040400, 68808400, 82978138.75, 294583307.5]),
+        ("seq2seq_fdd", [375056] * 2, [3761872.5, 3819697.5]),
+        ("fdd_transformer", [241296, 251536], [11853160, 31331880]),
+    ],
+)
+def test_model_c_and_original_common_counts(name, params, totals):
+    spec = train.load_model_spec(name)
+    assert spec.assumptions and spec.changes_from_paper
+    for config, size, total in zip(spec.candidates(), params, totals, strict=True):
+        model = build_model(spec.model, config, 4)
+        count = chain_count(model, 65536, 4, 20)
+        assert count["window"]["params"] == size
+        assert count["total"] == total
+
+
+def test_attention_free_projection_and_cyclic_edges():
+    model = build_model("ofdm_transformer", {}, 4).eval()
+    assert model.context() == SpanContext(5, 1, 5) and model.fdd
+    assert not any(isinstance(m, torch.nn.MultiheadAttention) for m in model.modules())
+    ops = model.op_count()
+    assert ops.real_mults == 176 * 256 + 256**2 + 2 * 256 * 1024 + 2 * (3 * 256 + 2) + 256 * 16
+    assert ops.nonlinear_evals == 1024 + 2
+    frames = torch.randn(2, 16, 16)
+    actual = predict_steps(model, frames, 7)
+    expected = model(torch.cat((frames[:, -5:], frames[:, :6]), dim=1))
+    torch.testing.assert_close(actual[:, :1], expected)
+
+
+def test_power_code_follows_sampled_rows_and_leaves_unconditioned_model_unchanged():
+    values = torch.arange(6 * 16, dtype=torch.float32).view(6, 16, 1).expand(-1, -1, 16)
+    examples = train.Examples(values, -values, [6.0, 0.0, 3.0])
+    ctx = SpanContext(2, 4, 2)
+    x, y = examples.sample(ctx, 512, torch.Generator().manual_seed(7))
+    powers = examples.power_mw()
+    conditioned, target = examples.sample(
+        ctx, 512, torch.Generator().manual_seed(7), power_mw=powers
+    )
+    assert torch.equal(conditioned[..., :-1], x) and torch.equal(y, target)
+    expected = torch.tensor([10**0.6, 1.0, 10**0.3])[(x[..., 0] // 32).long()]
+    torch.testing.assert_close(conditioned[..., -1], expected)
+    plain = build_model("seq2seq", {"block": 4}, 4).eval()
+    assert torch.equal(
+        predict_steps(plain, values, 12), predict_steps(plain, values, 12, power_mw=powers)
+    )
+    model = build_model("param_seq2seq", {"block": 4}, 4).eval()
+    assert model.op_count().real_mults - plain.op_count().real_mults == 4 + 8 * 2 * 4 * 80 * 4
+    with pytest.raises(ValueError, match="power"):
+        model(x)
+    assert model(conditioned).shape == target.shape
+    # The same waveform receives different codes even with no labels available.
+    steps = values[:1].expand(6, -1, -1)
+    pred = predict_steps(model, steps, 13, power_mw=powers)
+    torch.testing.assert_close(pred[0], pred[1])
+    assert not torch.allclose(pred[0], pred[2])
+
+
+def test_power_at_inference_comes_from_link_even_at_unseen_power():
+    channel = load_channel_config("test_dp16qam_32gbd_3x80km")
+    model = build_model("param_seq2seq", {"block": 8}, 4)
+    seen = []
+    model.encode.register_forward_pre_hook(lambda _, args: seen.append(args[0]))
+    factory = surrogate_factory(model, 0.034, batch_positions=24)
+    field = torch.zeros(2, 128, dtype=torch.complex128)
+    for power in (1.5, 6.0):
+        span = factory(ForwardLink.build(channel, power, 32, "cpu"))
+        assert span(field, 2).shape == field.shape
+        torch.testing.assert_close(torch.cat(seen), torch.full((4, 1), 10 ** (power / 10)))
+        seen.clear()
+
+
+def test_seno_shared_unroll_matches_four_periodic_single_steps_and_gradients():
+    cfg = dict(block=8, width=8, ffn=16, head_width=4)
+    model = build_model("seno", dict(cfg, steps=4), 4)
+    one = build_model("seno", dict(cfg, steps=1, block=1), 4).eval()
+    one.load_state_dict(model.state_dict())
+    assert model.context() == SpanContext(24, 8, 24) and not model.fdd
+    frames = torch.randn(2, 32, 16)
+    expected = frames
+    for _ in range(4):
+        expected = predict_steps(one, expected, 13)
+    torch.testing.assert_close(predict_steps(model.eval(), frames, 24), expected)
+    model.train()
+    data = train.Examples(frames, frames, [0.0])
+    x, target = data.sample(model.context(), 16, torch.Generator().manual_seed(7))
+    torch.nn.functional.mse_loss(model(x), target).backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters())
+
+
+def test_seno_hand_count_includes_intermediate_centres_and_shared_convolutions():
+    model = build_model("seno", {"steps": 4}, 4)
+    centres = 548 + 536 + 524 + 512
+    cnn_rows = centres + 4 * 4
+    # Five tokens after valid kernel 9. Per layer: projections, QK/AV, FFN,
+    # two products per score and two LayerNorms; head only on the centre.
+    per_layer = 5 * (4 * 128**2 + 2 * 5 * 128 + 2 * 128 * 512 + 2 * 4 * 5 + 2 * (3 * 128 + 2))
+    head = 128 * 32 + 32 * 16
+    ops = model.op_count()
+    assert ops.real_mults == cnn_rows * 16 * 32 * 24 + centres * (2 * per_layer + head)
+    assert ops.nonlinear_evals == cnn_rows * 128 + centres * (2 * 5 * (4 * 5 + 512 + 2) + 32)

@@ -1,0 +1,11 @@
+name: param_seq2seq
+model: param_seq2seq
+config: {fdd: true, layers: 3, hidden: 80, block: 512}
+pads: [2, 6]
+changes_from_paper:
+  - "Shi 2025 OE §2.2, single carrier. Omit fixed span length/80 and sample interval, and undefined rate/spacing."
+  - "Use the common Seq2Seq-FDD stages (16 then 512), mixed powers and MSE."
+assumptions:
+  - "Encode nominal total launch mW (10^(dBm/10)) once per block with a biased linear 1-to-4 map."
+  - "Append the code to each 16-feature step including margins. Same padding in both stages."
+  - "Transfer from stage 1 best, fresh Adam, cosine from 0.1 times the selected LR."

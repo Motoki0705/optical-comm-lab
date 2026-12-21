@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import torch
@@ -22,6 +22,11 @@ from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.physics import SpanFnFactory
 
 
+def launch_powers_mw(powers_dbm: Sequence[float], device: torch.device) -> Tensor:
+    """Nominal dual-polarization powers on the common single carrier."""
+    return torch.tensor([10.0 ** (p / 10) for p in powers_dbm], dtype=torch.float32, device=device)
+
+
 def _blocks(n_symbols: int, out: int) -> int:
     if n_symbols < 1 or n_symbols % out:
         raise ValueError(f"frame length {n_symbols} must be a positive multiple of block {out}")
@@ -29,7 +34,9 @@ def _blocks(n_symbols: int, out: int) -> int:
 
 
 @torch.no_grad()
-def predict_steps(model: SpanSurrogate, steps: Tensor, batch_positions: int) -> Tensor:
+def predict_steps(
+    model: SpanSurrogate, steps: Tensor, batch_positions: int, *, power_mw: Tensor | None = None
+) -> Tensor:
     """Tile each sequence exactly once, batching by output symbols (at least one block)."""
     if batch_positions < 1:
         raise ValueError("batch_positions must be positive")
@@ -40,7 +47,7 @@ def predict_steps(model: SpanSurrogate, steps: Tensor, batch_positions: int) -> 
             predicted = predict(steps_to_field(frame, model.sps).to(model.input_dtype))
             result[row] = field_to_steps(predicted, model.sps)
         return result
-    return _predict_windows(model, predict, steps, batch_positions)
+    return _predict_windows(model, predict, steps, batch_positions, power_mw)
 
 
 def _predict_windows(
@@ -48,6 +55,7 @@ def _predict_windows(
     predict: Callable[[Tensor], Tensor],
     steps: Tensor,
     batch_positions: int,
+    power_mw: Tensor | None,
 ) -> Tensor:
     sequences, symbols, features = steps.shape
     ctx = model.context()
@@ -57,7 +65,9 @@ def _predict_windows(
     for first in range(0, len(result), batch):
         ids = torch.arange(first, min(first + batch, len(result)), device=steps.device)
         starts = torch.stack((ids // per_sequence, ids % per_sequence * ctx.out), dim=1)
-        block = predict(cyclic_windows(steps, starts, ctx))
+        block = predict(
+            cyclic_windows(steps, starts, ctx, power_mw if model.requires_power else None)
+        )
         if block.shape != (len(ids), ctx.out, features):
             raise ValueError(f"unexpected model output shape {block.shape}")
         result[first : first + batch] = block
@@ -97,6 +107,9 @@ def surrogate_factory(
             raise ValueError("model and link disagree on span physics or normalization")
         with torch.no_grad():
             predict = model.inference_map(link.n_symbols)
+        power_mw = None
+        if model.requires_power:
+            power_mw = launch_powers_mw([link.launch_power_dbm], link.device)
         output_scale = scale if model.fdd else scale / link.amplitude_gain
 
         @torch.no_grad()
@@ -107,7 +120,7 @@ def surrogate_factory(
                 target = predict(x)
             else:
                 steps = field_to_steps(x, model.sps).unsqueeze(0)
-                predicted = _predict_windows(model, predict, steps, batch_positions)
+                predicted = _predict_windows(model, predict, steps, batch_positions, power_mw)
                 target = steps_to_field(predicted[0], model.sps)
             unscaled = target.to(field.dtype) * output_scale
             return from_target(link, unscaled, True) if model.fdd else unscaled

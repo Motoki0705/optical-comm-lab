@@ -11,20 +11,35 @@ from collections.abc import Mapping
 from typing import Any
 
 from optical_comm.forward.models.base import SpanSurrogate
-from optical_comm.forward.models.bilstm import BiLSTMConfig, BiLSTMSpan, Seq2SeqConfig, Seq2SeqSpan
+from optical_comm.forward.models.bilstm import (
+    BiLSTMConfig,
+    BiLSTMSpan,
+    ParamSeq2SeqSpan,
+    Seq2SeqConfig,
+    Seq2SeqSpan,
+)
 from optical_comm.forward.models.co_lstm import CoLSTMConfig, CoLSTMSpan
 from optical_comm.forward.models.deeponet import DeepONetConfig, DeepONetSpan
 from optical_comm.forward.models.operators import FNOConfig, FNOSpan, KNOConfig, KNOSpan
+from optical_comm.forward.models.seno import SENOConfig, SENOSpan
 from optical_comm.forward.models.ssfm import (
     LearnedSSFMConfig,
     LearnedSSFMSpan,
     SSFMFNOConfig,
     SSFMFNOSpan,
 )
-from optical_comm.forward.models.transformer import TransformerConfig, TransformerSpan
+from optical_comm.forward.models.transformer import (
+    OFDMTransformerConfig,
+    OFDMTransformerSpan,
+    TransformerConfig,
+    TransformerSpan,
+)
 
 MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "bilstm": (BiLSTMSpan, BiLSTMConfig),
+    "ofdm_transformer": (OFDMTransformerSpan, OFDMTransformerConfig),
+    "param_seq2seq": (ParamSeq2SeqSpan, Seq2SeqConfig),
+    "seno": (SENOSpan, SENOConfig),
     "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),
     "transformer": (TransformerSpan, TransformerConfig),
     "learned_ssfm": (LearnedSSFMSpan, LearnedSSFMConfig),
