@@ -1,4 +1,4 @@
-"""Select and train one learned span or whole-link map on the mixed-power teacher (README §5).
+"""Select and train one learned span or whole-link map at mixed powers (README §5).
 
     python -m optical_comm.forward.train --config fdd_bilstm --dataset <id> \
         --track common --device cuda --evaluate [--q-dataset <id>]
@@ -43,7 +43,9 @@ from optical_comm.forward.models.base import (
 )
 from optical_comm.forward.models.bilstm import Seq2SeqSpan
 from optical_comm.forward.models.overall import CGAN, DirectBiLSTM
+from optical_comm.forward.models.pino import PINOSpan
 from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.surrogate import (
     LinkMap,
     chain_count,
@@ -95,9 +97,9 @@ class ModelSpec:
             if self.windows or self.pads:
                 raise ValueError("full-frame operators have a fixed training crop")
             return [dict(self.config)]
-        if self.model in SEQ_MODELS:
+        if self.model in (*SEQ_MODELS, "pino"):
             if self.windows or not self.pads or min(self.pads) < 0:
-                raise ValueError("Seq2Seq needs non-negative padding candidates")
+                raise ValueError("block models need non-negative padding candidates")
             return [dict(self.config, pad=m) for m in self.pads]
         if self.pads or not self.windows or any(w < 1 or w % 2 == 0 for w in self.windows):
             raise ValueError("single-output models need positive odd window lengths")
@@ -447,7 +449,7 @@ def _training_output(model: SpanSurrogate, x: Tensor, ctx: SpanContext) -> Tenso
 class _Trainer:
     spec: ModelSpec
     cfg: TrainingConfig
-    train: Examples
+    train: Examples | Launches
     val: Examples | LinkValidation
     directory: Path
     summary: dict[str, Any]
@@ -503,7 +505,12 @@ class _Trainer:
         if isinstance(model, Seq2SeqSpan):
             model.set_block(model.config.block if stage == "transfer" else cfg.initial_block)
         ctx = model.context()
-        power_mw = self.train.power_mw() if model.requires_power else None
+        power_mw = (
+            self.train.power_mw()
+            if model.requires_power and isinstance(self.train, Examples)
+            else None
+        )
+        later = None
         warmup = 0 if stage == "transfer" else round(budget * cfg.warmup_fraction)
         schedule = WarmupCosine(rate, warmup, budget)
         optimizer = torch.optim.Adam(model.parameters(), lr=rate)
@@ -522,22 +529,44 @@ class _Trainer:
         }
         self.summary["candidates" if candidate else "stages"].append(record)
         started = time.perf_counter()
+        device = self.train.inputs.device
+        physics_start = started
+        physics_s = 0.0
+        gpu_start = None
+        if isinstance(model, PINOSpan) and device.type == "cuda":
+            gpu_start = torch.cuda.Event(enable_timing=True)
+            gpu_end = torch.cuda.Event(enable_timing=True)
+            gpu_start.record(torch.cuda.current_stream(device))
+            record["physics_gpu_s"] = 0.0
         stale = 0
         for step in range(1, budget + 1):
             lr = schedule.lr_at(step - 1)
             optimizer.param_groups[0]["lr"] = lr
-            x, target = self.train.sample(ctx, cfg.batch_positions, generator, power_mw=power_mw)
             optimizer.zero_grad(set_to_none=True)
-            if isinstance(model, CGAN):
-                loss, d_loss = _adversarial_loss(
-                    model, x, target, discriminator, d_optimizer, cfg.grad_clip
-                )
+            if isinstance(model, PINOSpan):
+                assert isinstance(self.train, Launches)
+                cycle, offset = divmod(step - 1, model.config.refresh)
+                if offset == 0 and self.train.links[0].n_spans > 1:
+                    later = self.train.rollout(model, cfg.batch_positions, cycle)
+                x = self.train.sample(model, later, cfg.batch_positions, generator)
+                residual, boundary = model.losses(x, generator)
+                loss = residual + boundary
                 loss.backward()
-            elif isinstance(model, DirectBiLSTM):
-                loss = _direct_backward(model, x, target)
             else:
-                loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
-                loss.backward()
+                assert isinstance(self.train, Examples)
+                x, target = self.train.sample(
+                    ctx, cfg.batch_positions, generator, power_mw=power_mw
+                )
+                if isinstance(model, CGAN):
+                    loss, d_loss = _adversarial_loss(
+                        model, x, target, discriminator, d_optimizer, cfg.grad_clip
+                    )
+                    loss.backward()
+                elif isinstance(model, DirectBiLSTM):
+                    loss = _direct_backward(model, x, target)
+                else:
+                    loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
+                    loss.backward()
             _step(model, optimizer, cfg.grad_clip)
             record["updates"] = step
             if not candidate:
@@ -547,6 +576,17 @@ class _Trainer:
             if not (due or step == budget or expired):
                 continue
 
+            if isinstance(model, PINOSpan):
+                if gpu_start is not None:
+                    gpu_end.record(torch.cuda.current_stream(device))
+                    gpu_end.synchronize()
+                    record["physics_gpu_s"] += gpu_start.elapsed_time(gpu_end) / 1000
+                physics_s += time.perf_counter() - physics_start
+                record.update(
+                    residual_mse=float(residual.detach()),
+                    boundary_mse=float(boundary.detach()),
+                    physics_training_s=physics_s,
+                )
             validation = validate(model, self.val, cfg.batch_positions)
             if isinstance(model, CGAN):
                 record["discriminator_loss"] = float(d_loss)
@@ -574,6 +614,9 @@ class _Trainer:
             if "stop_reason" in record:
                 break
             model.train()
+            physics_start = time.perf_counter()
+            if gpu_start is not None:
+                gpu_start.record(torch.cuda.current_stream(device))
         return record
 
     def fit(self) -> SpanSurrogate:
@@ -733,11 +776,23 @@ def run_training(
             manifest = read_manifest((dataset_root or default_dataset_root()) / dataset_id)
             channel = load_channel_config(manifest["config"]["channel"])
             summary["sps"] = channel.signal.sps_sim
-            if spec.model in ("learned_ssfm", "ssfm_fno"):
+            if spec.model in ("learned_ssfm", "ssfm_fno", "pino"):
                 params = span_parameters(channel, cfg.scale)
                 spec = replace(spec, config=dict(spec.config, physics=params))
+            train: Examples | Launches
             val: Examples | LinkValidation
-            if spec.model in ("direct_bilstm", "cgan"):
+            if spec.model == "pino":
+                train = Launches.build(
+                    data.ForwardDatasetConfig.from_mapping(manifest["config"]),
+                    channel,
+                    cfg.powers_dbm,
+                    cfg.scale,
+                    device,
+                )
+                val = load_examples(
+                    dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
+                )
+            elif spec.model in ("direct_bilstm", "cgan"):
                 train, val = _link_examples(
                     dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
                 )

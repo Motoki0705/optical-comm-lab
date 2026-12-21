@@ -27,7 +27,29 @@ def _mlp(inputs: int, hidden: list[int], outputs: int) -> nn.Sequential:
     return nn.Sequential(*layers, nn.Linear(inputs, outputs))
 
 
-class DeepONetSpan(SpanSurrogate):
+class BasisSpan(SpanSurrogate):
+    """Shared time basis for each of the four real field components."""
+
+    trunk: nn.Sequential
+    queries: Tensor
+
+    def coefficients(self, x: Tensor) -> Tensor:
+        raise NotImplementedError
+
+    def _combine(self, x: Tensor, basis: Tensor) -> Tensor:
+        samples = self.coefficients(x) @ basis.T
+        return samples.transpose(1, 2).reshape(len(x), self.context().out, self.features)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self._combine(x, self.trunk(self.queries))
+
+    def inference_map(self, n_symbols: int) -> Callable[[Tensor], Tensor]:
+        # All windows ask for the same local times at the end of an 80 km span.
+        basis = self.trunk(self.queries)
+        return lambda x: self._combine(x, basis)
+
+
+class DeepONetSpan(BasisSpan):
     name = "deeponet"
 
     def __init__(self, config: DeepONetConfig, sps: int) -> None:
@@ -46,19 +68,8 @@ class DeepONetSpan(SpanSurrogate):
     def context(self) -> SpanContext:
         return SpanContext(self.config.half_window, 1, self.config.half_window)
 
-    def _combine(self, x: Tensor, basis: Tensor) -> Tensor:
-        coefficients = self.branch(x.flatten(1)).reshape(len(x), 4, self.sps)
-        # Four output components at each sample time, in field_to_steps order.
-        samples = coefficients @ basis.T
-        return samples.transpose(1, 2).reshape(len(x), 1, self.features)
-
-    def forward(self, x: Tensor) -> Tensor:
-        return self._combine(x, self.trunk(self.queries))
-
-    def inference_map(self, n_symbols: int) -> Callable[[Tensor], Tensor]:
-        # All windows ask for the same local times at the end of an 80 km span.
-        basis = self.trunk(self.queries)
-        return lambda x: self._combine(x, basis)
+    def coefficients(self, x: Tensor) -> Tensor:
+        return self.branch(x.flatten(1)).reshape(len(x), 4, self.sps)
 
     def op_count(self) -> WindowOps:
         dense = sum(

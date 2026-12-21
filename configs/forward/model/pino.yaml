@@ -1,0 +1,11 @@
+name: pino
+model: pino
+config: {fdd: false, width: 128, layers: 3, basis: 64, points: 64, refresh: 100}
+pads: [6, 12]
+changes_from_paper:
+  - "Song et al. 2022, arXiv:2208.08868v1 Eq. (3), Figs. 1–5. Replace scalar NLSE with lossy DP Manakov at 32 GBd. Keep eight central symbols and use common margins."
+  - "Share one span map across all 20 spans and powers instead of span-specific transfer. Use SSFM validation pairs for selection only."
+assumptions:
+  - "Separate I and Q branches each read both complex polarizations. Two 64-vector outputs per branch, one shared (z,t) trunk with 64 outputs. All MLPs have three 128-wide GELU layers and linear outputs."
+  - "Network represents exp(alpha L z/2) A/s. Equal real-component MSEs for A/s at z=0 (whole window) and its Manakov residual at 64 uniform interior queries shared by the batch, redrawn each update."
+  - "Sample half from regenerated launches, half uniformly from later span inputs. Refresh detached rollouts before step 1 and every 100 updates, rotating one training frame per power with the reference ASE seeds."

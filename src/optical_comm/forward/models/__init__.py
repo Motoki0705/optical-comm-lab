@@ -22,6 +22,7 @@ from optical_comm.forward.models.co_lstm import CoLSTMConfig, CoLSTMSpan
 from optical_comm.forward.models.deeponet import DeepONetConfig, DeepONetSpan
 from optical_comm.forward.models.operators import FNOConfig, FNOSpan, KNOConfig, KNOSpan
 from optical_comm.forward.models.overall import CGAN, CGANConfig, DirectBiLSTM, DirectConfig
+from optical_comm.forward.models.pino import PINOConfig, PINOSpan
 from optical_comm.forward.models.seno import SENOConfig, SENOSpan
 from optical_comm.forward.models.ssfm import (
     LearnedSSFMConfig,
@@ -50,6 +51,7 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "kno": (KNOSpan, KNOConfig),
     "fno": (FNOSpan, FNOConfig),
     "deeponet": (DeepONetSpan, DeepONetConfig),
+    "pino": (PINOSpan, PINOConfig),
     "co_lstm": (CoLSTMSpan, CoLSTMConfig),
 }
 
