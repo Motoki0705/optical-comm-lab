@@ -1,4 +1,7 @@
-"""Evaluate one span method at one launch power on the test split and save the record.
+"""Evaluate one span or whole-link method at one launch power on the test split and save the record.
+
+Whole-link models replace the span errors with received NMSE. CGAN transmission
+differences are unpaired because the generator draws independent latent noise.
 
 ``outputs/forward/<track>/<method>/<power>/metrics.json`` holds the one-step,
 chained (with and without ASE) and transmission metrics, the paired differences
@@ -48,12 +51,15 @@ from optical_comm.forward.evaluate import (
     one_step_errors,
     paired_difference,
     received_fields,
+    received_nmse,
     recovered_symbols,
+    residual_quantiles,
     seed_of,
     symbol_metrics,
 )
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
+from optical_comm.forward.surrogate import LinkMap
 from optical_comm.simulation.config import load_channel_config
 
 RECEIVERS = ("dbp", "cdc")
@@ -80,7 +86,21 @@ def _git() -> dict[str, Any]:
     }
 
 
+def check_run_path(track: str, name: str) -> None:
+    if (
+        not track
+        or Path(track).is_absolute()
+        or ".." in Path(track).parts
+        or Path(name).name != name
+        or name in ("", "..")
+    ):
+        raise ValueError("expected a relative track and a single run name")
+    if "run_status.json" in (*Path(track).parts, name):
+        raise ValueError("run_status.json is reserved for the mirror status file")
+
+
 def _new_metrics_path(track: str, name: str, power_dbm: float, root: Path | None = None) -> Path:
+    check_run_path(track, name)
     path = (root or outputs_root()) / track / name / power_dir(power_dbm) / "metrics.json"
     if path.exists() or path.is_symlink():
         raise FileExistsError(f"{path} already exists. Choose a new --track.")
@@ -121,7 +141,7 @@ def reference_symbols(
 
 def evaluate_method(
     name: str,
-    factory: SpanFnFactory,
+    factory: SpanFnFactory | LinkMap,
     dataset_id: str,
     power_dbm: float,
     *,
@@ -142,7 +162,17 @@ def evaluate_method(
     """
     out = _new_metrics_path(track, name, power_dbm, root)
     started = time.perf_counter()
-    split = load_span_split(dataset_id, power_dbm, "test", root=dataset_root)
+    unpaired = isinstance(factory, LinkMap) and factory.unpaired
+    if isinstance(factory, LinkMap):
+        split = load_span_split(
+            dataset_id,
+            power_dbm,
+            "test",
+            root=dataset_root,
+            arrays=("x_rx", "tx_symbols", "tx_bits"),
+        )
+    else:
+        split = load_span_split(dataset_id, power_dbm, "test", root=dataset_root)
     channel = load_channel_config(split.meta["channel"])
     if channel.config_hash() != split.meta["channel_hash"]:
         raise ValueError("channel config changed since the dataset was generated")
@@ -167,10 +197,17 @@ def evaluate_method(
             "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         },
     }
-    record["one_step"] = one_step_errors(factory, split, link)
-    per_span, received = chain(factory, split, link)
-    record["chained"] = per_span
-    record["chained_without_ase"] = chain_without_ase(factory, split, link, QUIET_SPANS)
+    if isinstance(factory, LinkMap):
+        received = received_fields(factory, split, link)
+        record["received_nmse"] = received_nmse(received, split)
+        record["comparison"] = "unpaired" if unpaired else "paired"
+        if unpaired:
+            record["linear_residual_quantiles"] = residual_quantiles(received, split, link)
+    else:
+        record["one_step"] = one_step_errors(factory, split, link)
+        per_span, received = chain(factory, split, link)
+        record["chained"] = per_span
+        record["chained_without_ase"] = chain_without_ase(factory, split, link, QUIET_SPANS)
     q_split, q_link = split, link
     if q_dataset_id is not None:  # transmission metrics on the counting-only test frames
         q_split = load_span_split(
@@ -200,7 +237,7 @@ def evaluate_method(
         transmission[receiver] = {
             "reference": m_ref,
             "model": m_model,
-            "paired": paired_difference(m_model, m_ref),
+            "unpaired" if unpaired else "paired": paired_difference(m_model, m_ref),
             "noise_loaded": loaded_noise_q_error(mine, ref, q_split, guard=guard),
         }
     record["transmission"] = transmission

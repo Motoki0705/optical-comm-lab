@@ -24,6 +24,7 @@ import torch
 
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
+from optical_comm.forward.surrogate import LinkMap
 
 WARMUP = 2
 REPEATS = 5
@@ -50,7 +51,7 @@ def _timed(
 
 
 def measure(
-    factory: SpanFnFactory,
+    factory: SpanFnFactory | LinkMap,
     link: ForwardLink,
     seed: np.random.SeedSequence,
     *,
@@ -59,20 +60,37 @@ def measure(
 ) -> dict[str, Any]:
     """Median wall-clock of both scopes and the peak extra device memory."""
     device = link.device
-    span_fn = factory(link)
     with torch.no_grad():
         _, _, x0 = link.launch(seed)
-        noise = [link.ase(seed, k) for k in range(link.n_spans)]
-        gain = link.amplitude_gain
+        if isinstance(factory, LinkMap):
+            draws = factory.draw(link, seed)
+            scope = (
+                "propagation: one link map with pre-drawn latent or ASE, including "
+                "linear ASE propagation if applicable. chain: including draws and copies"
+            )
 
-        def propagation() -> torch.Tensor:
-            field = x0
-            for k in range(link.n_spans):
-                field = span_fn(field, k) * gain + noise[k]
-            return field
+            def propagation() -> torch.Tensor:
+                return factory.predict(link, x0, draws)
 
-        def chain() -> torch.Tensor:
-            return link.propagate(x0, seed, span_fn=span_fn)
+            def chain() -> torch.Tensor:
+                return factory.predict(link, x0, factory.draw(link, seed))
+        else:
+            scope = (
+                "propagation: span maps + gain + adding pre-drawn ASE on the device; "
+                "chain: ForwardLink.propagate incl. host ASE draws and copies"
+            )
+            span_fn = factory(link)
+            noise = [link.ase(seed, k) for k in range(link.n_spans)]
+            gain = link.amplitude_gain
+
+            def propagation() -> torch.Tensor:
+                field = x0
+                for k in range(link.n_spans):
+                    field = span_fn(field, k) * gain + noise[k]
+                return field
+
+            def chain() -> torch.Tensor:
+                return link.propagate(x0, seed, span_fn=span_fn)
 
         peak = None
         if device.type == "cuda":
@@ -95,6 +113,5 @@ def measure(
         "propagation_s": {"median": statistics.median(t_prop), "all": t_prop},
         "chain_s": {"median": statistics.median(t_chain), "all": t_chain},
         "peak_extra_memory_bytes": peak,
-        "scope": "propagation: span maps + gain + adding pre-drawn ASE on the device; "
-        "chain: ForwardLink.propagate incl. host ASE draws and copies",
+        "scope": scope,
     }

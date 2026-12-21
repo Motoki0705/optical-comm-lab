@@ -1,0 +1,10 @@
+name: direct_bilstm
+model: direct_bilstm
+config: {fdd: false, layers: 3, hidden: 80}
+windows: [247, 309]
+changes_from_paper:
+  - "Wang 2020 overall mapping adapted to coherent dual-polarization 16QAM, 1600 km."
+assumptions:
+  - "Distributed BiLSTM backbone and all-time linear readout. ISI window and 25% extension."
+  - "Remove linearly propagated reference ASE from targets and restore it at inference."
+  - "Signal-noise interactions remain in the error. Accumulate gradients in groups of 128."

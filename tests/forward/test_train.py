@@ -178,8 +178,12 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
         assert all(row["validation_block"] == val_block for row in logs)
         assert info["context"]["out"] == val_block
 
-    # Check against physical fields using the independent F3 error accumulator.
     split = load_split(dataset_id, 3.0, "val", root=root)
+    check_physical_nmse(split, channel, model, info)
+
+
+def check_physical_nmse(split, channel, model, info):
+    # Check against physical fields using the independent F3 error accumulator.
     link = ForwardLink.build(channel, 3.0, split.n_symbols, "cpu")
     factory = surrogate_factory(model, info["scale"])
     errors = one_step_errors(factory, split, link)
@@ -357,7 +361,7 @@ def test_mirror_status_name_is_reserved(tmp_path, track, run):
 
 @pytest.mark.parametrize("name", ["ofdm_transformer", "param_seq2seq", "seno"])
 def test_model_c_one_update_per_stage(teachers, tmp_path, name):
-    root, dataset_id, _ = teachers
+    root, dataset_id, channel = teachers
     spec = train.load_model_spec(name)
     transfer = name == "param_seq2seq"
     if transfer:
@@ -386,6 +390,9 @@ def test_model_c_one_update_per_stage(teachers, tmp_path, name):
     assert len(summary["candidates"]) == (4 if name == "seno" else 2)
     assert all("validation" in candidate for candidate in summary["candidates"])
     assert summary["reload_check"]["matched"]
+    model, info = train.load_best(tmp_path / "common" / name / "best.pt")
+    split = data.load_span_split(dataset_id, 3.0, "val", root=root)
+    check_physical_nmse(split, channel, model, info)
     assert summary["updates"] == cfg.max_updates
     if transfer:
         assert [s["block"] for s in summary["stages"]] == [4, 32]

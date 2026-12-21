@@ -1,4 +1,4 @@
-"""Select and train one learned span map on the mixed-power teacher (README §5).
+"""Select and train one learned span or whole-link map on the mixed-power teacher (README §5).
 
     python -m optical_comm.forward.train --config fdd_bilstm --dataset <id> \
         --track common --device cuda --evaluate [--q-dataset <id>]
@@ -18,12 +18,20 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from torch import Tensor, nn
 
 from optical_comm.data.storage import default_dataset_root, load_config_mapping, read_manifest
 from optical_comm.experiments import runner as experiment_runner
 from optical_comm.forward import data, runner
+from optical_comm.forward.evaluate import (
+    received_fields,
+    received_nmse,
+    recovered_symbols,
+    seed_of,
+    symbol_metrics,
+)
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
 from optical_comm.forward.models.base import (
@@ -34,10 +42,13 @@ from optical_comm.forward.models.base import (
     steps_to_field,
 )
 from optical_comm.forward.models.bilstm import Seq2SeqSpan
+from optical_comm.forward.models.overall import CGAN, DirectBiLSTM
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.surrogate import (
+    LinkMap,
     chain_count,
     launch_powers_mw,
+    linear_ase,
     predict_steps,
     surrogate_factory,
     to_target,
@@ -172,6 +183,10 @@ class Examples:
     powers: Sequence[float]
 
     @property
+    def n_symbols(self) -> int:
+        return self.inputs.shape[1]
+
+    @property
     def positions(self) -> int:
         return self.inputs.shape[0] * self.inputs.shape[1]
 
@@ -246,9 +261,145 @@ def load_examples(
     return Examples(inputs, targets, cfg.powers_dbm)
 
 
+@dataclass(frozen=True)
+class LinkValidation:
+    """Keep validation references in memory, isolated from the test-only symbol cache."""
+
+    scale: float
+    frames: list[tuple[data.SpanSplit, ForwardLink, float | None]]
+
+    @property
+    def n_symbols(self) -> int:
+        return self.frames[0][0].n_symbols
+
+    def score(self, model: SpanSurrogate, batch_positions: int) -> dict[str, Any]:
+        factory = LinkMap(model, self.scale, batch_positions)
+        values = {}
+        for split, link, reference_snr in self.frames:
+            fields = received_fields(factory, split, link)
+            if factory.unpaired:
+                snr = _dbp_snr(fields, split, link)
+                if reference_snr is None:
+                    raise ValueError("CGAN needs a validation DBP reference")
+                value = abs(snr - reference_snr)
+            else:
+                value = received_nmse(fields, split)
+            if not math.isfinite(value):
+                raise FloatingPointError("non-finite link validation")
+            values[str(link.launch_power_dbm)] = value
+        if factory.unpaired:
+            return {"score": sum(values.values()) / len(values), "abs_delta_snr_db": values}
+        logs = [math.log10(max(r, sys.float_info.min)) for r in values.values()]
+        return {"score": sum(logs) / len(logs), "received_nmse": values}
+
+
+def _dbp_snr(fields: Sequence[np.ndarray], split: data.SpanSplit, link: ForwardLink) -> float:
+    symbols = [recovered_symbols(y, split.tx_symbols[i], link, "dbp") for i, y in enumerate(fields)]
+    snr = symbol_metrics(symbols, split)["snr_db"]
+    if snr is None or not math.isfinite(snr):
+        raise FloatingPointError("undefined validation DBP SNR")
+    return float(snr)
+
+
+def _link_examples(
+    dataset_id: str,
+    cfg: TrainingConfig,
+    channel: ChannelConfig,
+    device: str,
+    root: Path | None,
+    *,
+    cgan: bool,
+) -> tuple[Examples, LinkValidation]:
+    """The stored symbols and seed reproduce x0, even without any saved span fields."""
+    inputs, targets = [], []
+    validation = LinkValidation(cfg.scale, [])
+    for split in ("train", "val"):
+        for power in cfg.powers_dbm:
+            teacher = data.load_span_split(
+                dataset_id, power, split, root=root, arrays=("tx_symbols", "x_rx", "tx_bits")
+            )
+            if teacher.meta["channel_hash"] != channel.config_hash():
+                raise ValueError("channel config changed since the dataset was generated")
+            link = ForwardLink.build(channel, power, teacher.n_symbols, device)
+            if split == "val":
+                ref = _dbp_snr(list(teacher.x_rx), teacher, link) if cgan else None
+                validation.frames.append((teacher, link, ref))
+                continue
+            for frame, item in enumerate(teacher.meta["frames"]):
+                seed = seed_of(item["seed"])
+                _, symbols, x = link.launch(seed)
+                if not np.array_equal(symbols, teacher.tx_symbols[frame]):
+                    raise ValueError("seed does not reproduce the stored symbols")
+                y = link.propagator.to_tensor(teacher.x_rx[frame].astype(np.complex128))
+                if not cgan:
+                    y = y - linear_ase(link, [link.ase(seed, k) for k in range(link.n_spans)])
+                inputs.append(
+                    field_to_steps((x / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
+                )
+                targets.append(
+                    field_to_steps((y / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
+                )
+    return Examples(torch.stack(inputs), torch.stack(targets), cfg.powers_dbm), validation
+
+
+def _step(network: nn.Module, optimizer: torch.optim.Optimizer, clip: float) -> None:
+    norm = nn.utils.clip_grad_norm_(network.parameters(), clip)
+    if not math.isfinite(float(norm)):
+        raise FloatingPointError("non-finite gradient norm")
+    optimizer.step()
+
+
+def _adversarial_loss(
+    model: CGAN,
+    x: Tensor,
+    target: Tensor,
+    discriminator: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    clip: float,
+) -> tuple[Tensor, Tensor]:
+    """One D step, followed by the differentiable G objective on the same batch."""
+    condition = model.condition(x)
+    fake = model(x)
+    real_pair = torch.cat((condition, target[:, 0]), dim=1)
+    fake_pair = torch.cat((condition, fake[:, 0]), dim=1)
+    discriminator.train().requires_grad_(True)
+    optimizer.zero_grad(set_to_none=True)
+    real_logits, fake_logits = discriminator(torch.cat((real_pair, fake_pair.detach()))).chunk(2)
+
+    # Soft-label log likelihood in logits, including Yang's labels above 1.
+    def cross_entropy(logits: Tensor, low: float, high: float) -> Tensor:
+        labels = torch.empty_like(logits).uniform_(low, high)
+        return (nn.functional.softplus(logits) - labels * logits).mean()
+
+    d_loss = cross_entropy(real_logits, 0.7, 1.2) + cross_entropy(fake_logits, 0, 0.3)
+    d_loss.backward()
+    _step(discriminator, optimizer, clip)
+    discriminator.eval().requires_grad_(False)
+    adversarial = nn.functional.logsigmoid(-discriminator(fake_pair)).mean()
+    l1 = (fake - target).abs().sum(dim=-1).mean()
+    return adversarial + model.config.l1_weight * l1, d_loss.detach()
+
+
+def _direct_backward(model: DirectBiLSTM, x: Tensor, target: Tensor) -> Tensor:
+    """Accumulate one full-batch mean before clipping and a single Adam step."""
+    total = x.new_zeros(())
+    for start in range(0, len(x), 128):
+        batch = slice(start, start + 128)
+        loss = (
+            nn.functional.mse_loss(model(x[batch]), target[batch], reduction="sum") / target.numel()
+        )
+        loss.backward()
+        total += loss.detach()
+    return total
+
+
 @torch.no_grad()
-def validate(model: SpanSurrogate, val: Examples, batch_positions: int) -> dict[str, Any]:
-    """Full one-step energy ratio per power, evaluated with the inference context."""
+def validate(
+    model: SpanSurrogate, val: Examples | LinkValidation, batch_positions: int
+) -> dict[str, Any]:
+    """Evaluate the declared selection metric in the inference context."""
+    if isinstance(val, LinkValidation):
+        return val.score(model, batch_positions)
     model.eval()
     predicted = predict_steps(
         model,
@@ -297,7 +448,7 @@ class _Trainer:
     spec: ModelSpec
     cfg: TrainingConfig
     train: Examples
-    val: Examples
+    val: Examples | LinkValidation
     directory: Path
     summary: dict[str, Any]
 
@@ -320,7 +471,7 @@ class _Trainer:
             "config": asdict(model.config),
             "sps": model.sps,
             "scale": self.cfg.scale,
-            "context": asdict(_inference_context(model, self.val.inputs.shape[1])),
+            "context": asdict(_inference_context(model, self.val.n_symbols)),
             "stage": stage,
             "updates": self.summary["updates"],
             "learning_rate": rate,
@@ -356,6 +507,11 @@ class _Trainer:
         warmup = 0 if stage == "transfer" else round(budget * cfg.warmup_fraction)
         schedule = WarmupCosine(rate, warmup, budget)
         optimizer = torch.optim.Adam(model.parameters(), lr=rate)
+        if isinstance(model, CGAN):
+            discriminator = model.discriminator().to(self.train.inputs.device)
+            d_optimizer = torch.optim.Adam(
+                discriminator.parameters(), lr=model.config.discriminator_lr
+            )
         record: dict[str, Any] = {
             "stage": stage,
             "config": asdict(model.config),
@@ -372,12 +528,17 @@ class _Trainer:
             optimizer.param_groups[0]["lr"] = lr
             x, target = self.train.sample(ctx, cfg.batch_positions, generator, power_mw=power_mw)
             optimizer.zero_grad(set_to_none=True)
-            loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
-            loss.backward()
-            norm = nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
-            if not math.isfinite(float(norm)):
-                raise FloatingPointError("non-finite gradient norm")
-            optimizer.step()
+            if isinstance(model, CGAN):
+                loss, d_loss = _adversarial_loss(
+                    model, x, target, discriminator, d_optimizer, cfg.grad_clip
+                )
+                loss.backward()
+            elif isinstance(model, DirectBiLSTM):
+                loss = _direct_backward(model, x, target)
+            else:
+                loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
+                loss.backward()
+            _step(model, optimizer, cfg.grad_clip)
             record["updates"] = step
             if not candidate:
                 self.summary["updates"] += 1
@@ -387,6 +548,8 @@ class _Trainer:
                 continue
 
             validation = validate(model, self.val, cfg.batch_positions)
+            if isinstance(model, CGAN):
+                record["discriminator_loss"] = float(d_loss)
             record["validation"] = validation
             if not candidate:
                 improved = self.checkpoint(model, stage, rate, validation)
@@ -405,7 +568,7 @@ class _Trainer:
                     "main_updates": self.summary["updates"],
                     "lr": lr,
                     "loss": float(loss.detach()),
-                    "validation_block": _inference_context(model, self.val.inputs.shape[1]).out,
+                    "validation_block": _inference_context(model, self.val.n_symbols).out,
                 }
             )
             if "stop_reason" in record:
@@ -420,7 +583,7 @@ class _Trainer:
         budget = cfg.first_stage_budget() if seq else cfg.max_updates
         if seq:
             block = self.spec.config["block"]
-            if block < 1 or cfg.batch_positions % block or self.val.inputs.shape[1] % block:
+            if block < 1 or cfg.batch_positions % block or self.val.n_symbols % block:
                 raise ValueError("Seq2Seq block must divide batch_positions and validation length")
         for config in self.spec.candidates():
             for rate in cfg.learning_rates:
@@ -439,7 +602,7 @@ class _Trainer:
                     self.log(failed)
         viable = [c for c in self.summary["candidates"] if "validation" in c]
         if not viable:
-            raise FloatingPointError("no candidate has finite validation NMSE")
+            raise FloatingPointError("no candidate has finite validation metric")
         chosen = min(viable, key=lambda c: c["validation"]["score"])
         self.summary["selected"] = chosen
         rate = chosen["learning_rate"]
@@ -483,9 +646,12 @@ class _Trainer:
         matches = (
             info == self.summary["best"]
             and math.isclose(expected["score"], check["score"], abs_tol=1e-6)
+            and check.keys() == expected.keys()
             and all(
-                math.isclose(value, check["nmse"][power], rel_tol=1e-6, abs_tol=1e-12)
-                for power, value in expected["nmse"].items()
+                math.isclose(value, check[metric][power], rel_tol=1e-6, abs_tol=1e-12)
+                for metric, values in expected.items()
+                if metric != "score"
+                for power, value in values.items()
             )
         )
         self.summary["reload_check"] = {"matched": matches, "validation": check}
@@ -537,16 +703,7 @@ def run_training(
 ) -> dict[str, Any]:
     """One run, one GPU lock including selection, reload and optional test evaluation."""
     name = run or spec.name
-    if (
-        not track
-        or Path(track).is_absolute()
-        or ".." in Path(track).parts
-        or Path(name).name != name
-        or name in ("", "..")
-    ):
-        raise ValueError("expected a relative track and a single run name")
-    if "run_status.json" in (*Path(track).parts, name):
-        raise ValueError("run_status.json is reserved for the mirror status file")
+    runner.check_run_path(track, name)
     if q_dataset_id is not None and not evaluate:
         raise ValueError("--q-dataset requires --evaluate")
     directory = (root or runner.outputs_root()) / track / name
@@ -579,18 +736,24 @@ def run_training(
             if spec.model in ("learned_ssfm", "ssfm_fno"):
                 params = span_parameters(channel, cfg.scale)
                 spec = replace(spec, config=dict(spec.config, physics=params))
-            train, val = (
-                load_examples(
-                    dataset_id,
-                    split,
-                    cfg,
-                    channel,
-                    fdd=spec.config["fdd"],
-                    device=device,
-                    root=dataset_root,
+            val: Examples | LinkValidation
+            if spec.model in ("direct_bilstm", "cgan"):
+                train, val = _link_examples(
+                    dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
                 )
-                for split in ("train", "val")
-            )
+            else:
+                train, val = (
+                    load_examples(
+                        dataset_id,
+                        split,
+                        cfg,
+                        channel,
+                        fdd=spec.config["fdd"],
+                        device=device,
+                        root=dataset_root,
+                    )
+                    for split in ("train", "val")
+                )
             summary["train_positions"] = train.positions
             model = _Trainer(spec, cfg, train, val, directory, summary).fit()
             del train, val
@@ -602,7 +765,11 @@ def run_training(
             if evaluate:
                 test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
-                factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
+                factory = (
+                    LinkMap(model, cfg.scale, cfg.batch_positions)
+                    if model.kind == "link"
+                    else surrogate_factory(model, cfg.scale, cfg.batch_positions)
+                )
                 for power in cfg.powers_dbm:
                     runner.evaluate_method(
                         name,

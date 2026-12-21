@@ -292,3 +292,21 @@ def test_seno_hand_count_includes_intermediate_centres_and_shared_convolutions()
     ops = model.op_count()
     assert ops.real_mults == cnn_rows * 16 * 32 * 24 + centres * (2 * per_layer + head)
     assert ops.nonlinear_evals == cnn_rows * 128 + centres * (2 * 5 * (4 * 5 + 512 + 2) + 32)
+
+
+@pytest.mark.parametrize(
+    "name,params,totals",
+    [
+        ("bilstm", [405776, 436496], [48443680, 93160480]),
+        ("fdd_bilstm", [385296, 405776], [18638560, 48449760]),
+        ("transformer", [251536, 266896], [31325800, 61753480]),
+    ],
+)
+def test_distributed_window_counts(name, params, totals):
+    spec = train.load_model_spec(name)
+    for config, size, total in zip(spec.candidates(), params, totals, strict=True):
+        model = build_model(spec.model, config, 4)
+        count = chain_count(model, 65536, 4, 20)
+        assert count["windows_per_span"] == 65536
+        assert count["window"]["params"] == size
+        assert count["total"] == total

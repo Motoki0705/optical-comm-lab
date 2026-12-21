@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import torch
 from torch import Tensor
 
@@ -18,8 +20,10 @@ from optical_comm.forward.models.base import (
     field_to_steps,
     steps_to_field,
 )
+from optical_comm.forward.models.overall import CGAN
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.physics import SpanFnFactory
+from optical_comm.simulation.pipeline import stream_seed
 
 
 def launch_powers_mw(powers_dbm: Sequence[float], device: torch.device) -> Tensor:
@@ -56,6 +60,8 @@ def _predict_windows(
     steps: Tensor,
     batch_positions: int,
     power_mw: Tensor | None,
+    *,
+    latent: Tensor | None = None,
 ) -> Tensor:
     sequences, symbols, features = steps.shape
     ctx = model.context()
@@ -65,9 +71,11 @@ def _predict_windows(
     for first in range(0, len(result), batch):
         ids = torch.arange(first, min(first + batch, len(result)), device=steps.device)
         starts = torch.stack((ids // per_sequence, ids % per_sequence * ctx.out), dim=1)
-        block = predict(
-            cyclic_windows(steps, starts, ctx, power_mw if model.requires_power else None)
-        )
+        windows = cyclic_windows(steps, starts, ctx, power_mw if model.requires_power else None)
+        if isinstance(model, CGAN) and latent is not None:
+            block = model(windows, latent[first : first + batch])
+        else:
+            block = predict(windows)
         if block.shape != (len(ids), ctx.out, features):
             raise ValueError(f"unexpected model output shape {block.shape}")
         result[first : first + batch] = block
@@ -92,6 +100,8 @@ def surrogate_factory(
     model: SpanSurrogate, scale: float, batch_positions: int = 4096
 ) -> SpanFnFactory:
     """Run each map at its declared precision and restore the channel dtype."""
+    if model.kind == "link":
+        raise ValueError("use LinkMap for whole-link models")
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError("scale must be finite and positive")
     if batch_positions < 1:
@@ -130,6 +140,63 @@ def surrogate_factory(
     return factory
 
 
+def linear_ase(link: ForwardLink, draws: Sequence[Tensor]) -> Tensor:
+    """Sum D^(S-1-k) n_k via a recurrence, D = sqrt(G) L. No step after the last EDFA."""
+    if len(draws) != link.n_spans:
+        raise ValueError("need one ASE draw per amplifier")
+    noise = draws[0]
+    for draw in draws[1:]:
+        noise = (
+            link.propagator.run(noise, [link.channel.span_length], []) * link.amplitude_gain + draw
+        )
+    return noise
+
+
+@dataclass(frozen=True)
+class LinkMap:
+    """One launch-to-reception map. Random inputs can be drawn outside the timer."""
+
+    model: SpanSurrogate
+    scale: float
+    batch_positions: int
+
+    def __post_init__(self) -> None:
+        if self.model.kind != "link" or self.batch_positions < 1 or not 0 < self.scale < math.inf:
+            raise ValueError("expected a link model, positive batch size and finite positive scale")
+        self.model.eval()
+
+    @property
+    def unpaired(self) -> bool:
+        return isinstance(self.model, CGAN)
+
+    def draw(self, link: ForwardLink, seed: np.random.SeedSequence) -> list[Tensor]:
+        if self.unpaired:
+            # Stream 3 is disjoint from bits, ASE and WDM. Draw once per frame
+            # so batching, reloads and the q64 prefix all use the same z.
+            rng = np.random.default_rng(stream_seed(seed, 3))
+            z = rng.standard_normal((link.n_symbols, self.model.config.latent), dtype=np.float32)
+            return [torch.as_tensor(z, device=link.device)]
+        return [link.ase(seed, k) for k in range(link.n_spans)]
+
+    @torch.no_grad()
+    def predict(self, link: ForwardLink, field: Tensor, draws: list[Tensor]) -> Tensor:
+        model = self.model
+        if model.sps != link.channel.signal.sps_sim:
+            raise ValueError("model and channel disagree on samples per symbol")
+        steps = field_to_steps((field / self.scale).to(model.input_dtype), model.sps)
+        power = launch_powers_mw([link.launch_power_dbm], link.device) if self.unpaired else None
+        predicted = _predict_windows(
+            model,
+            model,
+            steps[None],
+            self.batch_positions if self.unpaired else min(self.batch_positions, 512),
+            power,
+            latent=draws[0] if self.unpaired else None,
+        )
+        out = steps_to_field(predicted[0], model.sps).to(field.dtype) * self.scale
+        return out if self.unpaired else out + linear_ase(link, draws)
+
+
 def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) -> dict[str, Any]:
     """Same per-polarization-symbol units as complexity.ssfm_link_count.
 
@@ -146,6 +213,25 @@ def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) ->
     finally:
         model.train(training)
     windows = 1 if model.kind == "field" else _blocks(n_symbols, ops.out)
+    if model.kind == "link":
+        # Direct BiLSTM restores the linear ASE sum. CGAN has no external EDFA.
+        steps = 0 if isinstance(model, CGAN) else n_spans - 1
+        noise = steps * complexity.ssfm_span_mults(n, 0)["total"] if steps else 0.0
+        parts = {
+            "network": windows * ops.real_mults,
+            "scaling": 2 * complexity.gain_mults(n),
+            "linear_ase": noise,
+        }
+        return {
+            "unit": "real multiplications per polarization symbol, all spans",
+            "n_symbols": n_symbols,
+            "n_spans": n_spans,
+            "window": ops.to_dict(),
+            "windows_per_link": windows,
+            "per_link": {k: complexity.per_pol_symbol(v, n_symbols) for k, v in parts.items()},
+            "total": complexity.per_pol_symbol(sum(parts.values()), n_symbols),
+            "nonlinear_evals": complexity.per_pol_symbol(windows * ops.nonlinear_evals, n_symbols),
+        }
     span = {
         "network": windows * ops.real_mults,
         "scaling": 2 * 2 * complexity.REAL_TIMES_COMPLEX * n,

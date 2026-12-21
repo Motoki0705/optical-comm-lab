@@ -29,6 +29,7 @@ from optical_comm.evaluation.metrics import ber_report, q_from_ber, snr_db
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.forward.physics import SpanFnFactory, linear_span
+from optical_comm.forward.surrogate import LinkMap
 from optical_comm.simulation.config import ChannelConfig
 from optical_comm.simulation.transmitter.modulation import symbols_to_bits
 
@@ -122,10 +123,10 @@ def chain(
 
 
 def received_fields(
-    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink
+    factory: SpanFnFactory | LinkMap, split: SpanSplit, link: ForwardLink
 ) -> list[np.ndarray]:
-    """Chained received fields of every frame (launch from the stored ``x_0`` or the seed)."""
-    span_fn = factory(link)
+    """Chained or whole-link fields (launch from the stored ``x_0`` or the seed)."""
+    span_fn = None if isinstance(factory, LinkMap) else factory(link)
     received: list[np.ndarray] = []
     with torch.no_grad():
         for frame in range(split.n_frames):
@@ -138,8 +139,39 @@ def received_fields(
                     raise ValueError(
                         f"frame {frame}: the seed does not reproduce the stored symbols"
                     )
-            received.append(link.propagate(x, seed, span_fn=span_fn).cpu().numpy())
+            if isinstance(factory, LinkMap):
+                out = factory.predict(link, x, factory.draw(link, seed))
+            else:
+                out = link.propagate(x, seed, span_fn=span_fn)
+            received.append(out.cpu().numpy())
     return received
+
+
+def received_nmse(fields: Sequence[np.ndarray], split: SpanSplit) -> float:
+    """Whole-link error, pooled before division over frames, polarizations and samples."""
+    error = sum(float(np.sum(np.abs(y - x) ** 2)) for y, x in zip(fields, split.x_rx, strict=True))
+    return error / float(np.sum(np.abs(split.x_rx) ** 2, dtype=np.float64))
+
+
+def residual_quantiles(
+    fields: Sequence[np.ndarray], split: SpanSplit, link: ForwardLink
+) -> dict[str, Any]:
+    """Compare marginal field errors against a common noiseless linear signal."""
+    ref, model = [], []
+    for frame, y in enumerate(fields):
+        _, _, x = link.launch(seed_of(split.meta["frames"][frame]["seed"]))
+        for _ in range(link.n_spans):
+            x = link.propagator.run(x, [link.channel.span_length], []) * link.amplitude_gain
+        baseline = x.cpu().numpy()
+        rms = np.sqrt(np.mean(np.abs(baseline) ** 2))
+        ref.append(np.abs(split.x_rx[frame] - baseline) / rms)
+        model.append(np.abs(y - baseline) / rms)
+    probs = [0.1, 0.5, 0.9, 0.99]
+    return {
+        "probabilities": probs,
+        "reference": np.quantile(ref, probs).tolist(),
+        "model": np.quantile(model, probs).tolist(),
+    }
 
 
 def chain_without_ase(
