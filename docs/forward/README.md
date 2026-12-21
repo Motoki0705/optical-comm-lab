@@ -38,6 +38,25 @@
 - **分割はフレーム単位で先に決めます**。同じフレームの全スパン・全窓・同じ seed の条件違いは同じ分割に残ります。seed は `data.generation.frame_seed(root_seed, split, power, frame)` と同じ規約で、root seed は補償側のデータと別の値です。
 - 規模（予定）: train 8 フレーム × 16384 シンボル、val 2 × 16384、test 4 × 65536（電力ごと）。test のフレーム長と guard は補償側と同じです。Q を数える test は、基準の誤り数を見て増やすことがあります（§6）。この判断には学習型モデルの結果を使いません。
 
+結果を出す実行はメインのチェックアウト `M` の `main` で行います。再生成と §5 の学習の前に、次の設定をします。
+
+```sh
+M=/home/kamimura/projects/optical-comm-lab
+cd "$M" && test "$(git branch --show-current)" = main || exit 1
+python="$M/.venv-nlc/bin/python"
+export PYTHONPATH="$M/src" NLC_DATASET_ROOT="$M/datasets" NLC_OUTPUTS_ROOT="$M/outputs"
+mkdir -p "$M/outputs/logs"
+```
+
+教師データと Q 専用データを照合し、欠けたファイルを再生成します。
+
+```sh
+for config in fwd_sc_dp16qam_32gbd_20x80km fwd_sc_dp16qam_32gbd_20x80km_q64; do
+    "$python" -m optical_comm.forward.data --config "$config" --device cuda \
+        >> "$M/outputs/logs/fwd78-$config.log" 2>&1 || exit 1
+done
+```
+
 ## 4. 方式の分類と入出力
 
 | 種類 | 入力 → 出力 | 例 |
@@ -105,12 +124,16 @@
 
 共通 KNO は 20 回の写像、各層 32 組の全長 FFT・逆 FFT と 36,045 個の 32×32 複素行列積、入出力変換・尺度・利得を含みます。パラメータは実数 724,292 個で、原報表 V の 9,839,908 個と異なります。0.1 km 換算は各スパンで線形 801 回、Kerr 800 回と利得を含みます。原報の FFT 長・モード・スパンごとの実行回数と計数内訳が不明なため、差の寄与は分離できません。Learned SSFM の固定版からの増分は 20 スパンで `20 × (16 + 34 K)` 回（入出力の尺度と強度の重み付き和）です。
 
-設定は `configs/forward/model/` と `configs/forward/training/common.yaml` にあります。次の例は新しい `outputs/forward/common/fdd_bilstm/` に記録します。別の実行名は `--run` で指定します。再読込検証後に test を評価するときだけ `--evaluate` を追加し、Q 専用データがある場合は `--q-dataset <id>` も指定します。
+設定は `configs/forward/model/` と `configs/forward/training/common.yaml` にあります。§3 の設定で、次の例は再読込検証後に test まで評価します。結果は `$M/outputs/forward/common/fdd_bilstm/` に記録します。別の実行名は `--run` で指定します。学習だけのときは `--evaluate` と `--q-dataset` を省きます。
 
 ```sh
-python -m optical_comm.forward.train --config configs/forward/model/fdd_bilstm.yaml \
-    --dataset "$dataset_id" --track common --device cuda
+"$python" -m optical_comm.forward.train --config fdd_bilstm \
+    --dataset fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978 --track common --device cuda \
+    --evaluate --q-dataset fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0 \
+    >> "$M/outputs/logs/fwd78-train-fdd_bilstm.log" 2>&1
 ```
+
+GPU は `$M/outputs/.gpu.lock` で共有します。`train.py` が候補の選択から評価までロックを保持します。外側で重ねて取りません。
 
 ## 6. 評価（F3、#81）
 
@@ -162,6 +185,18 @@ python -m optical_comm.forward.train --config configs/forward/model/fdd_bilstm.y
 | `src/optical_comm/forward/` | 伝搬のループ、教師データ、方式、学習、評価、計数 |
 | `configs/forward/` | 順方向のデータ・方式・学習の設定 |
 | `tests/forward/` | 一致・分割・計数・評価のテスト |
-| `datasets/fwd_*` | 教師データ（manifest は追跡、HDF5 は管理外） |
-| `outputs/forward/<系統>/<run>/` | 設定、来歴、ログ、best、指標、計算量、計時 |
+| `$M/datasets/fwd_*/` | 教師データと Q 専用データ（manifest は追跡、HDF5 と .lock は管理外） |
+| `$M/outputs/forward/<系統>/<run>/` | 設定、来歴、学習履歴、best、指標、計算量、計時 |
+| `$M/outputs/forward/reference/` | 精密 SSFM の受信シンボル |
+| `$M/outputs/logs/` | ジョブのログとキューの記録 |
 | `reports/forward/` | 図、点の由来を追える CSV、日本語報告 |
+
+開発は `$M/.worktrees/` 配下で行います。テストと smoke は作業ツリーのルートで、専用のシェルを使います。表示されるパスが `$PWD/src/` 配下にあることを確かめます。smoke には毎回新しい実行名を付けます。
+
+```sh
+M=/home/kamimura/projects/optical-comm-lab
+python="$M/.venv-nlc/bin/python"
+export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$M/outputs" NLC_DATASET_ROOT="$M/datasets"
+"$python" -c 'import optical_comm; print(optical_comm.__file__)'
+CUDA_VISIBLE_DEVICES="" "$python" -m pytest tests/forward -m "not gpu"
+```

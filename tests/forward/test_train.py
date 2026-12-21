@@ -184,6 +184,22 @@ def test_selection_training_reload_and_evaluation(teachers, tmp_path, monkeypatc
     assert physical == pytest.approx(info["validation"]["nmse"]["3.0"], rel=1e-6)
 
 
+@pytest.mark.parametrize("existing", [None, "best.pt", "train_summary.json"])
+def test_training_rejects_existing_run(tmp_path, monkeypatch, existing):
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path))
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "datasets"))
+    run = tmp_path / "forward/common/fdd_bilstm"
+    run.mkdir(parents=True)
+    if existing:
+        (run / existing).write_bytes(b"keep")
+
+    with pytest.raises(FileExistsError):
+        train.main(["--config", "fdd_bilstm", "--dataset", "waveform", "--device", "cpu"])
+    assert {p.name: p.read_bytes() for p in run.iterdir()} == (
+        {existing: b"keep"} if existing else {}
+    )
+
+
 def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatch):
     root, dataset_id, _ = teachers
     qcfg = replace(
@@ -197,7 +213,7 @@ def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatc
     model_path.write_text(json.dumps(asdict(spec)))
     training_path.write_text(json.dumps(asdict(TINY)))
     monkeypatch.setenv("NLC_DATASET_ROOT", str(root))
-    monkeypatch.setattr(train.runner, "outputs_root", lambda: tmp_path)
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path))
     train.main(
         [
             "--config",
@@ -216,7 +232,7 @@ def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatc
             "--no-timing",
         ]
     )
-    out = tmp_path / "common" / spec.name
+    out = tmp_path / "forward" / "common" / spec.name
     summary = json.loads((out / "train_summary.json").read_text())
     assert summary["reload_check"]["matched"]
     for power in POWERS:
