@@ -877,6 +877,9 @@ def run_training(
             summary["wall_time_s"] = time.perf_counter() - started
             runner._write_json(path, summary)
             if evaluate:
+                if paper is not None and paper.study not in (3, 9, 13):
+                    summary["evaluation_status"] = "not_implemented"
+                    raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装")
                 test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 if paper is not None and paper.study in (3, 9):
                     span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)

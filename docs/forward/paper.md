@@ -106,6 +106,8 @@ export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$
 
 `--plan` は `configs/forward/paper/` の研究名または YAML パスです。`generate` は `$NLC_DATASET_ROOT/fwd_paper_<研究名>-<ハッシュ>/` に教師を保存します。manifest は追跡し、HDF5 は管理外です。再生成時は既存データのハッシュを照合します。`train` は同じ設定からデータ ID を求め、`$NLC_OUTPUTS_ROOT/forward/paper/<研究名>/` に解決済み設定と元の指定（`config.json`）、状態、学習記録、重みを保存します。既存の実行先は上書きしません。
 
+研究3・9・13以外は `load_plan` が拒否します。`run_training(paper=...)` に直接渡した場合も、best の再読込と validation 一致の確認後、test を読む前に `NotImplementedError` で停止します。`train_summary.json` の `evaluation_status` は `not_implemented`、`run_status.json` の `status` は `failed` になります。
+
 - `kno` は best の validation 一致後、独立 test で電力別の `metrics.json` に1段・累積 NMSE と乗算数を記録します。専用の Q データは使わず、同じ paper test の両端各1024シンボルを除いて固定 DBP・CDC 後の ΔQ と ΔSNR を測ります。評価位置が残らない場合は受信評価を省き理由を記録します。ゼロ誤り等で ΔQ を決められない場合は状態を記録します。
 - `fdd_bilstm`（研究3）は下記の全帯域 NMSE を5電力で保存します。評価完了時に `train_summary.json` の `evaluation_status` は `full_band_nmse`、`run_status.json` は `complete` になります。
 - `co_lstm`（研究9）は best の validation 一致後、独立 test で下記の距離別・偏波別評価を行います。完了時に `train_summary.json` の `evaluation_status` は `distance_cdc_snr`、`run_status.json` の `status` は `complete` になります。
@@ -123,7 +125,7 @@ paper の研究3だけ、best の再読込と validation 一致を確認して�
 
 ### 研究9の距離別・偏波別評価と事前検証（F11c、実装済み）
 
-paper の研究9では `runner.evaluate_distance_cdc` が 80 km × 20 段、ASE あり、送信側の事前分散補償なしを確認します。計数は 16384 × 8 ＝ 131072 点の FFT に既存の `chain_count` を使い、20 段分を `complexity` に残します。DBP 後の ΔQ は原報の星座 SNR の比較対象外なので計算せず、理由を `dbp_skipped` に記録します。
+paper の研究9では `runner.evaluate_distance_cdc` が 80 km × 20 段、ASE あり、送信側の事前分散補償なしの4条件を確認し、1つでも外れれば test を読む前に拒否します。計数は 16384 × 8 ＝ 131072 点の FFT に既存の `chain_count` を使い、20 段分を `complexity` に残します。DBP 後の ΔQ は原報の星座 SNR の比較対象外なので計算せず、理由を `dbp_skipped` に記録します。
 
 1. `evaluate.cdc_by_distance` はフレームごとに同じ送信場から精密 SSFM と Co-LSTM を独立に伝搬します。`ForwardLink.propagate` を各系で 10 段ずつ 2 回呼び、10 段目の EDFA 後の場をそのまま各系の後半へ渡します。フレーム seed は共通、`first_span` は 0 → 10 とし、全増幅器で偏波ごとの ASE を両系で一致させます。
 2. 10・20 段の EDFA 後の各場に、`channel.with_overrides({"fiber": {"n_spans": k}})` で作った距離別の受信用設定を使います。同じ距離の両系に同じ設定で `recovered_symbols` を呼び、`link.receive` と `common_dsp` を各 1 回適用します。CDC 長は 800、1600 km です。
