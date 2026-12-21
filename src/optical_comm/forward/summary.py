@@ -1,0 +1,521 @@
+"""Read the fixed common test runs, without loading checkpoints or rerunning inference."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import statistics
+from collections.abc import Sequence
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Literal
+
+from matplotlib import font_manager, rc_context
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+
+from optical_comm.data.storage import repo_root
+from optical_comm.evaluation.metrics import ber_report, q_from_ber
+from optical_comm.forward import runner, timing, train
+from optical_comm.forward.data import load_forward_dataset_config, power_dir
+from optical_comm.forward.evaluate import PAPER_TARGET_BER, fixed_dbp, paired_difference
+from optical_comm.simulation.config import load_channel_config
+
+type Record = dict[str, Any]
+PHYSICS = ("precise", "linear", "ssfm1", "ssfm2", "ssfm4", "ssfm8")
+LINK = ("direct_bilstm", "cgan")
+POWERS = (0, 3, 6)
+WAVE = "fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978"
+Q64 = "fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0"
+COST = "real_mults_per_pol_symbol"
+RX_FIELDS = (
+    "delta_snr_db delta_q_db delta_q_status delta_q_low95_db delta_q_high95_db "
+    "loaded_delta_q_db loaded_status loaded_reference_ber"
+).split()
+FIELDS = [
+    *(
+        "method power_dbm family derivative comparison run_dir exclusion_reason git_commit "
+        "invocation dataset_id q_dataset_id root_seed seed selected_window selected_pad "
+        "selected_steps learning_rate "
+        "updates stop_reason main_wall_time_s wall_time_s train_gpu_s"
+    ).split(),
+    COST,
+    "params",
+    *(f"{rx}_{key}" for rx in runner.RECEIVERS for key in RX_FIELDS),
+    *(
+        "one_step_nmse chained_nmse_20 received_nmse propagation_s chain_s "
+        "propagation_speedup chain_speedup peak_extra_memory_bytes"
+    ).split(),
+]
+
+
+def _check(ok: bool, reason: str) -> None:
+    if not ok:
+        raise ValueError(reason)
+
+
+def _read(path: Path) -> Record:
+    record = json.loads(path.read_text(encoding="utf-8"))
+    _check(isinstance(record, dict), f"invalid object in {path.name}")
+    return record
+
+
+def _training(path: Path) -> tuple[Record, Record]:
+    _check(path.is_dir(), "missing run directory")
+    status = _read(path / "run_status.json")
+    _check(status["status"] == "complete", f"run_status={status['status']}")
+    s = _read(path / "train_summary.json")
+    _check(s["run"] == s["model"]["name"] == path.name == status["run"], "run/model")
+    _check(s["training"] == asdict(train.load_training_config()), "training config/seed")
+    _check(s["model"]["model"] == train.load_model_spec(path.name).model, "model architecture")
+    _check(s["exception"] is None, f"training exception {s['exception']}")
+    _check(s["reload_check"]["matched"] is True, "reload_check failed")
+    _check(s["dataset_id"] == WAVE and s["track"] == "common", "training dataset/track")
+    _check(s["device"] == "cuda" and s["git_dirty_src"] is False, "training device/source")
+    for name in ("best.pt", "last.pt", "train_log.jsonl"):
+        file = path / name
+        _check(file.is_file() and file.stat().st_size > 0, f"missing or empty {name}")
+
+    # Use the recorded validation choice, including the original LR before any transfer.
+    chosen = s["selected"]
+    cfg = chosen["config"]
+    _check(chosen in s["candidates"] and cfg == s["best"]["config"], "selected candidate")
+    _check(chosen["learning_rate"] in s["training"]["learning_rates"], "learning_rate")
+    _check(
+        math.isfinite(chosen["validation"]["score"])
+        and math.isfinite(s["best"]["validation"]["score"]),
+        "validation score",
+    )
+    _check(
+        math.isfinite(s["wall_time_s"]) and s["wall_time_s"] >= s["main_wall_time_s"] > 0,
+        "training time",
+    )
+    _check(s["stop_reason"] in ("early_stopping", "time_limit", "max_updates"), "stop_reason")
+    _check(s["updates"] == sum(stage["updates"] for stage in s["stages"]) > 0, "updates")
+    gpu = [stage.get("physics_gpu_s") for stage in s["stages"]]
+    _check(all(v is None or (math.isfinite(v) and v >= 0) for v in gpu), "physics_gpu_s")
+    return s, dict(
+        seed=s["training"]["seed"],
+        selected_window=2 * cfg["half_window"] + 1 if "half_window" in cfg else None,
+        selected_pad=cfg.get("pad"),
+        selected_steps=cfg.get("steps"),
+        learning_rate=chosen["learning_rate"],
+        updates=s["updates"],
+        stop_reason=s["stop_reason"],
+        main_wall_time_s=s["main_wall_time_s"],
+        wall_time_s=s["wall_time_s"],
+        train_gpu_s=sum(gpu) if None not in gpu else None,
+    )
+
+
+def _difference(a: float | None, b: float | None) -> float | None:
+    return None if a is None or b is None else a - b
+
+
+def _receiver(t: Record, comparison: str) -> Record:
+    model, ref = t["model"], t["reference"]
+    delta = t[comparison]
+    _check(delta == paired_difference(model, ref), f"{comparison} differences")
+    _check(math.isfinite(delta["delta_snr_db"]), "delta_snr_db")
+    # Same simultaneous 95% coverage as physics_summary.csv (Bonferroni).
+    intervals = []
+    for side in (model, ref):
+        b = side["ber"]
+        _check(b["bits"] == 64 * (65536 - 2048) * 8, "test bits")
+        _check(side["q_is_lower_bound"] == (b["errors"] == 0), "Q bound")
+        _check(side["q_db"] == ber_report(b["errors"], b["bits"])["q_db"], "Q/counts")
+        intervals.append(ber_report(b["errors"], b["bits"], 0.975))
+    a, b = intervals
+    noise = t["noise_loaded"]
+    target = noise["target_ber"]
+    _check(target == PAPER_TARGET_BER, "target_ber")
+    br = noise["ber_reference"]
+    dq = noise["delta_q_db"]
+    _check(0 <= br <= 1 and 0 <= noise["ber_model"] <= 1, "loaded BER")
+    if b["ber"] > target:
+        status = "reference_above_target"
+    elif abs(br - target) > 1 / b["bits"]:
+        status = "target_missed"
+    else:
+        _check(dq == _difference(q_from_ber(noise["ber_model"]), q_from_ber(br)), "loaded Q")
+        status = "target_met" if dq is not None else "undefined_q"
+    return dict(
+        delta_snr_db=delta["delta_snr_db"],
+        delta_q_db=delta["delta_q_db"],
+        delta_q_status=delta["delta_q_status"],
+        delta_q_low95_db=_difference(a["q_db_ci_low"], b["q_db_ci_high"]),
+        delta_q_high95_db=_difference(a["q_db_ci_high"], b["q_db_ci_low"]),
+        loaded_delta_q_db=dq if status == "target_met" else None,
+        loaded_status=status,
+        loaded_reference_ber=br,
+    )
+
+
+def _metrics(r: Record, row: Record, training: Record | None, reference: Record) -> Record:
+    p = row["power_dbm"]
+    _check(r["method"] == row["method"] and r["power_dbm"] == p, "method/power_dbm")
+    _check(r["track"] == ("common" if training else "common/physics"), "track")
+    _check(r["dataset_id"] == WAVE and r["split"] == "test", "dataset_id/split")
+    _check((r["n_frames"], r["n_symbols_per_frame"], r["n_spans"]) == (4, 65536, 20), "link")
+    _check(
+        r["transmission_frames"] == dict(dataset_id=Q64, n_frames=64, n_symbols_per_frame=65536),
+        "transmission_frames",
+    )
+    prov = r["provenance"]
+    _check(bool(prov["git_commit"]) and prov["git_dirty_src"] is False, "git provenance")
+    if training:
+        _check(prov["git_commit"] == training["git_commit"], "git_commit")
+        _check(
+            prov["checkpoint"] == "best.pt" and training["best"].items() <= prov.items(),
+            "checkpoint/validation",
+        )
+    count = r["complexity"]
+    values = {
+        COST: count["total"],
+        "params": count["window"]["params"] if training else 0,
+        "git_commit": prov["git_commit"],
+    }
+    _check(
+        count["total"] > 0 and count["n_spans"] == 20 and count["n_symbols"] == 65536, "complexity"
+    )
+    _check(not training or values["params"] > 0, "params")
+    comparison = row["comparison"]
+    if row["family"] == "link":
+        _check(r["comparison"] == comparison, "comparison")
+        values["received_nmse"] = r["received_nmse"]
+    else:
+        for key in ("one_step", "chained"):
+            _check([x["span"] for x in r[key]] == list(range(1, 21)), f"{key} spans")
+        one = r["one_step"]
+        values["one_step_nmse"] = sum(x["sum_sq_error"] for x in one) / sum(
+            x["sum_sq_signal"] for x in one
+        )
+        values["chained_nmse_20"] = r["chained"][-1]["nmse"]
+    _check(all(v >= 0 for k, v in values.items() if "nmse" in k), "NMSE")
+    _check(r["fixed_dbp"] == reference["fixed_dbp"], "fixed_dbp")
+    for rx in runner.RECEIVERS:
+        t = r["transmission"][rx]
+        base = reference["transmission"][rx]
+        _check(t["reference"] == base["reference"], f"{rx} reference")
+        for key in ("noise_seed", "noise_sigma", "ber_reference"):
+            _check(t["noise_loaded"][key] == base["noise_loaded"][key], f"{rx} {key}")
+        for field, value in _receiver(t, comparison).items():
+            values[f"{rx}_{field}"] = value
+
+    values.update(_timing(r["timing"], reference["timing"]))
+    _check(all(math.isfinite(x) for x in values.values() if isinstance(x, float)), "nonfinite")
+    return values
+
+
+def _timing(t: Record, baseline: Record) -> Record:
+    values: Record = {}
+    _check(t["device"] == "cuda" and t["device_name"] == baseline["device_name"], "GPU")
+    _check(
+        t["precision"] == "torch.complex128" and t["n_symbols"] == 65536 and t["n_spans"] == 20,
+        "timing setup",
+    )
+    _check(t["warmup"] == timing.WARMUP and t["repeats"] == timing.REPEATS, "repeats")
+    _check(t["peak_extra_memory_bytes"] > 0, "GPU memory")
+    values["peak_extra_memory_bytes"] = t["peak_extra_memory_bytes"]
+    for scope in ("propagation", "chain"):
+        key = f"{scope}_s"
+        samples = t[key]["all"]
+        _check(
+            len(samples) == timing.REPEATS and all(math.isfinite(v) and v > 0 for v in samples), key
+        )
+        values[key] = statistics.median(samples)
+        _check(values[key] == t[key]["median"], f"{key} median")
+        values[f"{scope}_speedup"] = baseline[key]["median"] / values[key]
+    return values
+
+
+def _physics_row(index: list[Record], row: Record, values: Record) -> None:
+    """Join the archived physics table, including its host invocation, only on agreement."""
+    matches = [
+        entry
+        for entry in index
+        if entry["method"] == row["method"] and entry["power_dbm"] == str(row["power_dbm"])
+    ]
+    _check(len(matches) == 1, "missing or duplicate physics_summary.csv row")
+    source = matches[0]
+    for field, value in values.items():
+        if field in ("git_commit", "params", "chain_speedup"):
+            continue
+        cell = source[field]
+        if isinstance(value, (int, float)):
+            _check(bool(cell) and float(cell) == value, f"physics_summary.csv mismatch in {field}")
+        else:
+            _check(cell == (value or ""), f"physics_summary.csv mismatch in {field}")
+    values["invocation"] = source["invocation"]
+
+
+def collect(root: Path) -> list[Record]:
+    """Physics jobs are independent. Each training run must pass at all three powers."""
+    table = root / "physics_summary.csv"
+    index: list[Record] = []
+    if table.is_file():
+        with table.open(encoding="utf-8", newline="") as stream:
+            index = list(csv.DictReader(stream))
+    channel = load_channel_config("sc_dp16qam_32gbd_20x80km")
+    root_seed = load_forward_dataset_config("fwd_sc_dp16qam_32gbd_20x80km").root_seed
+    models = sorted(p.stem for p in (repo_root() / "configs/forward/model").glob("*.yaml"))
+    refs: dict[int, Record] = {}
+    rows: list[Record] = []
+    errors = (OSError, ValueError, KeyError, TypeError, ArithmeticError, AttributeError)
+    for name in (*PHYSICS, *models):
+        physical = name in PHYSICS
+        path = (root / "physics" if physical else root) / name
+        group: list[Record] = [
+            dict(
+                method=name,
+                power_dbm=p,
+                run_dir=str(path.resolve()),
+                exclusion_reason="",
+                family="physics" if physical else "link" if name in LINK else "span",
+                derivative=not physical,
+                comparison="unpaired" if name == "cgan" else "paired",
+            )
+            for p in POWERS
+        ]
+        rows.extend(group)
+        try:
+            training, meta = (None, {}) if physical else _training(path)
+        except errors as exc:
+            for row in group:
+                row["exclusion_reason"] = str(exc)
+            continue
+
+        pending: list[Record] = []
+        for row in group:
+            p = row["power_dbm"]
+            try:
+                record = _read(path / power_dir(p) / "metrics.json")
+                if name == "precise":
+                    _check(record["fixed_dbp"] == fixed_dbp(channel, p).to_dict(), "fixed_dbp")
+                else:
+                    _check(p in refs, "missing valid precise SSFM")
+                values = _metrics(record, row, training, refs.get(p, record))
+                if physical:
+                    _physics_row(index, row, values)
+                    if name == "precise":
+                        refs[p] = record
+                elif pending:
+                    for key in (COST, "params"):
+                        _check(pending[0][key] == values[key], f"inconsistent {key}")
+                pending.append(values)
+            except errors as exc:
+                row["exclusion_reason"] = f"{power_dir(p)} {exc}"
+                if not physical:
+                    for member in group:
+                        member["exclusion_reason"] = row["exclusion_reason"]
+                    break
+                pending.append({})
+        else:
+            for row, values in zip(group, pending, strict=True):
+                if not row["exclusion_reason"]:
+                    row.update(
+                        meta, **values, dataset_id=WAVE, q_dataset_id=Q64, root_seed=root_seed
+                    )
+    # Include noncanonical --run names for audit, never as extra candidates.
+    for entry in sorted(root.glob("*/run_status.json")):
+        if entry.parent.name not in models:
+            rows.extend(
+                dict(
+                    method=entry.parent.name,
+                    power_dbm=p,
+                    run_dir=str(entry.parent.resolve()),
+                    exclusion_reason="noncanonical common run name",
+                )
+                for p in POWERS
+            )
+    return rows
+
+
+MARKERS = {0: "o", 3: "^", 6: "s"}
+FAMILIES: dict[str, tuple[Literal["full", "none", "left"], str, str]] = {
+    "physics": ("full", "#244561", "物理基準"),
+    "span": ("none", "#007765", "派生・スパン型"),
+    "link": ("left", "#b14319", "派生・全区間型"),
+}
+PLOTS = {
+    "complexity": (COST, "実数乗算数 [回 / 復元位置]"),
+    "gpu": ("propagation_s", "GPU 伝搬時間 propagation_s [秒 / フレーム]"),
+    "loaded": (COST, "実数乗算数 [回 / 復元位置]"),
+}
+
+
+def _power(p: int) -> str:
+    return f"{p:+d} dBm" if p else "0 dBm"
+
+
+def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> None:
+    ax.set_xscale("log")
+    ax.grid(alpha=0.22)
+    ax.set_axisbelow(True)
+    ax.margins(x=0.08, y=0.15)
+    label_power = 6 if y == "dbp_loaded_delta_q_db" else 0
+    for row in rows:
+        p, method = row["power_dbm"], row["method"]
+        gid = f"{y}-{method}-{p}"
+        if method == "precise" and x == "propagation_s":
+            ax.axvline(
+                row[x],
+                ls=("--", "-.", ":")[POWERS.index(p)],
+                lw=1,
+                color="#516578",
+                gid=f"ref-{gid}",
+            )
+        if row[y] is None:
+            if y == "dbp_delta_q_db":
+                # A separate categorical strip, never a guessed value on the dB scale.
+                bound = row["dbp_delta_q_status"] == "zero_errors_lower_bound"
+                ax.plot(
+                    row[x],
+                    -0.23 - 0.06 * POWERS.index(p),
+                    "x" if bound else "+",
+                    transform=ax.get_xaxis_transform(),
+                    clip_on=False,
+                    color="#744a7a",
+                    gid=f"missing-{gid}",
+                )
+            continue
+        fill, color, _ = FAMILIES[row["family"]]
+        ax.plot(
+            row[x],
+            abs(row[y]),
+            marker=MARKERS[p],
+            color=color,
+            fillstyle=fill,
+            markerfacecoloralt="white",
+            markersize=8,
+            gid=gid,
+        )
+        if (
+            method in PHYSICS
+            and p == label_power
+            and y in ("dbp_delta_q_db", "dbp_loaded_delta_q_db")
+        ):
+            label = {"precise": "精密", "linear": "線形"}.get(method, method.upper())
+            ax.annotate(
+                label,
+                (row[x], abs(row[y])),
+                xytext=(0, 9),
+                textcoords="offset points",
+                ha="center",
+                fontsize=8,
+                color=color,
+            )
+    if y == "dbp_delta_q_db":
+        for i, p in enumerate(POWERS):
+            ax.text(
+                -0.01,
+                -0.23 - 0.06 * i,
+                _power(p),
+                transform=ax.transAxes,
+                color="#744a7a",
+                fontsize=9,
+                ha="right",
+                va="center",
+            )
+    # Keep exact zero visible, with room below it for the entire marker.
+    ax.set_yscale("symlog", linthresh=0.01)
+    ax.set_ylim(bottom=-0.002)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+
+def comparison_figure(records: list[Record], name: str) -> Figure:
+    rows = [r for r in records if not r["exclusion_reason"]]
+    x, xlabel = PLOTS[name]
+    loaded = name == "loaded"
+    if loaded:
+        metrics = ("dbp_loaded_delta_q_db", "cdc_loaded_delta_q_db")
+        labels = ("固定 DBP 後の |ΔQ| [dB]", "CDC 後の |ΔQ| [dB]")
+        title = "雑音負荷時の誤差（基準 BER 4%）"
+    else:
+        metrics = ("dbp_delta_q_db", "dbp_delta_snr_db")
+        labels = ("固定 DBP 後の |ΔQ| [dB]", "固定 DBP 後の |ΔSNR| [dB]")
+        title = "精密 SSFM との差（追加雑音なし）"
+    fig = Figure(figsize=(14, 6 if loaded else 7))
+    fig.subplots_adjust(
+        left=0.075, right=0.98, bottom=0.2 if loaded else 0.32, top=0.79, wspace=0.21
+    )
+    fig.suptitle(title, fontsize=16, y=0.98)
+    fig.text(0.98, 0.95, "縦軸は 0.01 dB まで線形、以降は対数", ha="right", fontsize=9)
+    axes = fig.subplots(1, 2, sharex=True)
+    for ax, y, ylabel in zip(axes, metrics, labels, strict=True):
+        _panel(ax, rows, x, y)
+        ax.set(xlabel=xlabel, ylabel=ylabel)
+    legend = [
+        Line2D([], [], marker=m, ls="", color="0.3", label=_power(p)) for p, m in MARKERS.items()
+    ]
+    legend.extend(
+        Line2D([], [], marker="o", ls="", fillstyle=style, color=color, label=text)
+        for style, color, text in FAMILIES.values()
+    )
+    fig.legend(
+        handles=legend, loc="upper center", ncols=6, bbox_to_anchor=(0.5, 0.915), frameon=False
+    )
+    if loaded:
+        reasons = {
+            "reference_above_target": "基準 BER が既に 4% 超",
+            "target_missed": "基準 BER 4% 未達",
+            "undefined_q": "Q 未定義",
+        }
+        exclusions = sorted(
+            {
+                f"{rx.upper()} {_power(r['power_dbm'])}（{reasons[status]}）"
+                for r in rows
+                for rx in runner.RECEIVERS
+                if (status := r[f"{rx}_loaded_status"]) != "target_met"
+            }
+        )
+        if exclusions:
+            fig.text(0.5, 0.035, "除外　" + "、".join(exclusions), ha="center", wrap=True)
+    else:
+        fig.text(0.075, 0.054, "× 誤りゼロで Q が下限　＋ Q 未定義（いずれも点推定なし）")
+        fig.text(0.57, 0.14, "+3 / +6 dBm は |ΔSNR| を主指標とする")
+        if name == "gpu":
+            fig.text(0.57, 0.09, "精密 SSFM の縦線　破線 0、一点鎖線 +3、点線 +6 dBm")
+    if any(r["comparison"] == "unpaired" for r in rows):
+        fig.text(0.02, 0.95, "CGAN は非対比較", fontsize=9)
+    return fig
+
+
+def _font() -> str:
+    names = {f.name for f in font_manager.fontManager.ttflist}
+    for name in ("Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "Yu Gothic", "Hiragino Sans"):
+        if name in names:
+            return name
+    raise SystemExit("CSV 作成済み。作図には Noto Sans CJK JP 等の日本語フォントが必要です。")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--track", choices=["common"], default="common")
+    parser.add_argument("--out", type=Path, default=Path("reports/forward/common"))
+    args = parser.parse_args(argv)
+    rows = collect(runner.outputs_root() / args.track)
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "summary.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+    for row in rows:
+        if reason := row["exclusion_reason"]:
+            print(f"除外 {row['method']} {_power(row['power_dbm'])}　{reason}")
+    if all(row["exclusion_reason"] for row in rows):
+        raise SystemExit("集計できる結果がありません。summary.csv の除外理由を確認してください。")
+    with rc_context({"font.family": _font()}):
+        for name in PLOTS:
+            fig = comparison_figure(rows, name)
+            for ext in ("png", "svg"):
+                fig.savefig(out / f"{name}.{ext}", dpi=160)
+
+
+if __name__ == "__main__":
+    main()
