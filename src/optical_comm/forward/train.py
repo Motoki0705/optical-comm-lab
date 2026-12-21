@@ -16,7 +16,7 @@ import traceback
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import torch
@@ -33,7 +33,7 @@ from optical_comm.forward.evaluate import (
     symbol_metrics,
 )
 from optical_comm.forward.link import ForwardLink
-from optical_comm.forward.models import build_model
+from optical_comm.forward.models import MODELS, build_model
 from optical_comm.forward.models.base import (
     SpanContext,
     SpanSurrogate,
@@ -57,6 +57,11 @@ from optical_comm.forward.surrogate import (
 )
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 from optical_comm.training.schedulers import WarmupCosine
+
+if TYPE_CHECKING:
+    from optical_comm.forward.paper import PaperPlan
+
+type TrainingSpans = Literal["all"] | list[int]
 
 SEQ_MODELS = ("seq2seq", "param_seq2seq")
 
@@ -219,6 +224,18 @@ class Examples:
         )
 
 
+def check_training_spans(spans: TrainingSpans, n_spans: int) -> None:
+    if spans == "all":
+        return
+    if (
+        not isinstance(spans, list)
+        or not spans
+        or any(type(i) is not int or not 0 <= i < n_spans for i in spans)
+        or len(set(spans)) != len(spans)
+    ):
+        raise ValueError("training_spans must be 'all' or distinct zero-based span indices")
+
+
 def load_examples(
     dataset_id: str,
     split: str,
@@ -228,16 +245,23 @@ def load_examples(
     fdd: bool,
     device: str,
     root: Path | None = None,
+    training_spans: TrainingSpans = "all",
 ) -> Examples:
     """Store only normalized float32 inputs and targets on the training device."""
     if split not in ("train", "val"):
         raise ValueError("only train and val are available for fitting")
+    spans = channel.fiber.n_spans
+    check_training_spans(training_spans, spans)
+    selected: slice | list[int] = slice(None)
+    if split == "train" and training_spans != "all":
+        selected = training_spans
+        spans = len(training_spans)
     sps = channel.signal.sps_sim
     for i, power in enumerate(cfg.powers_dbm):
         teacher = data.load_span_split(dataset_id, power, split, root=root, arrays=("x", "y"))
         if teacher.meta["channel_hash"] != channel.config_hash():
             raise ValueError("channel config changed since the dataset was generated")
-        frames, spans, _, samples = teacher.x.shape
+        frames, stored_spans, _, samples = teacher.x.shape
         link = ForwardLink.build(channel, power, samples // sps, device)
         rows = frames * spans
         if i == 0:
@@ -247,15 +271,15 @@ def load_examples(
         if (
             shape != (len(cfg.powers_dbm) * rows, link.n_symbols, 4 * sps)
             or teacher.x.shape != teacher.y.shape
-            or spans != link.n_spans
+            or stored_spans != link.n_spans
         ):
             raise ValueError("inconsistent teacher shapes across powers or spans")
         # The shared propagator accepts a single dual-polarization field. Copy
         # one frame at a time from the read-only arrays, keeping its FFT precision.
         for frame in range(frames):
             start = i * rows + frame * spans
-            x = torch.tensor(teacher.x[frame], device=device, dtype=link.propagator.dtype)
-            y = torch.tensor(teacher.y[frame], device=device, dtype=link.propagator.dtype)
+            x = torch.tensor(teacher.x[frame, selected], device=device, dtype=link.propagator.dtype)
+            y = torch.tensor(teacher.y[frame, selected], device=device, dtype=link.propagator.dtype)
             inputs[start : start + spans] = field_to_steps((x / cfg.scale).to(torch.complex64), sps)
             for k in range(spans):
                 t = to_target(link, y[k], fdd) / cfg.scale
@@ -713,11 +737,13 @@ class _Trainer:
 
 
 @contextlib.contextmanager
-def _training_run(directory: Path) -> Iterator[None]:
+def _training_run(directory: Path, *, track: str | None = None) -> Iterator[None]:
     """Keep the hourly mirror out until setup, training and optional evaluation finish."""
     directory.mkdir(parents=True, exist_ok=False)
     path = directory / "run_status.json"
     record = {"run": directory.name, "started": experiment_runner._now()}
+    if track is not None:
+        record["track"] = track
     runner._write_json(path, {**record, "status": "running"})
     try:
         yield
@@ -752,17 +778,25 @@ def run_training(
     evaluate: bool = False,
     q_dataset_id: str | None = None,
     measure_time: bool = True,
+    paper: PaperPlan | None = None,
 ) -> dict[str, Any]:
     """One run, one GPU lock including selection, reload and optional test evaluation."""
     name = run or spec.name
     runner.check_run_path(track, name)
+    if paper is not None and (
+        track != "paper"
+        or not evaluate
+        or q_dataset_id is not None
+        or (spec, cfg, dataset_id) != (paper.model, paper.training, paper.dataset_id)
+    ):
+        raise ValueError("paper runs require the matching plan and its own evaluation data")
     if q_dataset_id is not None and not evaluate:
         raise ValueError("--q-dataset requires --evaluate")
     directory = (root or runner.outputs_root()) / track / name
     lock: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
     if torch.device(device).type == "cuda":
         lock = experiment_runner.gpu_lock()
-    with lock, _training_run(directory):
+    with lock, _training_run(directory, track=track if paper else None):
         (directory / "tmp").mkdir()
         started = time.perf_counter()
         summary: dict[str, Any] = {
@@ -782,8 +816,20 @@ def run_training(
         }
         path = directory / "train_summary.json"
         try:
+            if paper is not None:
+                summary.update(study=paper.study, training_spans=paper.training_spans)
+                runner._write_json(directory / "config.json", paper.resolved())
             manifest = read_manifest((dataset_root or default_dataset_root()) / dataset_id)
-            channel = load_channel_config(manifest["config"]["channel"])
+            if paper is None:
+                channel = load_channel_config(manifest["config"]["channel"])
+            else:
+                channel = paper.channel
+                if (
+                    manifest["dataset_id"] != dataset_id
+                    or manifest["config"] != paper.dataset.content()
+                    or manifest["channel_hash"] != channel.config_hash()
+                ):
+                    raise ValueError("teacher manifest does not match the paper plan")
             summary["sps"] = channel.signal.sps_sim
             if spec.model in ("learned_ssfm", "ssfm_fno", "pino"):
                 params = span_parameters(channel, cfg.scale)
@@ -806,13 +852,16 @@ def run_training(
                     dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
                 )
             else:
+                config_type = MODELS[spec.model][1]
+                fdd = config_type(**spec.config).fdd
                 train, val = (
                     load_examples(
                         dataset_id,
                         split,
                         cfg,
                         channel,
-                        fdd=spec.config["fdd"],
+                        fdd=fdd,
+                        training_spans=paper.training_spans if paper else "all",
                         device=device,
                         root=dataset_root,
                     )
@@ -827,6 +876,9 @@ def run_training(
             summary["wall_time_s"] = time.perf_counter() - started
             runner._write_json(path, summary)
             if evaluate:
+                if paper is not None and paper.study != 13:
+                    summary["evaluation_status"] = "not_implemented"
+                    raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装 (F11b)")
                 test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
                 factory = (
@@ -847,6 +899,7 @@ def run_training(
                         dataset_root=dataset_root,
                         q_dataset_id=q_dataset_id,
                         measure_time=measure_time,
+                        channel=paper.channel if paper else None,
                         provenance={"checkpoint": "best.pt", **summary["best"]},
                     )
         except Exception as exc:

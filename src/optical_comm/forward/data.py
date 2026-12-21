@@ -46,6 +46,7 @@ import torch
 import optical_comm
 from optical_comm.data.generation import check_labels, frame_seed
 from optical_comm.data.storage import (
+    canonical_json,
     config_digest,
     default_dataset_root,
     describe_arrays,
@@ -183,6 +184,24 @@ def _seed_record(seed: np.random.SeedSequence) -> dict[str, Any]:
     return {"entropy": str(seed.entropy), "spawn_key": [int(k) for k in seed.spawn_key]}
 
 
+def checked_frame_seeds(
+    frames: object, root_seed: int, split: str, power_dbm: float, n_frames: int
+) -> list[np.random.SeedSequence]:
+    """Check the whole file before replaying any noise. Array hashes omit these records."""
+    key = f"{power_dir(power_dbm)}/{split}.h5"
+    if not isinstance(frames, list) or len(frames) != n_frames:
+        raise ValueError(f"{key}: expected {n_frames} frame seed records")
+    seeds = []
+    for index, record in enumerate(frames):
+        seed = frame_seed(root_seed, split, power_dbm, index)
+        expected = {"frame": index, "seed": _seed_record(seed)}
+        # JSON comparison also distinguishes booleans and floats from integer indices.
+        if canonical_json(record) != canonical_json(expected):
+            raise ValueError(f"{key}: frame {index} number or seed mismatch")
+        seeds.append(seed)
+    return seeds
+
+
 def simulate_teacher_frame(
     channel: ChannelConfig,
     power_dbm: float,
@@ -275,7 +294,17 @@ class SpanSplit:
 
     @property
     def n_frames(self) -> int:
-        return len(self.meta["frames"])
+        return int(self.meta["n_frames"])
+
+    def frame_seeds(self) -> list[np.random.SeedSequence]:
+        """Recheck mutable metadata before evaluation and use only reconstructed seeds."""
+        return checked_frame_seeds(
+            self.meta["frames"],
+            self.meta["root_seed"],
+            self.meta["split"],
+            self.meta["power_dbm"],
+            self.n_frames,
+        )
 
     @property
     def n_spans(self) -> int:
@@ -292,6 +321,8 @@ def generate(
     root: Path | str | None = None,
     device: str = "cuda",
     log: Callable[[str], None] = print,
+    channel: ChannelConfig | None = None,
+    regenerate: str | None = None,
     file_lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
 ) -> str:
     """Generate, or verify and reuse, every file; return the dataset id.
@@ -299,7 +330,10 @@ def generate(
     ``file_lock`` is entered around the propagation of each file (the shared GPU
     lock for CUDA runs), so the GPU is released between files.
     """
-    channel = load_channel_config(cfg.channel)
+    if channel is None:
+        channel = load_channel_config(cfg.channel)
+    elif channel.name != cfg.channel:
+        raise ValueError("resolved channel does not match dataset.channel")
     dataset_id = dataset_id_for(cfg, channel)
     dataset_dir = Path(root or default_dataset_root()) / dataset_id
     with generation_lock(dataset_dir):
@@ -308,6 +342,8 @@ def generate(
             manifest = read_manifest(dataset_dir)
             if manifest.get("dataset_id") != dataset_id:
                 raise ValueError(f"{dataset_dir}: manifest belongs to {manifest.get('dataset_id')}")
+            if manifest["config"] != cfg.content():
+                raise ValueError(f"{dataset_dir}: manifest dataset config mismatch")
         else:
             manifest = {
                 "dataset_id": dataset_id,
@@ -320,14 +356,18 @@ def generate(
                 "split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000",
                 "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to "
                 "simulate_frame); y_k is the span output before its EDFA, without new ASE",
-                "regenerate": "python -m optical_comm.forward.data --config "
-                + _relative(cfg.source),
+                "regenerate": regenerate
+                or "python -m optical_comm.forward.data --config " + _relative(cfg.source),
                 "files": {},
             }
         for power, split in cfg.files():
             key = f"{power_dir(power)}/{split}.h5"
             path = dataset_dir / key
             recorded = manifest["files"].get(key)
+            if key in manifest["files"]:
+                checked_frame_seeds(
+                    recorded.get("frames"), cfg.root_seed, split, power, cfg.splits[split].frames
+                )
             if path.is_file() and recorded:
                 arrays, _ = read_arrays(path)
                 verify_arrays(arrays, recorded["arrays"], str(path))
@@ -397,6 +437,13 @@ def load_span_split(
     key = f"{power_dir(float(power_dbm))}/{split}.h5"
     if manifest.get("dataset_id") != dataset_id or key not in manifest["files"]:
         raise ValueError(f"{dataset_id}: no file {key} in the manifest")
+    cfg = ForwardDatasetConfig.from_mapping(manifest["config"])
+    if dataset_id_for(cfg, ChannelConfig.from_dict(manifest["channel"])) != dataset_id:
+        raise ValueError(f"{dataset_id}: manifest dataset config mismatch")
+    n_frames = cfg.splits[split].frames
+    checked_frame_seeds(
+        manifest["files"][key].get("frames"), cfg.root_seed, split, power_dbm, n_frames
+    )
     data, attrs = read_arrays(dataset_dir / key, list(arrays))
     if attrs.get("dataset_id") != dataset_id or attrs.get("split") != split:
         raise ValueError(f"{key}: file attributes do not match {dataset_id}/{split}")
@@ -413,6 +460,8 @@ def load_span_split(
         "power_dbm": float(power_dbm),
         "channel": manifest["config"]["channel"],
         "channel_hash": manifest["channel_hash"],
+        "root_seed": cfg.root_seed,
+        "n_frames": n_frames,
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],
         "n_spans": int(manifest["channel"]["fiber"]["n_spans"]),

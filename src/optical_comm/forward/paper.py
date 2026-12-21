@@ -1,0 +1,119 @@
+"""Generate teachers or train and evaluate one original-paper plan (forward #78)."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import shlex
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from optical_comm.data.storage import load_config_mapping
+from optical_comm.experiments.runner import gpu_lock
+from optical_comm.forward import data, runner, train
+from optical_comm.forward.models import MODELS
+from optical_comm.simulation.config import ChannelConfig, load_channel_config
+
+STUDIES = {3: "bilstm", 9: "co_lstm", 13: "kno"}
+
+
+@dataclass(frozen=True)
+class PaperPlan:
+    study: int
+    channel: ChannelConfig
+    dataset: data.ForwardDatasetConfig
+    model: train.ModelSpec
+    training: train.TrainingConfig
+    training_spans: train.TrainingSpans
+    source: dict[str, Any]
+
+    @property
+    def dataset_id(self) -> str:
+        return data.dataset_id_for(self.dataset, self.channel)
+
+    def resolved(self) -> dict[str, Any]:
+        """Keep the base/override choices as well as all defaults used for this run."""
+        config_type = MODELS[self.model.model][1]
+        return {
+            "track": "paper",
+            "study": self.study,
+            "channel": self.channel.to_dict(),
+            "channel_hash": self.channel.config_hash(),
+            "dataset": self.dataset.content(),
+            "dataset_id": self.dataset_id,
+            "model": asdict(self.model),
+            "candidates": [asdict(config_type(**cfg)) for cfg in self.model.candidates()],
+            "training": asdict(self.training),
+            "training_spans": self.training_spans,
+            "source": self.source,
+        }
+
+
+def load_plan(name: str | Path) -> PaperPlan:
+    values, path = load_config_mapping(name, "forward/paper")
+    study = values["study"]
+    model = train.ModelSpec(**values["model"])
+    if values["track"] != "paper" or STUDIES.get(study) != model.model:
+        raise ValueError("unsupported paper track, study or model")
+    runner.check_run_path("paper", model.name)
+    dataset = data.ForwardDatasetConfig.from_mapping(values["dataset"], source=str(path))
+    if dataset.channel != f"paper_{model.name}" or dataset.name != f"fwd_{dataset.channel}":
+        raise ValueError("expected paper_<name> channel and fwd_paper_<name> dataset")
+    ch, fit = values["channel"], values["training"]
+    channel = load_channel_config(ch["base"]).with_overrides(ch["overrides"], dataset.channel)
+    # The common channel description refers to its original rate, grid and length.
+    channel = replace(channel, description="")
+    training = replace(train.load_training_config(fit["base"]), **fit["overrides"])
+    spans = values["training_spans"]
+    train.check_training_spans(spans, channel.fiber.n_spans)
+    powers = tuple(training.powers_dbm)
+    if (
+        set(dataset.splits) != set(data.SPLITS)
+        or any(not s.store_spans or s.powers_dbm != powers for s in dataset.splits.values())
+        or len({data.power_dir(p) for p in powers}) != len(powers)
+    ):
+        raise ValueError("paper plans need span teachers at all training powers in each split")
+    return PaperPlan(study, channel, dataset, model, training, spans, values)
+
+
+def generate(plan: PaperPlan, device: str) -> str:
+    source = shlex.quote(data._relative(plan.dataset.source))
+    return data.generate(
+        plan.dataset,
+        device=device,
+        channel=plan.channel,
+        regenerate=f"python -m optical_comm.forward.paper --plan {source} generate"
+        f" --device {shlex.quote(device)}",
+        file_lock=gpu_lock if torch.device(device).type == "cuda" else contextlib.nullcontext,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", required=True, help="forward/paper name or YAML path")
+    parser.add_argument("action", choices=("generate", "train"))
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args(argv)
+    plan = load_plan(args.plan)
+    if args.action == "generate":
+        print(json.dumps({"dataset_id": generate(plan, args.device)}))
+        return
+    summary = train.run_training(
+        plan.model,
+        plan.training,
+        plan.dataset_id,
+        track="paper",
+        device=args.device,
+        evaluate=True,
+        paper=plan,
+    )
+    print(json.dumps({k: summary[k] for k in ("run", "stop_reason", "updates", "best")}))
+
+
+if __name__ == "__main__":
+    main()

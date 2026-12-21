@@ -225,3 +225,12 @@ def test_physics_rejects_reserved_path_before_io(tmp_path, monkeypatch, track, m
             method, physics.linear_span, "unused", 0.0, track=track, count={}, root=tmp_path
         )
     assert not list(tmp_path.iterdir())
+
+
+def test_chain_checks_all_seeds_before_first_ase(data, monkeypatch):
+    root, dataset_id, _, link = data
+    split = load_span_split(dataset_id, 6.0, "test", root=root)
+    split.meta["frames"][1]["seed"]["spawn_key"][-1] = 0
+    monkeypatch.setattr(link, "ase", lambda *args: pytest.fail("unexpected ASE draw"))
+    with pytest.raises(ValueError, match="frame 1 .*seed"):
+        chain(physics.precise, split, link)

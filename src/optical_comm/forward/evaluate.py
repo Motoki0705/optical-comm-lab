@@ -109,8 +109,7 @@ def chain(
     sums = [ErrorSums() for _ in range(split.n_spans)]
     received: list[np.ndarray] = []
     with torch.no_grad():
-        for frame in range(split.n_frames):
-            seed = seed_of(split.meta["frames"][frame]["seed"])
+        for frame, seed in enumerate(split.frame_seeds()):
             x = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
 
             def record(k: int, x_k: torch.Tensor, y_k: torch.Tensor, frame: int = frame) -> None:
@@ -129,8 +128,7 @@ def received_fields(
     span_fn = None if isinstance(factory, LinkMap) else factory(link)
     received: list[np.ndarray] = []
     with torch.no_grad():
-        for frame in range(split.n_frames):
-            seed = seed_of(split.meta["frames"][frame]["seed"])
+        for frame, seed in enumerate(split.frame_seeds()):
             if split.x.size:
                 x = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
             else:
@@ -158,8 +156,8 @@ def residual_quantiles(
 ) -> dict[str, Any]:
     """Compare marginal field errors against a common noiseless linear signal."""
     ref, model = [], []
-    for frame, y in enumerate(fields):
-        _, _, x = link.launch(seed_of(split.meta["frames"][frame]["seed"]))
+    for frame, (y, seed) in enumerate(zip(fields, split.frame_seeds(), strict=True)):
+        _, _, x = link.launch(seed)
         for _ in range(link.n_spans):
             x = link.propagator.run(x, [link.channel.span_length], []) * link.amplitude_gain
         baseline = x.cpu().numpy()
@@ -182,8 +180,7 @@ def chain_without_ase(
     span_fn = factory(quiet)
     sums = {k: ErrorSums() for k in spans}
     with torch.no_grad():
-        for frame in range(split.n_frames):
-            seed = seed_of(split.meta["frames"][frame]["seed"])
+        for frame, seed in enumerate(split.frame_seeds()):
             ref = model = quiet.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
             for k in range(max(spans)):
                 y_ref = quiet.reference_span(ref, k)
