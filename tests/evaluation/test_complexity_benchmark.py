@@ -7,7 +7,9 @@ import torch
 from optical_comm.baselines.linear import LinearMIMOFIR
 from optical_comm.evaluation.benchmark import measure
 from optical_comm.evaluation.complexity import summarize
+from optical_comm.experiments.spec import load_model_file
 from optical_comm.models.base import ContextSpec, Equalizer, OpCount
+from optical_comm.models.registry import build_model
 
 
 def _fir(taps=7):
@@ -62,6 +64,23 @@ def test_benchmark_record_on_cpu():
         measure(_Block(), "cpu", batch_positions=60, warmup=0, iters=1)
     with pytest.raises(ValueError, match="CUDA only"):
         measure(_Block(), "cpu", precision="fp16")
+
+
+@pytest.mark.parametrize("name", ["transformer_ofdm", "performer"])
+def test_benchmark_whole_ofdm_symbols(name):
+    cfg = load_model_file(name)
+    params = dict(cfg["config"], left=0, out=196, right=0, output_mode="symbol")
+    model = build_model(cfg["model"], params)
+    result = measure(model, "cpu", batch_positions=4096, warmup=0, iters=1)
+    assert result["windows_per_batch"] == 21 and result["batch_positions"] == 4116
+    elapsed = result["latency_s"]["median"]
+    assert result["throughput_positions_per_s"] == pytest.approx(4116 / elapsed)
+    assert result["throughput_symbols_per_s"] == pytest.approx(2 * 4116 / elapsed)
+
+
+def test_benchmark_keeps_divisible_default_batch():
+    result = measure(_Block(), "cpu", warmup=0, iters=1)
+    assert result["batch_positions"] == 4096 and result["windows_per_batch"] == 512
 
 
 @pytest.mark.gpu

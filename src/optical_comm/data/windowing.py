@@ -7,7 +7,7 @@ positions; its window spans ``[start - left, start + out + right)`` inside one
 row, so windows cannot cross rows or splits.
 
 * Training: every epoch draws a fresh block offset per row and a fresh order;
-  only positions inside ``eval_mask`` are targets.
+  single-block runs stay aligned. Only positions inside ``eval_mask`` are targets.
 * Prediction (:func:`predict_split`): ``eval_mask`` is tiled so every position is
   recovered exactly once, from a label-free :class:`~optical_comm.data.schema.InputView`.
 * Normalisation: one scalar scale estimated on the train ``rx`` only; model
@@ -115,7 +115,9 @@ def tile_blocks(
 ) -> BlockLayout:
     """Tile each contiguous eval run with blocks of length ``out``.
 
-    ``offsets[row]`` shifts the first block of every run in that row (training).
+    ``offsets[row]`` shifts the first block of each run in that row (training).
+    A run exactly one block long (e.g. one OFDM symbol) has only one legal
+    start, so it stays aligned regardless of the offset.
     A run whose length (after the offset) is not a multiple of ``out`` is handled
     by ``remainder``: ``"error"`` raises, ``"drop"`` skips the leftover positions
     (training only), ``"tail"`` adds a final block aligned to the run end and
@@ -125,7 +127,7 @@ def tile_blocks(
     starts: list[np.ndarray] = []
     write_from: list[np.ndarray] = []
     for row, a, b in eval_runs(eval_mask):
-        shift = int(offsets[row]) if offsets is not None else 0
+        shift = int(offsets[row]) if offsets is not None and b - a > out else 0
         n_full = max(b - a - shift, 0) // out
         block_starts = a + shift + out * np.arange(n_full)
         tail = b - a - shift - n_full * out
@@ -223,6 +225,7 @@ class TrainingBatches:
         self.generator = generator
         self.device = torch.device(device)
         self._mask = split.eval_mask
+        self.n_positions = int(self._mask.sum())
         x = complex_to_real(split.rx / np.float32(normalization.scale))
         self._windows = WindowGatherer(torch.from_numpy(x).to(self.device), spec, pad_mode)
         self._targets = torch.from_numpy(complex_to_real(split.tx)).to(self.device)
@@ -231,15 +234,30 @@ class TrainingBatches:
             tile_blocks(self._mask, spec.out, remainder="tail"), spec, self._mask.shape[1], pad_mode
         )
 
-    def epoch(self) -> Iterator[tuple[Tensor, Tensor]]:
+    def epoch(self, *, expected_steps: int | None = None) -> Iterator[tuple[Tensor, Tensor]]:
         """Yield ``(windows [nb, L_in, 4], targets [nb, out, 4])`` for one epoch."""
         rows_n = self._mask.shape[0]
         offsets = torch.randint(0, self.spec.out, (rows_n,), generator=self.generator).numpy()
         layout = tile_blocks(self._mask, self.spec.out, offsets=offsets, remainder="drop")
+        batches = range(0, layout.n_blocks, self.blocks_per_batch)
+        # Check the actual draw before yielding any update. Long rows can lose
+        # partial blocks at their edges when the training offset changes.
+        positions = layout.n_blocks * self.spec.out
+        total = self.n_positions
+        if positions < 0.95 * total:
+            raise ValueError(
+                f"training coverage too low: {positions}/{total} positions (minimum 95%, "
+                f"out={self.spec.out}); check eval runs and block offsets"
+            )
+        if expected_steps is not None and len(batches) != expected_steps:
+            raise ValueError(
+                f"schedule steps_per_epoch={expected_steps} but training yields "
+                f"{len(batches)} batches ({positions}/{total} positions, out={self.spec.out})"
+            )
         order = torch.randperm(layout.n_blocks, generator=self.generator)
         rows = torch.from_numpy(layout.rows)[order].to(self.device)
         starts = torch.from_numpy(layout.starts)[order].to(self.device)
-        for i in range(0, layout.n_blocks, self.blocks_per_batch):
+        for i in batches:
             r = rows[i : i + self.blocks_per_batch]
             s = starts[i : i + self.blocks_per_batch]
             yield self._windows(r, s), self._targets[r[:, None], s[:, None] + self._block]
