@@ -14,7 +14,8 @@ from optical_comm.evaluation.metrics import ber_report
 from optical_comm.reporting import build_report
 from optical_comm.reporting.figures import performer_scaling
 from optical_comm.reporting.paper_values import load_reported_values, paper_markdown, paper_table
-from optical_comm.reporting.records import RunRecord
+from optical_comm.reporting.records import RunRecord, read_record
+from optical_comm.reporting.tables import runs_table
 
 
 @pytest.fixture(scope="module")
@@ -317,6 +318,8 @@ def _ofdm(name, errors=0, params=60):
         status="complete",
         test={
             "dataset_id": "ofdm-test",
+            "power_dbm": -2.0,
+            "split": "test",
             "confidence": 0.95,
             "ber": {"total": ber_report(errors, 10_000)},
         },
@@ -337,6 +340,128 @@ def _ofdm(name, errors=0, params=60):
 def _paper6(*records):
     table = paper_table(records, load_reported_values())
     return table[table.paper == 6]
+
+
+def _saved_transformer(tmp_path, monkeypatch, positions, *, manifest=True, total=525_280):
+    """A finished run with a successful reload and a nonzero observed test BER."""
+    monkeypatch.setattr("optical_comm.reporting.records.repo_root", lambda: tmp_path)
+    run = _ofdm("transformer_ofdm", errors=200, params=100)
+    folder = tmp_path / "outputs" / run.track / run.name
+    (folder / "metrics").mkdir(parents=True)
+    files = {
+        "run_status.json": {"status": "complete"},
+        "provenance.json": {},
+        "config.yaml": {"run": {"method": "learned", "power_dbm": -2.0}},
+        "train_summary.json": {"learned": True, "reload_check": {"ok": True}},
+        "metrics/val.json": {"q_db": 10.0},
+        "metrics/test.json": {**run.test, "q_db": 9.0},
+        "complexity.json": run.complexity,
+    }
+    for filename, data in files.items():
+        (folder / filename).write_text(json.dumps(data))
+    log = [
+        {"epoch": i, "steps_in_epoch": 1 if n < 4116 else 128, "train_positions": n}
+        for i, n in enumerate(positions, start=1)
+    ]
+    (folder / "train_log.jsonl").write_text("".join(json.dumps(e) + "\n" for e in log))
+    if manifest:
+        path = tmp_path / "datasets" / "ofdm-test" / "manifest.json"
+        path.parent.mkdir(parents=True)
+        train = {"eval_positions": total} if total is not None else {}
+        path.write_text(json.dumps({"files": {"p-2.0dBm/train.h5": train}}))
+    return read_record(run.track, run.name, folder, None, expected=True)
+
+
+@pytest.mark.parametrize("positions", [[1372, 1764], [525_280, 499_015, 525_280]])
+def test_invalid_training_excludes_even_a_complete_reloaded_reference(
+    tmp_path, monkeypatch, positions
+):
+    ref = _saved_transformer(tmp_path, monkeypatch, positions)
+    dsp = _ofdm("dsp_only", errors=1)
+    dsp.config = {"run": {"method": "dsp_only", "power_dbm": -2.0}}
+    dsp.test["q_db"] = 11.0
+    row = _row(runs_table([ref, dsp]), ref.name)
+    assert row.status == "invalid" and "525,280" in row["flags"] and "95%" in row["flags"]
+    for col in ("test_ber", "test_q_db", "val_q_db", "delta_q_db", "params"):
+        assert row[col] is None
+    p6 = _paper6(_ofdm("ltne_fang"), ref, _ofdm("performer_ofdm", errors=3))
+    excluded = p6[p6.reference_runs == ref.key]
+    assert len(excluded) == 4 and set(excluded.status) == {"invalid"}
+    assert excluded.measured_value.isna().all() and excluded.measured_kind.isna().all()
+    for reason in paper_markdown(excluded)["basis / reason"]:
+        assert "training covered" in reason and "95%" in reason and "525,280" in reason
+    assert len(p6[p6.status == "measured"]) == 2
+
+
+def test_training_coverage_accepts_the_exact_threshold(tmp_path, monkeypatch):
+    ref = _saved_transformer(tmp_path, monkeypatch, [499_016, 525_280])
+    row = runs_table([ref]).iloc[0]
+    assert ref.complete and row.test_ber == 0.02
+    assert "not verifiable" not in row["flags"]
+    p6 = _paper6(_ofdm("ltne_fang"), ref)
+    assert set(p6[p6.reference_runs == ref.key].status) == {"measured"}
+
+
+@pytest.mark.parametrize("missing", [{"manifest": False}, {"total": None}])
+def test_missing_coverage_basis_warns_without_excluding(tmp_path, monkeypatch, missing):
+    ref = _saved_transformer(tmp_path, monkeypatch, [1372], **missing)
+    row = runs_table([ref]).iloc[0]
+    assert ref.complete and row.test_ber == 0.02
+    assert "training coverage not verifiable" in row["flags"]
+    p6 = _paper6(_ofdm("ltne_fang"), ref)
+    assert set(p6[p6.reference_runs == ref.key].status) == {"measured"}
+
+
+def test_invalid_training_is_excluded_across_common_and_ablation_tables(
+    tree, tmp_path, monkeypatch
+):
+    monkeypatch.setattr("optical_comm.reporting.records.repo_root", lambda: tmp_path)
+    name = "common_comparison/preformer__p+3.0dBm"
+    test = json.loads((tree["root"] / name / "metrics/test.json").read_text())
+    path = tmp_path / "datasets" / test["dataset_id"] / "manifest.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"files": {"p+3.0dBm/train.h5": {"eval_positions": 600_000}}}))
+    out = tmp_path / "report"
+    build_report(tree["root"], out, tree["files"])
+    common = _csv(out, "common_comparison").set_index("entry").loc["mlp"]
+    assert common["status@p+3.0dBm"] == "invalid" and pd.isna(common["delta_q_db@p+3.0dBm"])
+    assert "95%" in common["reason@p+3.0dBm"] and common["status@p+6.0dBm"] == "complete"
+    point = _row(_csv(out, "common_scatter_points"), name)
+    assert not point.plotted and pd.isna(point.x_rmps_per_pol_symbol) and "95%" in point["flags"]
+    condition = _row(_csv(out, "common_training_conditions"), name)
+    assert "95%" in condition.protocol_check and pd.isna(condition.test_bits)
+    focus = _row(_csv(out, "performer_preformer_focus"), name)
+    assert "95%" in focus["flags"] and focus.hypothesis == "not measured"
+    assert pd.isna(focus.block_edge_mse_ratio)
+    pairs = _csv(out, "ablation")
+    excluded = pairs[pairs.run == "ablation/performer_l128__p+3.0dBm"]
+    assert not excluded.empty and excluded.reason.str.contains("95%").all()
+    assert excluded.delta_q_vs_partner_db.isna().all() and excluded.rmps_ratio.isna().all()
+    seed = _csv(out, "seed_spread").set_index("model").loc["mlp"]
+    assert "95%" in seed.reason and seed.n_complete == 0 and pd.isna(seed.q_db_mean)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("dataset_id", "other"), ("power_dbm", 2.0), ("split", "val"), ("bits", 9999)],
+)
+def test_ofdm_comparisons_require_the_same_saved_test(key, value):
+    ref = _ofdm("transformer_ofdm", errors=10)
+    data = ref.test["ber"]["total"] if key == "bits" else ref.test
+    data[key] = value
+    p6 = _paper6(_ofdm("ltne_fang"), ref)
+    rejected = p6[p6.reference_runs == ref.key]
+    assert len(rejected) == 4 and set(rejected.status) == {"not measured"}
+    assert rejected.measured_value.isna().all()
+    assert all(key in reason for reason in rejected.reason)
+
+
+def test_paper_markdown_preserves_run_flags():
+    ltne = _ofdm("ltne_fang")
+    table = paper_table([ltne], load_reported_values(), {ltne.key: "time limit reached"})
+    ber = table[(table.paper == 6) & (table.metric == "BER")]
+    assert paper_markdown(ber)["flags"].iloc[0] == ber.measured_flags.iloc[0]
+    assert "time limit reached" in ber.measured_flags.iloc[0]
 
 
 def test_ofdm_zero_errors_give_a_ber_upper_bound_but_no_reduction():
@@ -386,6 +511,25 @@ def test_ofdm_ratios_use_the_declared_power_and_allow_whole_symbol_batches():
     for basis in speed.measured_basis:
         assert "29-position" in basis and "2 network passes" in basis and "196" in basis
         assert "RMPS per polarization symbol" in basis and "12,345" in basis and "678" in basis
+        assert "complexity.json" in basis and "right after training" in basis
+        assert "4096" in basis and "4116" in basis and "21 OFDM symbols" in basis
+        assert "benchmark_idle" not in basis
+
+
+def test_idle_benchmarks_are_a_cross_check_only(tmp_path):
+    ltne = _ofdm("ltne_fang")
+    ref = _ofdm("transformer_ofdm")
+    ref.complexity["benchmark"]["throughput_symbols_per_s"] = 8000
+    for record, rate in ((ltne, 100), (ref, 500)):
+        record.run_dir = tmp_path / record.name
+        path = record.run_dir / "analysis" / "benchmark_idle.json"
+        path.parent.mkdir(parents=True)
+        benchmark = {**record.complexity["benchmark"], "throughput_symbols_per_s": rate}
+        path.write_text(json.dumps({"run": record.name, "measured": True, "benchmark": benchmark}))
+    table = _paper6(ltne, ref)
+    speed = table[table.metric == "inference speed-up"]
+    assert set(speed.measured_value) == {0.25}
+    assert all("benchmark_idle.json" in s and "0.2x" in s for s in speed.measured_basis)
 
 
 @pytest.mark.parametrize(

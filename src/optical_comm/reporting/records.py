@@ -10,7 +10,9 @@ those written by :mod:`optical_comm.experiments.runner` and the Trainer::
 
 Status: ``not_run`` (no directory or an empty one), ``running`` / ``failed`` (from
 ``run_status.json``), ``incomplete`` (status missing, or ``complete`` with a core file
-missing), ``capped`` (extended budget exhausted) and ``complete``.
+missing), ``capped`` (extended budget exhausted) and ``complete``. Reporting alone
+marks a finished learned run ``invalid`` if an epoch covered less than 95% of
+the manifest's training positions. Missing evidence is flagged without exclusion.
 """
 
 from __future__ import annotations
@@ -25,7 +27,14 @@ from typing import Any
 import numpy as np
 import yaml
 
-from optical_comm.experiments.spec import TRACKS, RunSpec, load_experiment, load_model_file
+from optical_comm.data.storage import read_manifest, repo_root
+from optical_comm.experiments.spec import (
+    TRACKS,
+    RunSpec,
+    load_experiment,
+    load_model_file,
+    power_tag,
+)
 
 CORE_FILES = (
     "config.yaml",
@@ -36,7 +45,7 @@ CORE_FILES = (
 )
 LEARNED_FILES = ("train_summary.json", "train_log.jsonl")
 OPTIONAL_FILES = ("metrics/val_raw.json", "metrics/test_raw.json", "predictions_sample.npz")
-STATUSES = ("complete", "capped", "incomplete", "running", "failed", "not_run")
+STATUSES = ("complete", "capped", "invalid", "incomplete", "running", "failed", "not_run")
 
 
 def _json(path: Path) -> dict[str, Any] | None:
@@ -89,6 +98,7 @@ class RunRecord:
     complexity: dict[str, Any] | None = None
     train_summary: dict[str, Any] | None = None
     lr_selection: dict[str, Any] | None = None
+    coverage_note: str | None = None
 
     @property
     def key(self) -> str:
@@ -101,6 +111,14 @@ class RunRecord:
     @property
     def complete(self) -> bool:
         return self.status == "complete"
+
+    @cached_property
+    def idle_benchmark(self) -> dict[str, Any] | None:
+        """Optional post-training cross-check, separate from complexity.json."""
+        data = _json(self.run_dir / "analysis" / "benchmark_idle.json")
+        if not data or data.get("measured") is not True or data.get("run") != self.name:
+            return None
+        return data.get("benchmark")
 
     def _run(self, key: str, default: Any = None) -> Any:
         if self.spec is not None:
@@ -208,6 +226,52 @@ class RunRecord:
             return {key: data[key] for key in data.files}
 
 
+def invalid_reasons(records: Iterable[RunRecord | None]) -> str | None:
+    return (
+        " | ".join(
+            f"{r.name}: {r.coverage_note}"
+            for r in records
+            if r is not None and r.status == "invalid"
+        )
+        or None
+    )
+
+
+def _check_training_coverage(record: RunRecord) -> None:
+    """Check each main-training epoch against the tracked manifest at this power."""
+    dataset_id = record.dataset_id
+    power = lookup(record.test, "power_dbm", record.power_dbm)
+    unknown = "training coverage not verifiable"
+    if not dataset_id or dataset_id == ".." or Path(dataset_id).name != dataset_id or power is None:
+        record.coverage_note = f"{unknown} (missing dataset_id or power)"
+        return
+    try:
+        manifest = read_manifest(repo_root() / "datasets" / dataset_id)
+    except FileNotFoundError:
+        record.coverage_note = f"{unknown} (missing manifest for {dataset_id})"
+        return
+    key = f"{power_tag(power)}/train.h5"
+    files = manifest.get("files") or {}
+    total = lookup(files.get(key), "eval_positions")
+    if type(total) is not int or total <= 0:
+        record.coverage_note = f"{unknown} (missing or invalid eval_positions for {key})"
+        return
+
+    log = record.train_log()
+    counts = [e["train_positions"] for e in log if type(e.get("train_positions")) is int]
+    below = sum(n < 0.95 * total for n in counts)
+    if below:
+        low, high = min(counts), max(counts)
+        record.status = "invalid"
+        record.coverage_note = (
+            f"training covered {low:,} to {high:,} of {total:,} positions per epoch "
+            f"({low / total:.2%} to {high / total:.2%}), below 95% in {below} of "
+            f"{len(log)} epochs (see experiment-protocol.md)"
+        )
+    elif not counts or len(counts) != len(log):
+        record.coverage_note = f"{unknown} (missing train_positions in train_log.jsonl)"
+
+
 def _required(record: RunRecord) -> tuple[str, ...]:
     return CORE_FILES + (LEARNED_FILES if record.learned_method else ())
 
@@ -236,6 +300,8 @@ def read_record(
         record.status = str(status)
     elif status in ("complete", "capped") and not set(record.missing) & set(_required(record)):
         record.status = status
+        if record.learned_method:
+            _check_training_coverage(record)
     else:
         record.status = "incomplete"
     return record
