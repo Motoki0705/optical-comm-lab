@@ -43,10 +43,12 @@ RUN_COLUMNS: dict[str, str] = {
     "dataset_id": "Content-hashed dataset id of the evaluated data.",
     "power_dbm": "Launch power per channel [dBm].",
     "seed": "Run seed.",
-    "status": "complete, capped, incomplete, running, failed or not_run.",
+    "status": "complete, capped, invalid (training coverage below 95% in any epoch), "
+    "incomplete, running, failed or not_run.",
     "missing": "Expected files absent from the run directory.",
     "error": "Error message of a failed run.",
-    "flags": "Human-readable caveats (MSE not below zero compensation, time limit, zero "
+    "flags": "Human-readable caveats (training coverage invalid or not verifiable, "
+    "MSE not below zero compensation, time limit, zero "
     "errors, bounds, sign of delta Q changing with the gain correction, ...).",
     "mse_below_zero_comp": "MSE below zero compensation: best validation MSE < (1 - 1e-3) x "
     "zero-compensation MSE. Training success only, NOT a compensation claim (an MSE-trained "
@@ -204,7 +206,7 @@ def metric(record: RunRecord | None, dotted: str, split: str = "test") -> float 
 
 
 def complexity_value(record: RunRecord | None, key: str) -> float | None:
-    if record is None or record.complexity is None:
+    if record is None or record.status == "invalid" or record.complexity is None:
         return None
     return _finite(record.complexity.get(key))
 
@@ -356,6 +358,8 @@ def flags(record: RunRecord, row: Mapping[str, Any]) -> str:
         out.append("not declared in any experiment file")
     if record.status != "complete":
         out.append(record.status.replace("_", " "))
+    if record.coverage_note:
+        out.append(record.coverage_note)
     if record.learned_method and row.get("mse_below_zero_comp") is False:
         out.append("validation MSE not below zero compensation")
     if row.get("stop_reason") == "time_limit":
@@ -414,6 +418,9 @@ def run_row(record: RunRecord, ref: RunRecord | None) -> dict[str, Any]:
         ),
         "run_wall_time_s": record.provenance.get("wall_time_s"),
     }
+    if record.status == "invalid":
+        row["flags"] = flags(record, row)
+        return row
     if record.learned_method and summary:
         row.update(
             {
@@ -539,8 +546,8 @@ def common_summary(
 
     Numeric columns per power ``<tag>``: ``q_db@``, ``q_lower_bound@``, ``delta_q_db@``
     (gain-corrected), ``delta_q_kind@``, ``delta_q_raw_db@``, ``delta_q_sign_differs@``,
-    ``val_delta_q_db@``, ``val_delta_q_raw_db@``, ``status@``. A run not declared at a power
-    is empty; a declared run that has not completed shows its status.
+    ``val_delta_q_db@``, ``val_delta_q_raw_db@``, ``status@``, ``reason@``. A run not declared at
+    a power is empty. A declared run that has not completed shows its status.
     """
     chosen = [r for r in records if r.track == track and r.expected]
     powers = sorted({float(r.power_dbm) for r in chosen if r.power_dbm is not None})
@@ -581,9 +588,12 @@ def common_summary(
                     f"q_lower_bound@{tag}": bound if at.complete else None,
                     **{f"{key}@{tag}": delta.get(key) for key in DELTA_KEYS},
                     f"status@{tag}": at.status,
+                    f"reason@{tag}": at.coverage_note,
                 }
             )
             md[f"{power:+.0f} dBm"] = _cell(q, bound, delta, at.status)
+            if at.coverage_note:
+                md[f"{power:+.0f} dBm"] += f" ({at.coverage_note})"
         numeric.append(row)
         cells.append(md)
     head = [
@@ -600,7 +610,7 @@ def common_summary(
     per_power = [
         f"{name}@{power_tag(p)}"
         for p in powers
-        for name in ("q_db", "q_lower_bound", *DELTA_KEYS, "status")
+        for name in ("q_db", "q_lower_bound", *DELTA_KEYS, "status", "reason")
     ]
     md_columns = ["method", "kind", *(f"{p:+.0f} dBm" for p in powers)]
     return frame(numeric, head + per_power), frame(cells, md_columns)

@@ -161,7 +161,7 @@ def scatter_points(
                     "dsp_run": d["reference_run"],
                     "dsp_q_is_lower_bound": rbound if ref is not None else None,
                     "mse_below_zero_comp": lookup(record.train_summary, "learned")
-                    if record.learned_method
+                    if record.learned_method and record.status != "invalid"
                     else None,
                     "flags": flags(record, run_row(record, ref)) or None,
                 }
@@ -433,6 +433,18 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
             continue
         if record.track not in (COMMON, EXTENDED) and not (swiglu_rope or reg400):
             continue
+        if record.status == "invalid":
+            rows.append(
+                {
+                    "run": record.key,
+                    "entry": record.base_name,
+                    "model": record.model,
+                    "power_dbm": record.power_dbm,
+                    "status": record.status,
+                    "protocol_check": record.coverage_note,
+                }
+            )
+            continue
         tcfg = record.config.get("training_config") or {}
         overrides = record.training_overrides
         protocol = REG400_PROTOCOL if reg400 else COMMON_PROTOCOL
@@ -471,6 +483,7 @@ def training_conditions(records: Sequence[RunRecord], refs: References) -> pd.Da
         declared_text, allowed = KNOWN_EXCEPTIONS.get(record.base_name, ("", frozenset()))
         original = original_run(record.track, record.name)
         if swiglu_rope or reg400 or original:
+            budget: Mapping[str, object]
             if retry:
                 budget, exception = SWIGLU_ROPE_REG400_SETTINGS, REG400_RETRY_EXCEPTION
                 allowed = allowed.union({"lr_selection"})
@@ -667,6 +680,8 @@ def _decide_dq(value: float | None, kind: str | None) -> str:
 
 
 def load_profile(record: RunRecord) -> dict[str, Any] | None:
+    if record.status == "invalid":
+        return None
     path = record.run_dir / PROFILE_FILE
     if not path.is_file():
         return None

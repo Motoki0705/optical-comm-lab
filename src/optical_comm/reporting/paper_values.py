@@ -11,6 +11,7 @@ slot, MI vs GMI, Tx- vs Rx-side NN). CSV rows without a comparison are listed as
 
 from __future__ import annotations
 
+import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ import pandas as pd
 
 from optical_comm.data.storage import repo_root
 from optical_comm.experiments.spec import power_tag
-from optical_comm.reporting.records import RunRecord
+from optical_comm.reporting.records import RunRecord, invalid_reasons, lookup
 from optical_comm.reporting.tables import (
     complexity_value,
     delta_q,
@@ -58,7 +59,8 @@ class Measure:
     ``kind``: ``q`` (test Q of ``run``), ``delta_q`` / ``delta_gmi`` (``run`` minus
     ``reference`` at the same power), ``complexity`` (``quantity`` of
     ``complexity.json`` times ``scale``), ``reduction`` (100 (1 - run / reference) of
-    ``quantity``). With several ``powers`` the value is the mean over them.
+    ``quantity``), ``ber`` / ``ber_reduction`` (test BER or its percentage reduction),
+    ``speedup`` (inference throughput ratio). Multiple test powers are averaged.
     """
 
     kind: str
@@ -84,6 +86,14 @@ def _c(key: Key, kind: str, run: str, basis: str, **kwargs: Any) -> Comparison:
 _P1 = "lab 2800 km DP-16QAM 32 GBd"
 _P2 = "(ii) 15x100 km 16QAM 28 GBd 4 dBm"
 _P5 = "16QAM 32 GBd 40x80 km 2 dBm"
+_P6 = "5ch WDM 50 GHz 16-QAM 20 GBd 5x100 km 4 dBm"
+_P6_SOURCE = "SSRN Sec. 4.1; Fig. 4"
+_P6_PUBLISHED = "Abstract (published version; via supplementary check)"
+_P6_POWERS = (-2.0,)  # Predeclared counterpart in p6_ltne_fang.yaml.
+_P6_BASIS = (
+    "Test BER at -2 dBm per channel, the declared counterpart of the paper's 4 dBm "
+    "(power definition unspecified)"
+)
 _P7 = "100 GBd DP-16QAM 5x100 km"
 _P7_7 = "100 GBd DP-16QAM 5x100 km 7 dBm"
 _T3 = "T=23 D=128 N=2"
@@ -221,6 +231,49 @@ COMPARISONS: tuple[Comparison, ...] = (
         _POL,
         quantity="rmps_theoretical_per_pol_symbol",
     ),
+    _c((6, _P6_SOURCE, _P6, "LTNE", "BER"), "ber", "p6_ltne_fang", _P6_BASIS, powers=_P6_POWERS),
+    *(
+        _c(
+            (6, _P6_SOURCE, _P6, f"LTNE vs {label}", "BER reduction"),
+            "ber_reduction",
+            "p6_ltne_fang",
+            f"{_P6_BASIS}. Reduction = 100 (1 - BER LTNE / observed BER {label})",
+            reference=ref,
+            powers=_P6_POWERS,
+        )
+        for label, ref in (
+            ("standard Transformer", "p6_transformer_ofdm"),
+            ("Performer", "p6_performer_ofdm"),
+        )
+    ),
+    _c(
+        (
+            6,
+            _P6_PUBLISHED,
+            "WDM PDM CO-OFDM",
+            "LTNE vs standard Transformer",
+            "parameter reduction",
+        ),
+        "reduction",
+        "p6_ltne_fang",
+        "100 (1 - params LTNE / params transformer_ofdm) at -2 dBm. "
+        "The transformer_ofdm configuration is assumed.",
+        reference="p6_transformer_ofdm",
+        quantity="params",
+        powers=_P6_POWERS,
+    ),
+    *(
+        _c(
+            (6, source, "WDM PDM CO-OFDM", "LTNE vs standard Transformer", "inference speed-up"),
+            "speedup",
+            "p6_ltne_fang",
+            "Throughput ratio (LTNE / transformer_ofdm, symbols/s) at -2 dBm. "
+            "The complexity.json benchmark measured our implementations right after training.",
+            reference="p6_transformer_ofdm",
+            powers=_P6_POWERS,
+        )
+        for source in (_P6_PUBLISHED, "SSRN Sec. 4.4")
+    ),
     *(
         _c(
             (7, "Sec. 4; Fig. 8", _P7, f"NLEformer vs {label}", "delta_Q"),
@@ -346,11 +399,6 @@ def not_measured_reason(row: Mapping[str, Any]) -> str:
             "only b = 128 is in paper_reproduction; the mask ablation at b = 32 and 64 runs on "
             "the common dataset (ablation table), not at this condition"
         )
-    if paper == 6:
-        return (
-            "LTNE equalizes CO-OFDM subcarriers; no OFDM link is simulated "
-            "(ablation ltne_sc_derived is a derived single-carrier experiment)"
-        )
     if paper == 7 and row["metric"] == "optimal launch power":
         return "learned runs only at 7 and 10 dBm; no launch-power scan"
     return "no comparison defined in optical_comm.reporting.paper_values"
@@ -391,7 +439,8 @@ PAPER_COLUMN_DOCS = {
     "paper_value": "Value reported by the paper (text as in the CSV).",
     "paper_unit": "Unit of the paper value.",
     "paper_note": "Note of the CSV row (approximate, lower bound, ...).",
-    "status": "measured, not run, incomplete, running, failed or not measured.",
+    "status": "measured, not run, incomplete, running, failed, invalid (training coverage "
+    "below 95% in at least one epoch) or not measured.",
     "measured_value": "Value computed from this repository's runs (never a paper value).",
     "measured_kind": "exact, lower_bound, upper_bound or undetermined (zero-error bounds).",
     "measured_value_raw": "Q and delta Q measures: the same value from raw Q (no gain "
@@ -421,7 +470,12 @@ def _runs_at(entry: str, powers: Sequence[float]) -> list[str]:
     return [f"{entry}__{power_tag(p)}" for p in powers]
 
 
-def _any_complete(index: Mapping[str, RunRecord], entry: str) -> RunRecord | None:
+def _complexity_run(
+    index: Mapping[str, RunRecord], entry: str, powers: Sequence[float]
+) -> RunRecord | None:
+    if powers:
+        (name,) = _runs_at(entry, powers)
+        return index.get(name)
     candidates = sorted(
         (r for name, r in index.items() if r.base_name == entry), key=lambda r: r.name
     )
@@ -440,6 +494,133 @@ def _combine_kinds(kinds: Sequence[str]) -> str:
     return "undetermined"
 
 
+def _test_ber(run: RunRecord) -> tuple[float | None, bool]:
+    ber = metric(run, "ber.total.ber")
+    if (
+        ber == 0
+        or metric(run, "ber.total.errors") == 0
+        or lookup(run.test, "ber.total.zero_errors")
+    ):
+        bound = metric(run, "ber.total.ber_ci_high")
+        if lookup(run.test, "ber.total.ci_kind") not in (None, "one_sided_upper"):
+            return None, True
+        return (bound if bound is not None and 0 < bound <= 1 else None), True
+    return ber, False
+
+
+def _ber_measurement(
+    run: RunRecord, ref: RunRecord | None, power: float
+) -> tuple[float | None, str | None, str]:
+    """A reference with zero errors supplies no observed denominator, even for a bound."""
+    ber, upper = _test_ber(run)
+    base, ref_upper = _test_ber(ref) if ref is not None else (None, False)
+    if ref is not None and ref_upper:
+        bits = metric(run, "ber.total.bits")
+        reason = f"{ref.base_name} had 0 test errors"
+        if upper and bits and bits == metric(ref, "ber.total.bits"):
+            reason = f"LTNE and {ref.base_name} both had 0 errors in {bits:,.0f} test bits"
+        return None, "undetermined", f"{reason} at {power:g} dBm"
+    if ber is None:
+        return None, None, f"{run.name} lacks test BER or its one-sided bound"
+    if ref is None:
+        return ber, "upper_bound" if upper else "exact", ""
+    if base is None or base <= 0:
+        return None, None, f"{ref.name} lacks a positive observed test BER"
+    return 100.0 * (1.0 - ber / base), "lower_bound" if upper else "exact", ""
+
+
+def _test_mismatch(run: RunRecord, ref: RunRecord, power: float | None) -> str:
+    """Check saved test identities independently of run names and experiment specs."""
+    for key in ("dataset_id", "power_dbm", "split", "ber.total.bits"):
+        a, b = lookup(run.test, key), lookup(ref.test, key)
+        if a is None or b is None:
+            return f"missing test {key} for {run.name if a is None else ref.name}"
+        if a != b:
+            return f"test {key} mismatch ({run.name} = {a}, {ref.name} = {b})"
+    if lookup(run.test, "split") != "test":
+        return "the saved split is not test"
+    if power is not None and lookup(run.test, "power_dbm") != power:
+        return f"saved power_dbm differs from the declared {power:g} dBm"
+    return ""
+
+
+def _inference_speedup(
+    run: RunRecord, ref: RunRecord, *, idle: bool = False
+) -> tuple[float | None, str]:
+    benchmarks = [
+        r.idle_benchmark if idle else lookup(r.complexity, "benchmark") for r in (run, ref)
+    ]
+    rates = []
+    for record, benchmark in zip((run, ref), benchmarks, strict=True):
+        error = lookup(benchmark, "error")
+        rate = lookup(benchmark, "throughput_symbols_per_s")
+        if (
+            error
+            or isinstance(rate, bool)
+            or not isinstance(rate, (float, int))
+            or not math.isfinite(rate)
+            or rate <= 0
+        ):
+            reason = error or "no valid inference throughput"
+            return None, f"{record.name} inference benchmark failed ({reason})"
+        rates.append(rate)
+    for key in ("device_name", "precision", "protocol"):
+        value = lookup(benchmarks[0], key)
+        if not value or value != lookup(benchmarks[1], key):
+            return None, f"inference benchmarks have missing or different {key}"
+    return rates[0] / rates[1], ""
+
+
+def _speedup_basis(run: RunRecord, ref: RunRecord) -> str:
+    window = complexity_value(run, "input_length")
+    carriers = lookup(ref.complexity, "context.out")
+    batch = lookup(run.complexity, "benchmark.batch_positions")
+    ref_batch = lookup(ref.complexity, "benchmark.batch_positions")
+    basis = ""
+    if batch and ref_batch:
+        symbols = ""
+        if carriers and ref_batch % carriers == 0:
+            symbols = f" ({ref_batch // carriers} OFDM symbols)"
+        basis += (
+            f" Batches contained {batch} positions for LTNE and {ref_batch} positions"
+            f"{symbols} for transformer_ofdm."
+        )
+    if window and carriers:
+        basis += (
+            f" LTNE evaluates one {window:g}-position window per output position with "
+            "2 network passes per window (one per polarization) and no computation shared "
+            "across positions. transformer_ofdm outputs a whole OFDM symbol "
+            f"({carriers} data subcarriers) per polarization pass."
+        )
+    ltne = complexity_value(run, "rmps_theoretical_per_pol_symbol")
+    transformer = complexity_value(ref, "rmps_theoretical_per_pol_symbol")
+    if ltne is not None and transformer is not None:
+        basis += (
+            f" RMPS per polarization symbol are {ltne:,.12g} for LTNE "
+            f"and {transformer:,.12g} for transformer_ofdm."
+        )
+    idle, _ = _inference_speedup(run, ref, idle=True)
+    if idle is not None:
+        basis += f" The idle-GPU check (analysis/benchmark_idle.json) gave {idle:.4g}x."
+    return basis
+
+
+def _ber_basis(measure: Measure, run: RunRecord, index: Mapping[str, RunRecord]) -> str:
+    basis = measure.basis
+    if _test_ber(run)[1]:
+        confidence = metric(run, "confidence")
+        level = f" {100 * confidence:g}%" if confidence is not None else ""
+        basis += f". With 0 errors, we report the recorded one-sided{level} BER upper bound."
+        dsp = index.get(_runs_at("p6_dsp_only", measure.powers)[0])
+        if dsp and dsp.complete:
+            mismatch = _test_mismatch(run, dsp, measure.powers[0])
+            if mismatch:
+                basis += f" DSP-only comparison omitted due to {mismatch}."
+            elif metric(dsp, "ber.total.errors") == 1:
+                basis += " DSP-only had 1 test error, so this test cannot resolve LTNE vs DSP-only."
+    return basis
+
+
 def _evaluate(
     measure: Measure, index: Mapping[str, RunRecord], split: str = "test"
 ) -> tuple[float | None, str | None, list[RunRecord], list[RunRecord], str]:
@@ -449,17 +630,31 @@ def _evaluate(
     gain-corrected, ``test_raw`` = without the gain correction; ΔQ compares like with like).
     """
     if measure.kind in ("complexity", "reduction"):
-        run = _any_complete(index, measure.run)
-        ref = None if measure.reference is None else _any_complete(index, measure.reference)
+        run = _complexity_run(index, measure.run, measure.powers)
+        ref = (
+            None
+            if measure.reference is None
+            else _complexity_run(index, measure.reference, measure.powers)
+        )
         used = [r for r in (run,) if r is not None]
         refs = [r for r in (ref,) if r is not None]
         value = complexity_value(run, str(measure.quantity)) if run and run.complete else None
         if value is None:
+            if measure.powers and run and run.complete:
+                reason = f"{run.name} lacks {measure.quantity} in complexity.json"
+                return None, None, used, refs, reason
             return None, None, used, refs, f"{measure.run}: no complete run"
         if measure.kind == "complexity":
             return value * measure.scale, "exact", used, refs, ""
+        if run and ref and ref.complete:
+            power = measure.powers[0] if measure.powers else None
+            if mismatch := _test_mismatch(run, ref, power):
+                return None, None, used, refs, mismatch
         base = complexity_value(ref, str(measure.quantity)) if ref and ref.complete else None
         if not base:
+            if measure.powers and ref and ref.complete:
+                reason = f"{ref.name} lacks valid {measure.quantity} in complexity.json"
+                return None, None, used, refs, reason
             return None, None, used, refs, f"{measure.reference}: no complete run"
         return 100.0 * (1.0 - value / base), "exact", used, refs, ""
     runs = [index.get(n) for n in _runs_at(measure.run, measure.powers)]
@@ -479,10 +674,25 @@ def _evaluate(
     ]
     if missing:
         return None, None, used, used_refs, "not complete: " + ", ".join(missing)
+    if measure.kind in ("ber_reduction", "speedup"):
+        for run, ref, power in zip(used, used_refs, measure.powers, strict=True):
+            if mismatch := _test_mismatch(run, ref, power):
+                return None, None, used, used_refs, mismatch
+    if measure.kind == "speedup":
+        speedup, problem = _inference_speedup(used[0], used_refs[0])
+        return speedup, "exact" if not problem else None, used, used_refs, problem
     values: list[float] = []
     kinds: list[str] = []
     for i, run in enumerate(runs):
         assert run is not None
+        if measure.kind in ("ber", "ber_reduction"):
+            reference = used_refs[i] if measure.kind == "ber_reduction" else None
+            value, ber_kind, problem = _ber_measurement(run, reference, measure.powers[i])
+            if value is None or ber_kind is None:
+                return None, ber_kind, used, used_refs, problem
+            values.append(value)
+            kinds.append(ber_kind)
+            continue
         if measure.kind == "q":
             q, bound = q_value(run, split)
             if q is None:
@@ -546,8 +756,18 @@ def paper_table(
                 raw, raw_kind, *_ = _evaluate(m, index, "test_raw")
             involved = used + refs
             statuses = {r.status for r in involved}
-            if not problem:
+            if "invalid" in statuses:
+                status = "invalid"
+                problem = invalid_reasons(involved) or problem
+            elif not problem:
                 status = "measured"
+            elif (
+                (key[0] == 6 or m.kind == "reduction")
+                and statuses == {"complete"}
+                and used
+                and (not m.reference or refs)
+            ):
+                status = "not measured"
             elif not involved or statuses == {"not_run"}:
                 status = "not run"
             else:
@@ -559,6 +779,14 @@ def paper_table(
                     ),
                     "incomplete",
                 )
+            basis: str | None = m.basis
+            if status in ("invalid", "not measured") or (key[0] == 6 and problem):
+                basis = None  # Markdown shows the reason instead.
+            elif key[0] == 6:
+                if m.kind in ("ber", "ber_reduction"):
+                    basis = _ber_basis(m, used[0], index)
+                elif m.kind == "speedup":
+                    basis = m.basis + _speedup_basis(used[0], refs[0])
             changes = []
             for r in used:
                 changes += [c for c in r.changes_from_paper if c not in changes]
@@ -573,7 +801,7 @@ def paper_table(
                     "measured_kind_raw": raw_kind if raw is not None else None,
                     "sign_differs": sign_differs(value, raw) if m.kind == "delta_q" else None,
                     "measured_unit": m.unit or paper_row["unit"],
-                    "measured_basis": m.basis,
+                    "measured_basis": basis,
                     "measured_runs": "; ".join(_keys(m.run, m.powers, used)),
                     "reference_runs": (
                         "; ".join(_keys(m.reference, m.powers, refs)) if m.reference else None
@@ -616,6 +844,7 @@ def paper_markdown(table: pd.DataFrame) -> pd.DataFrame:
                 + (" !" if row["sign_differs"] else ""),
                 "status": row["status"],
                 "basis / reason": row["measured_basis"] or row["reason"] or "",
+                "flags": row["measured_flags"] or "",
             }
         )
     columns = [
@@ -628,5 +857,6 @@ def paper_markdown(table: pd.DataFrame) -> pd.DataFrame:
         "measured raw",
         "status",
         "basis / reason",
+        "flags",
     ]
     return frame(rows, columns)

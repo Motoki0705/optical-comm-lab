@@ -20,7 +20,7 @@ from typing import Any
 import pandas as pd
 
 from optical_comm.experiments.spec import power_tag
-from optical_comm.reporting.records import RunRecord, lookup
+from optical_comm.reporting.records import RunRecord, invalid_reasons, lookup
 from optical_comm.reporting.tables import (
     SIGNIFICANT_DELTA_Q_DB,
     References,
@@ -125,6 +125,7 @@ ABLATION_COLUMNS = [
     "partner",
     "run_status",
     "partner_status",
+    "reason",
     "changed",
     "run_q_db",
     "run_q_lower_bound",
@@ -165,6 +166,7 @@ ABLATION_COLUMN_DOCS = {
     "partner": "Reference run (track/run).",
     "run_status": "Status of the run.",
     "partner_status": "Status of the partner.",
+    "reason": "Why an invalid run or partner is excluded.",
     "changed": "Configuration differences, partner -> run, from the resolved configs.",
     "run_q_db": "Test Q of the run [dB].",
     "run_q_lower_bound": "Run Q is a lower bound (zero test errors).",
@@ -204,6 +206,7 @@ SEED_COLUMNS = [
     "model",
     "seeds",
     "statuses",
+    "reason",
     "n_complete",
     "q_db_values",
     "q_db_mean",
@@ -221,6 +224,7 @@ SEED_COLUMN_DOCS = {
     "model": "Registry model name.",
     "seeds": "Seeds of the runs.",
     "statuses": "Status per run.",
+    "reason": "Why an invalid seed is excluded.",
     "n_complete": "Complete runs in the group.",
     "q_db_values": "Test Q per complete run [dB].",
     "q_db_mean": "Mean test Q over complete runs [dB].",
@@ -329,7 +333,9 @@ def _pair_row(
     rmps, p_rmps = rmps_per_pol(run)[0], rmps_per_pol(partner)[0]
 
     def below_zero_comp(record: RunRecord | None) -> Any:
-        return lookup(record.train_summary, "learned") if record is not None else None
+        if record is None or record.status == "invalid":
+            return None
+        return lookup(record.train_summary, "learned")
 
     return {
         "family": family,
@@ -341,6 +347,7 @@ def _pair_row(
         "partner_status": None
         if partner_key is None
         else (partner.status if partner else "not_run"),
+        "reason": invalid_reasons((run, partner)),
         "changed": config_diff(run, partner) if partner is not None else None,
         "run_q_db": q,
         "run_q_lower_bound": q_bound if run.complete else None,
@@ -408,6 +415,7 @@ def seed_spread(
                 "model": group[0].model,
                 "seeds": ",".join(str(r.seed) for r in group),
                 "statuses": ",".join(r.status for r in group),
+                "reason": invalid_reasons(group),
                 "n_complete": len(done),
                 "q_db_values": ",".join(f"{v:.4f}" for v in values),
                 "q_db_mean": statistics.fmean(values) if values else None,
@@ -467,6 +475,7 @@ def summary_markdown(table: pd.DataFrame) -> pd.DataFrame:
                 "d params": "" if row["delta_params"] is None else f"{row['delta_params']:+.0f}",
                 "RMPS ratio": "" if row["rmps_ratio"] is None else f"{row['rmps_ratio']:.3g}",
                 "changed": row["changed"] or "",
+                "reason": row["reason"] or "",
             }
         )
     columns = [
@@ -482,5 +491,6 @@ def summary_markdown(table: pd.DataFrame) -> pd.DataFrame:
         "d params",
         "RMPS ratio",
         "changed",
+        "reason",
     ]
     return frame(rows, columns)

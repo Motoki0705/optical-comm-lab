@@ -98,12 +98,16 @@ Performer と Preformer は汎用の時系列手法で、光伝送の原論文�
 
 小さなデータに対して `out` が大きいと、端の切り捨てだけで使用率が 95% を下回ることがあります。例えば `tiny` で `out=256`、seed 0 の最初の epoch は、各行で 14 ブロック分のうち 13 ブロックを使うため、使用率が 6656/7168（92.86%）となり、更新前に停止します。
 
+`nlc report` は学習済みの記録（`complete`、`capped`）について、本学習の `train_log.jsonl` の各 epoch の `train_positions` を、Git 管理下の `datasets/<dataset_id>/manifest.json` にある同じ電力の `train.h5` の `eval_positions` と照合します。1 回でも 95% 未満なら報告上の状態を `invalid` とし、理由を残して集計と比較から除外します。manifest や位置数がなく検証できない場合は `runs` 表の `flags` に `training coverage not verifiable` と記し、この理由では除外しません。保存済みの状態は変更しないため、`nlc sweep` は引き続き完了済みの記録をスキップします。
+
 ### 論文6の OFDM 学習結果の無効化（2026-12-22）
 
 1シンボル分の行でも開始位置をずらしたため、ずれが 0 の行しか残らず、1 epoch の更新が予定の 128 回に対して 1〜2 回にとどまりました。`paper_reproduction` の次の 10 件を無効とし、旧記録を `outputs/.stale/` に保存します。`learned=true` だった 2 件（`p6c_transformer_ofdm` の +3、+6 dBm）を含め、修正後に全件を学習率の予備選択からやり直します。
 
 - `p6c_transformer_ofdm`、`p6c_performer_ofdm` の各 0、+3、+6 dBm（計 6 件）
 - `p6_transformer_ofdm`、`p6_performer_ofdm` の各 −2、+2 dBm（計 4 件）
+
+2026-12-22 に `main` の `26ea59a` で 10 件すべてを学習率の予備選択からやり直しました。各 epoch で 525,280 位置を使い、128 回更新しました。全件で学習が成立し（`learned=true`）、best の再読込と照合を経て独立 test を完了しました。旧記録は `outputs/.stale/paper_reproduction/<run>-<unixtime>/` に保存しています。
 
 ## 学習不要の基準と学習型の比較手法
 

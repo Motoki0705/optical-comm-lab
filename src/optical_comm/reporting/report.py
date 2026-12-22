@@ -282,6 +282,7 @@ def build_report(
                 "val_delta_q_db@<tag>": "Validation Delta Q vs dsp_only, gain-corrected [dB].",
                 "val_delta_q_raw_db@<tag>": "Validation Delta Q vs dsp_only, raw [dB].",
                 "status@<tag>": "Run status at that power.",
+                "reason@<tag>": "Training coverage exclusion or verification caveat.",
                 "mse_not_below_zero_comp_at": "Powers where the learned run's validation MSE "
                 "is not below zero compensation.",
             },
@@ -305,7 +306,7 @@ def build_report(
     draw(
         f"training_curves__{COMMON}__{tag}",
         figures.training_curves,
-        records,
+        [r for r in records if r.status != "invalid"],
         COMMON,
         focus_power_dbm,
     )
