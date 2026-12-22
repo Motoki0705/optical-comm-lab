@@ -10,8 +10,11 @@ import pandas as pd
 import pytest
 from PIL import Image
 
+from optical_comm.evaluation.metrics import ber_report
 from optical_comm.reporting import build_report
 from optical_comm.reporting.figures import performer_scaling
+from optical_comm.reporting.paper_values import load_reported_values, paper_markdown, paper_table
+from optical_comm.reporting.records import RunRecord
 
 
 @pytest.fixture(scope="module")
@@ -300,7 +303,138 @@ def test_paper_values_stay_in_their_own_columns(report):
     assert rmps["measured_value"] == 305300.0
     nomask = paper[(paper["paper"] == 5) & (paper["paper_method"] == "b=128 unmasked")]
     assert set(nomask["status"]) == {"not run"} and nomask["measured_value"].isna().all()
-    assert (paper[paper["paper"] == 6]["status"] == "not measured").all()
+    p6 = paper[paper["paper"] == 6]
+    assert set(p6.status) == {"not run"} and p6.measured_value.isna().all()
+
+
+def _ofdm(name, errors=0, params=60):
+    return RunRecord(
+        "paper_reproduction",
+        f"p6_{name}__p-2.0dBm",
+        Path("."),
+        None,
+        True,
+        status="complete",
+        test={
+            "dataset_id": "ofdm-test",
+            "confidence": 0.95,
+            "ber": {"total": ber_report(errors, 10_000)},
+        },
+        train_summary={"learned": True},
+        complexity={
+            "params": params,
+            "benchmark": {
+                "device_name": "test",
+                "precision": "fp32",
+                "protocol": "inference",
+                "batch_positions": 4096,
+                "throughput_symbols_per_s": 2000,
+            },
+        },
+    )
+
+
+def _paper6(*records):
+    table = paper_table(records, load_reported_values())
+    return table[table.paper == 6]
+
+
+def test_ofdm_zero_errors_give_a_ber_upper_bound_but_no_reduction():
+    ltne = _ofdm("ltne_fang")
+    ltne.test["ber"]["total"]["ber_ci_high"] = 0.0003  # Use the stored value even if rounded.
+    transformer = _ofdm("transformer_ofdm")
+    performer = _ofdm("performer_ofdm")
+    p6 = _paper6(ltne, transformer, performer, _ofdm("dsp_only", errors=1))
+    ber = p6[p6.metric == "BER"].iloc[0]
+    assert ber.status == "measured" and ber.measured_kind == "upper_bound"
+    assert ber.measured_value == 0.0003 and "one-sided 95%" in ber.measured_basis
+    assert "-2 dBm" in ber.measured_basis and "4 dBm" in ber.measured_basis
+    assert (
+        "DSP-only had 1 test error" in ber.measured_basis and "cannot resolve" in ber.measured_basis
+    )
+    reductions = p6[p6.metric == "BER reduction"].set_index("paper_method", drop=False)
+    assert reductions.measured_value.isna().all()
+    assert set(reductions.status) == {"not measured"}
+    assert set(reductions.measured_kind) == {"undetermined"}
+    for label, ref in (("standard Transformer", transformer), ("Performer", performer)):
+        row = reductions.loc[f"LTNE vs {label}"]
+        assert row.reference_runs == ref.key
+        assert ref.base_name in row.reason and "LTNE" in row.reason
+        assert "both had 0 errors" in row.reason and "10,000 test bits at -2 dBm" in row.reason
+    assert list(paper_markdown(reductions)["basis / reason"]) == list(reductions.reason)
+
+
+def test_ofdm_ratios_use_the_declared_power_and_allow_whole_symbol_batches():
+    ltne = _ofdm("ltne_fang")
+    ltne.complexity.update(input_length=29, rmps_theoretical_per_pol_symbol=12_345)
+    transformer = _ofdm("transformer_ofdm", params=100)
+    transformer.complexity.update(context={"out": 196}, rmps_theoretical_per_pol_symbol=678)
+    transformer.complexity["benchmark"].update(batch_positions=4116, throughput_symbols_per_s=8000)
+    other = _ofdm("ltne_fang", errors=7, params=20)
+    other.name = "p6_ltne_fang__p+2.0dBm"
+    p6 = _paper6(other, ltne, transformer)
+    assert len(p6) == 6 and set(p6.measured_runs) == {ltne.key}
+    assert set(p6.measured_powers_dbm) == {"-2"}
+    params = p6[p6.metric == "parameter reduction"].iloc[0]
+    assert params.reference_runs == transformer.key and params.measured_kind == "exact"
+    assert params.measured_value == pytest.approx(40)
+    assert "assumed" in params.measured_basis and "transformer_ofdm" in params.measured_basis
+    speed = p6[p6.metric == "inference speed-up"]
+    assert set(speed.paper_value) == {"10", "2.5"}
+    assert set(speed.status) == {"measured"} and set(speed.reference_runs) == {transformer.key}
+    assert set(speed.measured_kind) == {"exact"} and set(speed.measured_value) == {0.25}
+    for basis in speed.measured_basis:
+        assert "29-position" in basis and "2 network passes" in basis and "196" in basis
+        assert "RMPS per polarization symbol" in basis and "12,345" in basis and "678" in basis
+
+
+@pytest.mark.parametrize(
+    ("override", "reason"),
+    [
+        ({"error": "batch size incompatible"}, "batch size incompatible"),
+        ({"throughput_symbols_per_s": 0}, "throughput"),
+        ({"device_name": "different"}, "device_name"),
+        ({"precision": "fp16"}, "precision"),
+        ({"protocol": "different"}, "protocol"),
+    ],
+)
+def test_ofdm_failed_or_incomparable_benchmark_leaves_both_speedups_unmeasured(override, reason):
+    transformer = _ofdm("transformer_ofdm")
+    transformer.complexity["benchmark"].update(override)
+    p6 = _paper6(_ofdm("ltne_fang"), transformer)
+    speed = p6[p6.metric == "inference speed-up"]
+    assert len(speed) == 2 and set(speed.status) == {"not measured"}
+    assert speed.measured_value.isna().all() and all(reason in text for text in speed.reason)
+
+
+def test_ofdm_ber_reduction_with_a_positive_reference_keeps_the_bound_direction():
+    ltne = _ofdm("ltne_fang")
+    transformer = _ofdm("transformer_ofdm", errors=30)
+    ltne.test["ber"]["total"]["ber_ci_high"] = 0.0003
+    p6 = _paper6(ltne, transformer)
+    row = p6[p6.reference_runs == transformer.key]
+    reduction = row[row.metric == "BER reduction"].iloc[0]
+    assert reduction.measured_kind == "lower_bound"
+    assert reduction.measured_value == pytest.approx(90)
+    del ltne.test["ber"]["total"]["ber_ci_high"]
+    p6 = _paper6(ltne, transformer)
+    assert p6[p6.metric.str.startswith("BER")].measured_value.isna().all()
+
+
+def test_ofdm_nonzero_ber_and_missing_or_unusable_references():
+    transformer = _ofdm("transformer_ofdm", errors=3)
+    del transformer.complexity["params"]
+    p6 = _paper6(_ofdm("ltne_fang", errors=6), transformer, _ofdm("performer_ofdm"))
+    ber = p6[p6.metric == "BER"].iloc[0]
+    assert ber.measured_kind == "exact" and ber.measured_value == 0.0006
+    reductions = p6[p6.metric == "BER reduction"].set_index("paper_method")
+    standard = reductions.loc["LTNE vs standard Transformer"]
+    assert standard.measured_kind == "exact" and standard.measured_value == -100
+    performer = reductions.loc["LTNE vs Performer"]
+    assert performer.measured_value is None and performer.measured_kind == "undetermined"
+    assert "both" not in performer.reason and "0 test errors" in performer.reason
+    params = p6[p6.metric == "parameter reduction"].iloc[0]
+    assert params.status == "not measured" and "params" in params.reason
 
 
 def test_performer_scaling_figure_from_saved_rows(tmp_path):

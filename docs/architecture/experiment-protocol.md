@@ -105,6 +105,8 @@ Performer と Preformer は汎用の時系列手法で、光伝送の原論文�
 - `p6c_transformer_ofdm`、`p6c_performer_ofdm` の各 0、+3、+6 dBm（計 6 件）
 - `p6_transformer_ofdm`、`p6_performer_ofdm` の各 −2、+2 dBm（計 4 件）
 
+2026-12-22 に `main` の `26ea59a` で 10 件すべてを学習率の予備選択からやり直しました。各 epoch で 525,280 位置を使い、128 回更新しました。全件で学習が成立し（`learned=true`）、best の再読込と照合を経て独立 test を完了しました。旧記録は `outputs/.stale/paper_reproduction/<run>-<unixtime>/` に保存しています。
+
 ## 学習不要の基準と学習型の比較手法
 
 - **共通 DSP のみ**: 受信 DSP の出力をそのまま判定します。全 ΔQ の基準です。
