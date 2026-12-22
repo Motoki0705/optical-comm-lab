@@ -9,8 +9,9 @@ power variants of one frame belong to one split.
 
 Seeds follow :func:`optical_comm.data.generation.frame_seed` (value-keyed
 ``SeedSequence(root_seed, spawn_key=(split, power, frame))``) with a root seed of
-its own, so the frames are independent of the compensation datasets. Storage,
-hashing and locking reuse :mod:`optical_comm.data.storage`: payloads are
+its own, so the frames are independent of the compensation datasets. For
+test-only power sweeps, shared_test_frames fixes the power key to zero.
+Storage, hashing and locking reuse :mod:`optical_comm.data.storage`: payloads are
 ignored HDF5 files, the manifest (seeds, SHA-256 of every array, git state and
 the regeneration command) is tracked. Re-running verifies and reuses files; a
 missing file is regenerated and must reproduce its recorded hashes.
@@ -96,10 +97,19 @@ class ForwardDatasetConfig:
     root_seed: int
     splits: Mapping[str, SplitSpec]
     source: str | None = field(default=None, compare=False)
+    shared_test_frames: bool = False  # identical bits and ASE across powers for generalization
 
     def __post_init__(self) -> None:
         if not self.splits or set(self.splits) - set(SPLITS):
             raise ValueError(f"splits must be a non-empty subset of {SPLITS}")
+        if not isinstance(self.shared_test_frames, bool):
+            raise ValueError("shared_test_frames must be boolean")
+        if self.shared_test_frames and set(self.splits) != {"test"}:
+            raise ValueError("shared frames require a test-only dataset")
+
+    def seed_power(self, power: float) -> float:
+        """Only the seed key is shared. The simulator always sees the actual power."""
+        return 0.0 if self.shared_test_frames else power
 
     @classmethod
     def from_mapping(
@@ -119,7 +129,12 @@ class ForwardDatasetConfig:
             for name, s in dict(values["splits"]).items()
         }
         return cls(
-            str(values["name"]), str(values["channel"]), int(values["root_seed"]), splits, source
+            str(values["name"]),
+            str(values["channel"]),
+            int(values["root_seed"]),
+            splits,
+            source,
+            shared_test_frames=values.get("shared_test_frames", False),
         )
 
     def content(self) -> dict[str, Any]:
@@ -127,6 +142,8 @@ class ForwardDatasetConfig:
             "name": self.name,
             "channel": self.channel,
             "root_seed": self.root_seed,
+            # Preserve the content hash of all existing datasets.
+            **({"shared_test_frames": True} if self.shared_test_frames else {}),
             "splits": {
                 name: {
                     "frames": spec.frames,
@@ -185,15 +202,22 @@ def _seed_record(seed: np.random.SeedSequence) -> dict[str, Any]:
 
 
 def checked_frame_seeds(
-    frames: object, root_seed: int, split: str, power_dbm: float, n_frames: int
+    frames: object,
+    root_seed: int,
+    split: str,
+    power_dbm: float,
+    n_frames: int,
+    *,
+    seed_power_dbm: float,
 ) -> list[np.random.SeedSequence]:
     """Check the whole file before replaying any noise. Array hashes omit these records."""
     key = f"{power_dir(power_dbm)}/{split}.h5"
+    key += f" (seed power {seed_power_dbm:g} dBm)"
     if not isinstance(frames, list) or len(frames) != n_frames:
         raise ValueError(f"{key}: expected {n_frames} frame seed records")
     seeds = []
     for index, record in enumerate(frames):
-        seed = frame_seed(root_seed, split, power_dbm, index)
+        seed = frame_seed(root_seed, split, seed_power_dbm, index)
         expected = {"frame": index, "seed": _seed_record(seed)}
         # JSON comparison also distinguishes booleans and floats from integer indices.
         if canonical_json(record) != canonical_json(expected):
@@ -241,7 +265,7 @@ def _simulate_file(
     frames: list[dict[str, Any]] = []
     started = time.perf_counter()
     for index in range(spec.frames):
-        seed = frame_seed(cfg.root_seed, split, power, index)
+        seed = frame_seed(cfg.root_seed, split, cfg.seed_power(power), index)
         part = simulate_teacher_frame(
             channel, power, spec.symbols, seed, device, store_spans=spec.store_spans
         )
@@ -256,7 +280,7 @@ def _simulate_file(
         del part
         frames.append({"frame": index, "seed": _seed_record(seed)})
     # Cross-check frame 0 against the shared frame simulator (same seed, same device).
-    seed0 = frame_seed(cfg.root_seed, split, power, 0)
+    seed0 = frame_seed(cfg.root_seed, split, cfg.seed_power(power), 0)
     reference = simulate_frame(channel, power, spec.symbols, seed0, device=device)
     link = ForwardLink.build(channel, power, spec.symbols, device)
     rx_predsp = link.receive(arrays["x_rx"][0].astype(np.complex128))
@@ -304,6 +328,7 @@ class SpanSplit:
             self.meta["split"],
             self.meta["power_dbm"],
             self.n_frames,
+            seed_power_dbm=0.0 if self.meta["shared_test_frames"] else self.meta["power_dbm"],
         )
 
     @property
@@ -360,13 +385,20 @@ def generate(
                 or "python -m optical_comm.forward.data --config " + _relative(cfg.source),
                 "files": {},
             }
+            if cfg.shared_test_frames:
+                manifest["seed_rule"] += "; P=0 for all test powers (shared bits and ASE)"
         for power, split in cfg.files():
             key = f"{power_dir(power)}/{split}.h5"
             path = dataset_dir / key
             recorded = manifest["files"].get(key)
             if key in manifest["files"]:
                 checked_frame_seeds(
-                    recorded.get("frames"), cfg.root_seed, split, power, cfg.splits[split].frames
+                    recorded.get("frames"),
+                    cfg.root_seed,
+                    split,
+                    power,
+                    cfg.splits[split].frames,
+                    seed_power_dbm=cfg.seed_power(power),
                 )
             if path.is_file() and recorded:
                 arrays, _ = read_arrays(path)
@@ -442,7 +474,12 @@ def load_span_split(
         raise ValueError(f"{dataset_id}: manifest dataset config mismatch")
     n_frames = cfg.splits[split].frames
     checked_frame_seeds(
-        manifest["files"][key].get("frames"), cfg.root_seed, split, power_dbm, n_frames
+        manifest["files"][key].get("frames"),
+        cfg.root_seed,
+        split,
+        power_dbm,
+        n_frames,
+        seed_power_dbm=cfg.seed_power(power_dbm),
     )
     data, attrs = read_arrays(dataset_dir / key, list(arrays))
     if attrs.get("dataset_id") != dataset_id or attrs.get("split") != split:
@@ -461,6 +498,7 @@ def load_span_split(
         "channel": manifest["config"]["channel"],
         "channel_hash": manifest["channel_hash"],
         "root_seed": cfg.root_seed,
+        "shared_test_frames": cfg.shared_test_frames,
         "n_frames": n_frames,
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],

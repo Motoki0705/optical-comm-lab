@@ -1,0 +1,144 @@
+# Frozen inputs for forward generalization. SHA-256 over each common/<method>/best.pt.
+# Recorded after training, before the generalization run. Times are audit evidence,
+# not file identity on restored copies. For every original file we checked
+# started <= mtime <= summary mtime < finished + 1 s and mtime < started + wall_time_s + 1 s.
+# started and finished in run_status.json are truncated to whole UTC seconds.
+# wall_time_s comes from train_summary.json and excludes the common test.
+training_git_commit: "616e92523644c53fad58d194a47123c24389c6e3"
+checkpoints:
+  bilstm:
+    sha256: "9831160ba4a9f2fdc1b0fd49a7e394719a1277dcda7ca17e48d711854c16c100"
+    bytes: 1750470
+    started: "2026-12-21T10:13:27+00:00"
+    wall_time_s: 2748.3906778809614
+    mtime: "2026-12-21T10:59:06.785582+00:00"
+    summary_mtime: "2026-12-21T10:59:16.075271+00:00"
+    finished: "2026-12-21T11:35:42+00:00"
+  cgan:
+    sha256: "b0cb071d330924f1aae3c47587e651bab230da92a5567e1d675b095217a92087"
+    bytes: 4424071
+    started: "2026-12-21T21:04:01+00:00"
+    wall_time_s: 550.7933918200433
+    mtime: "2026-12-21T21:10:13.761112+00:00"
+    summary_mtime: "2026-12-21T21:13:12.593961+00:00"
+    finished: "2026-12-21T21:20:51+00:00"
+  co_lstm:
+    sha256: "20270ad7d4af0391ea29a72ff3f8401a04709d0124b7cfdc47c6ba2e78768b85"
+    bytes: 679807
+    started: "2026-12-21T15:34:55+00:00"
+    wall_time_s: 554.0335153210908
+    mtime: "2026-12-21T15:42:26.767473+00:00"
+    summary_mtime: "2026-12-21T15:44:09.307629+00:00"
+    finished: "2026-12-21T15:56:03+00:00"
+  deeponet:
+    sha256: "be147ff28d070bea73e1c84a566fc7c31c88b8a62f1669acefe885e9b99775c5"
+    bytes: 1497211
+    started: "2026-12-21T17:01:32+00:00"
+    wall_time_s: 231.37290851504076
+    mtime: "2026-12-21T17:05:23.427445+00:00"
+    summary_mtime: "2026-12-21T17:05:23.720501+00:00"
+    finished: "2026-12-21T17:16:59+00:00"
+  direct_bilstm:
+    sha256: "87570e38746560abd702b054ff9d7a1bf08ab48a3955ae0b25372c7944fbc8e5"
+    bytes: 4658630
+    started: "2026-12-21T21:20:54+00:00"
+    wall_time_s: 8581.110202005017
+    mtime: "2026-12-21T23:43:49.779087+00:00"
+    summary_mtime: "2026-12-21T23:43:55.584761+00:00"
+    finished: "2026-12-22T00:07:03+00:00"
+  fdd_bilstm:
+    sha256: "d4f8bcf9bb644948baf90f6d473b4239d44981d1fac76b81cfd2851a4b4dd836"
+    bytes: 1545670
+    started: "2026-12-21T08:08:11+00:00"
+    wall_time_s: 1050.7621230289806
+    mtime: "2026-12-21T08:25:38.814153+00:00"
+    summary_mtime: "2026-12-21T08:25:42.132711+00:00"
+    finished: "2026-12-21T08:44:16+00:00"
+  fdd_transformer:
+    sha256: "ebd53c8c93ceddeb6e328491fbf6bf2f2fbd117bdf2b1d354621021cde7644a2"
+    bytes: 977441
+    started: "2026-12-21T14:42:29+00:00"
+    wall_time_s: 1211.1411755220033
+    mtime: "2026-12-21T14:58:01.542308+00:00"
+    summary_mtime: "2026-12-21T15:02:40.301824+00:00"
+    finished: "2026-12-21T15:17:30+00:00"
+  fno:
+    sha256: "6c2b55d6be55997d872063c005bcd56e118c581ddc73a1a7c018cf5dbb2d3a15"
+    bytes: 2902193
+    started: "2026-12-21T16:27:31+00:00"
+    wall_time_s: 392.73231831006706
+    mtime: "2026-12-21T16:33:56.039973+00:00"
+    summary_mtime: "2026-12-21T16:34:04.292233+00:00"
+    finished: "2026-12-21T16:44:51+00:00"
+  kno:
+    sha256: "aa5dd15b4cce5f36f1cf24522d6fbf5e9ac062690bff3dbdfcf1296d66b87e34"
+    bytes: 2900522
+    started: "2026-12-21T16:44:54+00:00"
+    wall_time_s: 336.3910178159131
+    mtime: "2026-12-21T16:50:30.741615+00:00"
+    summary_mtime: "2026-12-21T16:50:31.110585+00:00"
+    finished: "2026-12-21T17:01:28+00:00"
+  learned_ssfm:
+    sha256: "900e9d83f3cff8e7926d8567b03b5d2ddf00378c5b8aed64c440cec6843b2450"
+    bytes: 3014
+    started: "2026-12-21T15:56:06+00:00"
+    wall_time_s: 175.2612905409187
+    mtime: "2026-12-21T15:58:09.954627+00:00"
+    summary_mtime: "2026-12-21T15:59:01.907752+00:00"
+    finished: "2026-12-21T16:09:33+00:00"
+  ofdm_transformer:
+    sha256: "e9fb4181ce58d66c4125fc085caadeebd375ed3c6c9758d58e8f4b8d4bbfd099"
+    bytes: 2473725
+    started: "2026-12-21T17:17:03+00:00"
+    wall_time_s: 246.38536368799396
+    mtime: "2026-12-21T17:21:08.973016+00:00"
+    summary_mtime: "2026-12-21T17:21:09.680908+00:00"
+    finished: "2026-12-21T17:32:28+00:00"
+  param_seq2seq:
+    sha256: "bd3ba3a56e407ce3bcceb2f9ee31b4cb6f195aa2235818ad12a7b90958babef0"
+    bytes: 1515576
+    started: "2026-12-21T17:32:32+00:00"
+    wall_time_s: 329.55903800495435
+    mtime: "2026-12-21T17:38:00.574431+00:00"
+    summary_mtime: "2026-12-21T17:38:01.640172+00:00"
+    finished: "2026-12-21T17:49:57+00:00"
+  pino:
+    sha256: "183879366699c01153d250dd39551744b32edb64da3cb15d6f654d195f57a9da"
+    bytes: 900853
+    started: "2026-12-21T20:28:39+00:00"
+    wall_time_s: 1438.7415805039927
+    mtime: "2026-12-21T20:48:31.763189+00:00"
+    summary_mtime: "2026-12-21T20:52:37.993129+00:00"
+    finished: "2026-12-21T21:03:58+00:00"
+  seno:
+    sha256: "7b4aacbf155f5c2b28dddaac4bc262b36d477c7e1386dd35901dfd7714db235b"
+    bytes: 1665529
+    started: "2026-12-21T17:50:00+00:00"
+    wall_time_s: 6740.655710831983
+    mtime: "2026-12-21T19:42:08.811336+00:00"
+    summary_mtime: "2026-12-21T19:42:21.353261+00:00"
+    finished: "2026-12-21T20:28:34+00:00"
+  seq2seq_fdd:
+    sha256: "465f0d80bce1fe104e8f866d2aaeeb3a4401e3609d6eff4d62a4c8d2672c9f55"
+    bytes: 1504710
+    started: "2026-12-21T15:17:34+00:00"
+    wall_time_s: 323.50964877405204
+    mtime: "2026-12-21T15:22:56.830472+00:00"
+    summary_mtime: "2026-12-21T15:22:57.888776+00:00"
+    finished: "2026-12-21T15:34:51+00:00"
+  ssfm_fno:
+    sha256: "78eb631bead6434921b43a216837a740a880dbf663eb2f32b4ac8af4077c5840"
+    bytes: 2902885
+    started: "2026-12-21T16:09:37+00:00"
+    wall_time_s: 418.00061603600625
+    mtime: "2026-12-21T16:16:26.106448+00:00"
+    summary_mtime: "2026-12-21T16:16:35.371036+00:00"
+    finished: "2026-12-21T16:27:28+00:00"
+  transformer:
+    sha256: "572bc903f10d47f0c3e6269292efa381bbd810146189f74f57df446c802997a6"
+    bytes: 1079841
+    started: "2026-12-21T12:37:25+00:00"
+    wall_time_s: 2294.6019519779366
+    mtime: "2026-12-21T13:01:46.568033+00:00"
+    summary_mtime: "2026-12-21T13:15:40.264225+00:00"
+    finished: "2026-12-21T14:06:08+00:00"

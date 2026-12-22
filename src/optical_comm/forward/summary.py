@@ -102,7 +102,7 @@ def _conditions() -> _Conditions:
     return _Conditions(channel, wave.root_seed, wave.splits["test"], q.splits["test"])
 
 
-def _selection(
+def check_selection(
     s: Record, spec: train.ModelSpec, cfg: train.TrainingConfig, channel: ChannelConfig
 ) -> None:
     # run_training records the original spec, then injects physics and materializes
@@ -115,6 +115,7 @@ def _selection(
             config["physics"] = span_parameters(channel, cfg.scale)
         params = canonical_json(asdict(config_class(**config)))
         expected.extend((params, rate) for rate in cfg.learning_rates)
+    _check(bool(s.get("candidates")) and bool(s.get("stages")), "missing selection history")
     actual = [(canonical_json(c["config"]), c["learning_rate"]) for c in s["candidates"]]
     _check(Counter(actual) == Counter(expected), "candidate grid")
 
@@ -151,13 +152,8 @@ def _selection(
     metric = {"direct_bilstm": "received_nmse", "cgan": "abs_delta_snr_db"}.get(spec.model, "nmse")
     _check(
         before.keys() == after.keys() == {"score", metric}
-        and math.isfinite(before["score"])
-        and math.isclose(before["score"], after["score"], abs_tol=1e-6)
-        and before[metric].keys() == after[metric].keys() == set(map(str, cfg.powers_dbm))
-        and all(
-            math.isclose(v, after[metric][power], rel_tol=1e-6, abs_tol=1e-12)
-            for power, v in before[metric].items()
-        ),
+        and before[metric].keys() == set(map(str, cfg.powers_dbm))
+        and train.validation_matches(before, after),
         "reload_check validation",
     )
 
@@ -181,7 +177,7 @@ def _training(path: Path, channel: ChannelConfig) -> tuple[Record, Record]:
         _check(file.is_file() and file.stat().st_size > 0, f"missing or empty {name}")
 
     spec = train.load_model_spec(repo_root() / "configs/forward/model" / f"{path.name}.yaml")
-    _selection(s, spec, training, channel)
+    check_selection(s, spec, training, channel)
     chosen = s["selected"]
     cfg = chosen["config"]
     _check(
