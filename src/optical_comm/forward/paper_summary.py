@@ -7,15 +7,17 @@ import csv
 import json
 import math
 import re
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 from matplotlib import rc_context
 from matplotlib.figure import Figure
 
-from optical_comm.data.storage import canonical_json, repo_root
-from optical_comm.forward import paper, runner, summary
+from optical_comm.data.storage import canonical_json, default_dataset_root, repo_root
+from optical_comm.forward import data, paper, runner, summary
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.evaluate import GUARD_SYMBOLS
 from optical_comm.forward.paper import PaperPlan
@@ -90,6 +92,57 @@ RULES = {
 }
 
 
+def _check_teachers(plan: PaperPlan) -> None:
+    """The dataset ID encodes configuration only. Compare every recorded array."""
+    cfg = plan.dataset
+    tracked = summary.DATASETS / plan.dataset_id / "manifest.json"
+    actual = default_dataset_root() / plan.dataset_id / "manifest.json"
+    files = {f"{power_dir(p)}/{split}.h5": (p, split) for p, split in cfg.files()}
+    reference = _read(tracked)
+    for manifest in (reference, _read(actual)):
+        _check(
+            manifest["dataset_id"] == plan.dataset_id
+            and manifest["config"] == cfg.content()
+            and manifest["channel_hash"] == plan.channel.config_hash()
+            and manifest["files"].keys() == files.keys(),
+            "teacher manifest identity/files",
+        )
+        for key, (power, split) in files.items():
+            record = manifest["files"][key]
+            arrays = record["arrays"]
+            _check(
+                record["split"] == split
+                and record["power_dbm"] == power
+                and arrays.keys() == set(data.ARRAYS)
+                and all(re.fullmatch("[0-9a-f]{64}", a["sha256"]) for a in arrays.values())
+                and arrays == reference["files"][key]["arrays"],
+                f"teacher manifest arrays {key}",
+            )
+            data.checked_frame_seeds(
+                record["frames"],
+                cfg.root_seed,
+                split,
+                power,
+                cfg.splits[split].frames,
+                seed_power_dbm=cfg.seed_power(power),
+            )
+
+
+def _check_score(validation: Record, plan: PaperPlan) -> None:
+    # Replay train.validate in training-power order, including its zero-error floor.
+    powers = list(map(str, plan.training.powers_dbm))
+    ratios = validation["nmse"]
+    _check(
+        validation.keys() == {"nmse", "score"} and ratios.keys() == set(powers), "validation powers"
+    )
+    _check(
+        all(type(r) in (int, float) and 0 <= r < math.inf for r in ratios.values()),
+        "validation NMSE",
+    )
+    score = sum(math.log10(max(ratios[p], sys.float_info.min)) for p in powers) / len(powers)
+    _check(validation["score"] == score, "validation score")
+
+
 def _training(path: Path, plan: PaperPlan) -> Record:
     cfg = plan.resolved()
     _check(canonical_json(_read(path / "config.json")) == canonical_json(cfg), "config.json")
@@ -103,6 +156,9 @@ def _training(path: Path, plan: PaperPlan) -> Record:
     )
     expected = {3: "full_band_nmse", 9: "distance_cdc_snr"}.get(plan.study)
     _check(s.get("evaluation_status") == expected, "evaluation_status")
+    for candidate in s["candidates"]:
+        _check_score(candidate["validation"], plan)
+    _check_score(s["reload_check"]["validation"], plan)
     summary.check_selection(s, plan.model, plan.training, plan.channel)
     _check(s["reload_check"]["matched"] is True, "reload_check")
     best = s["best"]
@@ -125,6 +181,8 @@ def _training(path: Path, plan: PaperPlan) -> Record:
     for candidate, event in zip(s["candidates"], log[:n], strict=True):
         _check(candidate.items() <= event.items(), "candidate log")
     main = log[n:]
+    for event in main:
+        _check_score(event["validation"], plan)
     updates = list(
         range(plan.training.validation_interval, s["updates"], plan.training.validation_interval)
     ) + [s["updates"]]
@@ -135,7 +193,6 @@ def _training(path: Path, plan: PaperPlan) -> Record:
             e["stage"] == "main"
             and e["config"] == best["config"]
             and e["learning_rate"] == best["learning_rate"]
-            and math.isfinite(e["validation"]["score"])
             for e in main
         ),
         "main log",
@@ -160,6 +217,40 @@ def _nmse(rows: list[Record], spans: Sequence[int]) -> list[float]:
         error, signal = _energies(row)
         _check(math.isfinite(row["nmse"]) and row["nmse"] == error / signal, "NMSE")
     return [r["nmse"] for r in rows]
+
+
+def _quiet_nmse(r: Record, plan: PaperPlan, spans: Sequence[int]) -> list[float]:
+    rows = r["chained_without_ase"]
+    values = _nmse(rows, spans)
+    # Each noiseless EDFA exactly restores the span loss. Before any EDFA the
+    # reference energy is therefore the stored launch energy divided by its gain.
+    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("x",))
+    launch = split.x[:, 0].astype(np.complex128)
+    expected = float(np.sum(np.abs(launch) ** 2)) / plan.channel.span_gain
+    # Allow accumulated complex128 FFT roundoff over up to 40,000 SSFM steps.
+    _check(
+        all(math.isclose(row["sum_sq_signal"], expected, rel_tol=1e-8) for row in rows),
+        "noiseless reference energy",
+    )
+    return values
+
+
+def _kno_nmse(r: Record, plan: PaperPlan) -> float:
+    spans = range(1, 21)
+    _nmse(r["one_step"], spans)
+    values = _nmse(r["chained"], spans)
+    # Both metrics use the very same stored pre-EDFA field. Also bind them to
+    # the hash-verified test data so replacing both rows cannot change the power.
+    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("y",))
+    for i, (one, chain) in enumerate(zip(r["one_step"], r["chained"], strict=True)):
+        y = split.y[:, i].astype(np.complex128)
+        expected = float(np.sum(np.abs(y) ** 2))
+        _check(
+            one["sum_sq_signal"] == chain["sum_sq_signal"]
+            and math.isclose(chain["sum_sq_signal"], expected, rel_tol=1e-12),
+            f"KNO reference energy span {i + 1}",
+        )
+    return values[-1]
 
 
 def _delta(pol: Record) -> float | None:
@@ -216,7 +307,7 @@ def _measure(path: Path, plan: PaperPlan, s: Record) -> Record:
                 and math.isclose(10 ** (dbm / 10), power, rel_tol=1e-12),
                 "図3(b) conditions",
             )
-            (values[WDM[i]],) = _nmse(r["chained_without_ase"], [5])
+            (values[WDM[i]],) = _quiet_nmse(r, plan, [5])
         elif plan.study == 9:
             _check(r["study_id"] == 9 and r["ase"] is True and dbm == 0, "study 9")
             refs = r["reported_values"]
@@ -234,7 +325,7 @@ def _measure(path: Path, plan: PaperPlan, s: Record) -> Record:
                 == dict(source="原報", figure_table="図4", metric="NMSE", ase=False, csv_row=None),
                 "reported_values",
             )
-            quiet = _nmse(r["chained_without_ase"], (10, 20))
+            quiet = _quiet_nmse(r, plan, (10, 20))
             values.update(zip(QUIET, quiet, strict=True))
             for km, cdc in zip(KM, r["transmission"]["cdc"], strict=True):
                 _check(
@@ -256,7 +347,7 @@ def _measure(path: Path, plan: PaperPlan, s: Record) -> Record:
                 ),
                 "transmission_frames",
             )
-            values[KNO[i]] = _nmse(r["chained"], range(1, 21))[-1]
+            values[KNO[i]] = _kno_nmse(r, plan)
             count = r["complexity"]
             summary._complexity(count, "span", test.symbols, spans)
             for key, v in (("共有モデル", count["window"]["params"]), ("全20段", count["total"])):
@@ -287,6 +378,8 @@ def _run(root: Path, plan: PaperPlan) -> tuple[Record, Record]:
             if queue.exists()
             else []
         )
+        if jobs:
+            _check(Path(jobs[-1]["run_dir"]).resolve() == path.resolve(), "queue run_dir")
         if jobs and jobs[-1]["status"] == "running":
             info["run_reason"] = f"キュー {jobs[-1]['action']}=running"
             return info, {}
@@ -310,9 +403,11 @@ def _run(root: Path, plan: PaperPlan) -> tuple[Record, Record]:
                 and job["status"] == "complete"
                 and job["exit_code"] == 0
                 and job["git_commit"] == s["git_commit"]
-                and Path(job["dataset_dir"]).name == plan.dataset_id,
+                and Path(job["dataset_dir"]).resolve()
+                == (default_dataset_root() / plan.dataset_id).resolve(),
                 "queue train",
             )
+        _check_teachers(plan)
         values = _measure(path, plan, s)
     except FileNotFoundError as exc:
         info["run_reason"] = f"記録欠落 {Path(exc.filename).name}"
@@ -490,7 +585,8 @@ def _readme(rows: list[Record]) -> str:
             bounds = [r for r in scored if r["relation"] == "<"]
             if bounds:
                 n = sum(r["numeric_range"] == "範囲内" for r in bounds)
-                result += f"（{bounds[0]['value']} 未満 {n}/{len(bounds)} 点）"
+                metric = "ΔSNR の絶対値が " if study == 9 else ""
+                result += f"（{metric}{bounds[0]['value']} 未満 {n}/{len(bounds)} 点）"
             if first["possibly_unconverged"]:
                 result += "。上限停止、収束未確認"
         lines.append(f"| {study} {name} | {first['status']} | {result} |")
@@ -539,13 +635,18 @@ run_reason に理由を残し、全電力の検査を通るまで測定値を空
 run_id と dataset_id は計画上の識別子、git_commit は採用した実行の版。
 
 リポジトリ直下で実行する。日本語フォント（Noto Sans CJK JP 等）が必要。
-集計は paper の JSON・学習ログとキュー記録を読み、重みの読込や推論は行わない。
+集計は全候補・全検証時点の電力別 NMSE から選択スコアを再計算する。
+[追跡した manifest](../../../datasets/) と実行側の全分割・全電力の配列ハッシュを照合し、
+test の HDF5 から分母の確認に使う配列だけを読み、ハッシュを検証する。
+研究13は各段の教師出力 y と1段・累積の両記録、研究3・9は送信場 x と
+スパン損失から求めた無 ASE の基準エネルギーを照合する。重みの読込や推論は行わない。
 別ディレクトリに出し、キューの進行や版の違いを確認する。
 
 ```bash
 main=/home/kamimura/projects/optical-comm-lab
 out=$(mktemp -d)
-export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$main/outputs"
+export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src"
+export NLC_OUTPUTS_ROOT="$main/outputs" NLC_DATASET_ROOT="$main/datasets"
 "$main/.venv-nlc/bin/python" -m optical_comm.forward.paper_summary --out "$out"
 diff -ru reports/forward/paper "$out"
 ```

@@ -10,7 +10,7 @@ import pytest
 import torch
 import yaml
 
-from optical_comm.data.storage import load_config_mapping, repo_root
+from optical_comm.data.storage import default_dataset_root, load_config_mapping, repo_root
 from optical_comm.forward import paper, paper_summary, runner, train
 from optical_comm.forward.data import power_dir
 
@@ -73,7 +73,17 @@ def records(runs, tmp_path, monkeypatch):
     plans, root = runs
     monkeypatch.setattr(paper, "load_plan", plans.__getitem__)
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
-    # Deliberately leave behind all checkpoints and data.
+    datasets = root.parents[2] / "datasets"
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(datasets))
+    tracked = tmp_path / "tracked"
+    monkeypatch.setattr(paper_summary.summary, "DATASETS", tracked)
+    for plan in plans.values():
+        (tracked / plan.dataset_id).mkdir(parents=True)
+        shutil.copyfile(
+            datasets / plan.dataset_id / "manifest.json",
+            tracked / plan.dataset_id / "manifest.json",
+        )
+    # Deliberately leave behind all checkpoints.
     return shutil.copytree(
         root, runner.outputs_root() / "paper", ignore=shutil.ignore_patterns("*.pt")
     )
@@ -91,7 +101,8 @@ def test_comparison(records, tmp_path, monkeypatch):
     paper_summary.main(["--out", str(out)])
     assert before == {p: p.read_bytes() for p in records.rglob("*") if p.is_file()}
     assert (out / "comparison.svg").is_file()
-    assert "部分再現" in (out / "README.md").read_text()
+    report = (out / "README.md").read_text()
+    assert "部分再現" in report and "ΔSNR の絶対値が 0.5 未満" in report
     assert b"\r" not in (out / "summary.csv").read_bytes()
     with (out / "summary.csv").open() as stream:
         rows = list(csv.DictReader(stream))
@@ -190,14 +201,25 @@ def test_no_partial_results(records):
     queue = records.parents[1] / "logs/fwd78-paper-queue.json"
     queue.parent.mkdir()
     queue.write_text(
-        json.dumps([dict(study=3, name="fdd_bilstm", action="generate", status="running")])
+        json.dumps(
+            [
+                dict(
+                    study=3,
+                    name="fdd_bilstm",
+                    action="generate",
+                    status="running",
+                    run_dir=str(records / "fdd_bilstm"),
+                )
+            ]
+        )
     )
     assert all(
         r["status"] == "未完了" for r in paper_summary.collect(records) if r["study_id"] == "3"
     )
 
 
-def test_train_queue_commit(records):
+@pytest.mark.parametrize("bad", ["git_commit", "run_dir", None])
+def test_train_queue(records, bad):
     queue = records.parents[1] / "logs/fwd78-paper-queue.json"
     queue.parent.mkdir()
     job = dict(
@@ -206,12 +228,20 @@ def test_train_queue_commit(records):
         action="train",
         status="complete",
         exit_code=0,
-        git_commit="b" * 40,
-        dataset_dir=paper.load_plan("kno").dataset_id,
+        git_commit=COMMIT,
+        dataset_dir=str(default_dataset_root() / paper.load_plan("kno").dataset_id),
+        run_dir=str(records / "kno"),
     )
+    if bad == "git_commit":
+        job[bad] = "b" * 40
+    elif bad == "run_dir":
+        job[bad] = str(records.parent / "another" / "kno")
     queue.write_text(json.dumps([job]))
     rows = [r for r in paper_summary.collect(records) if r["study_id"] == "13"]
-    assert all(r["status"] == "除外" and "queue" in r["run_reason"] for r in rows)
+    if bad:
+        assert all(r["status"] == "除外" and "queue" in r["run_reason"] for r in rows)
+    else:
+        assert all(r["status"] == "完了" for r in rows)
 
 
 def test_relations():
@@ -220,3 +250,93 @@ def test_relations():
     assert paper_summary._range("=", 0.5, 0.5) == "範囲内"
     assert paper_summary._range("=", 0.499999, 0.5) == "範囲外"
     assert paper_summary._range("≈", 0.49, 0.5) == "許容幅不明"
+
+
+def assert_rejected(records, run, reason):
+    rows = [r for r in paper_summary.collect(records) if r.get("run_id") == run]
+    assert rows and all(
+        r["status"] == "除外" and reason in r["run_reason"] and r["measured"] is None for r in rows
+    )
+
+
+@pytest.mark.parametrize("stage", ["candidate", "main"])
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        ("wrong power", "validation powers"),
+        (-1, "validation NMSE"),
+        (float("inf"), "validation NMSE"),
+        (float("nan"), "validation NMSE"),
+        (1e-6, "validation score"),
+    ],
+)
+def test_recompute_every_validation(records, stage, bad, reason):
+    path = records / "co_lstm"
+    summary = read(path / "train_summary.json")
+    log = path / "train_log.jsonl"
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    if stage == "candidate":
+        # Change both copies of a non-winning candidate so log equality alone passes.
+        i = next(i for i, c in enumerate(summary["candidates"]) if c != summary["selected"])
+        summary["candidates"][i]["validation"] = events[i]["validation"]
+    else:
+        i = len(summary["candidates"])  # Intermediate validation, before the last step.
+    ratios = events[i]["validation"]["nmse"]
+    if bad == "wrong power":
+        ratios["3.0"] = ratios.pop("0.0")
+    else:
+        ratios["0.0"] = bad
+    (path / "train_summary.json").write_text(json.dumps(summary))
+    log.write_text("".join(json.dumps(event) + "\n" for event in events))
+    assert_rejected(records, "co_lstm", reason)
+
+
+@pytest.mark.parametrize("source", ["quiet", "other power", "both series"])
+def test_kno_reference_energy(records, source):
+    root = records / "kno"
+    path = root / power_dir(6) / "metrics.json"
+    rec = read(path)
+    if source == "quiet":
+        rec["chained"][-1] = rec["chained_without_ase"][-1]
+    else:
+        other = read(root / power_dir(3) / "metrics.json")
+        rec["chained"][-1] = other["chained"][-1]
+        if source == "both series":
+            rec["one_step"][-1] = other["one_step"][-1]
+    path.write_text(json.dumps(rec))
+    assert_rejected(records, "kno", "KNO reference energy span 20")
+
+
+@pytest.mark.parametrize("run", ["fdd_bilstm", "co_lstm"])
+def test_quiet_reference_energy(records, run):
+    path = records / run / power_dir(0) / "metrics.json"
+    rec = read(path)
+    if run == "fdd_bilstm":
+        other = read(records / run / power_dir(-10) / "metrics.json")
+        rec["chained_without_ase"] = other["chained_without_ase"]
+    else:
+        # Preserve the ratio at both distances while changing its denominator.
+        for row in rec["chained_without_ase"]:
+            row["sum_sq_signal"] *= 2
+            row["sum_sq_error"] *= 2
+    path.write_text(json.dumps(rec))
+    assert_rejected(records, run, "noiseless reference energy")
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_manifest_hashes(records, split):
+    path = paper_summary.summary.DATASETS / paper.load_plan("kno").dataset_id / "manifest.json"
+    manifest = read(path)
+    manifest["files"][f"{power_dir(6)}/{split}.h5"]["arrays"]["tx_bits"]["sha256"] = "0" * 64
+    path.write_text(json.dumps(manifest))
+    assert_rejected(records, "kno", "teacher manifest arrays")
+
+
+def test_missing_tracked_manifest(records):
+    path = paper_summary.summary.DATASETS / paper.load_plan("co_lstm").dataset_id / "manifest.json"
+    path.unlink()
+    rows = [r for r in paper_summary.collect(records) if r.get("run_id") == "co_lstm"]
+    assert all(
+        r["status"] == "未完了" and "manifest.json" in r["run_reason"] and r["measured"] is None
+        for r in rows
+    )

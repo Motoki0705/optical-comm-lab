@@ -3,14 +3,14 @@ study_id,study,figure_table,condition,metric,relation,value,unit,source,extracti
 1,Wang 2020 BiLSTM,§3.1,PAM4 20–80 km,振幅nMSE,<,0.005,1,R,本文,,,,未実施,先行3研究の対象外,未実施,,,,,,,
 1,Wang 2020 BiLSTM,§3.1・表2,80 km 32768 bit,SSFM比時間,≈,20,%,R,総説記載,,,,未実施,先行3研究の対象外,未実施,,,,,,,
 2,Yang 2021 CGAN,図11,1000 km 0 dBm 20回平均,振幅の正規化MSE,=,0.00925,1,原報,本文,,,,未実施,先行3研究の対象外,未実施,,,,,,,
-3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.1 mW/ch,正規化MSE,=,0.000132,1,原報,本文,0.1 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.25 mW/ch,正規化MSE,=,0.000292,1,原報,本文,0.25 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.5 mW/ch,正規化MSE,=,0.000421,1,原報,本文,0.5 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 1 mW/ch,正規化MSE,=,0.00143,1,原報,本文,1 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 2 mW/ch,正規化MSE,=,0.00699,1,原報,本文,2 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,推論時間,=,2.6,s,原報,本文,,,,未完了,距離・電力・系列長・計時機器が異なる,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,C-SSFM時間,=,288.3,s,原報,本文,,,,未完了,距離・電力・系列長・計時機器が異なる,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
-3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,NP-SSFM時間,=,22.5,s,原報,本文,,,,未完了,距離・電力・系列長・計時機器が異なる,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー generate=running
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.1 mW/ch,正規化MSE,=,0.000132,1,原報,本文,0.1 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.25 mW/ch,正規化MSE,=,0.000292,1,原報,本文,0.25 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.5 mW/ch,正規化MSE,=,0.000421,1,原報,本文,0.5 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 1 mW/ch,正規化MSE,=,0.00143,1,原報,本文,1 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 2 mW/ch,正規化MSE,=,0.00699,1,原報,本文,2 mW/ch,,,未完了,全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,推論時間,=,2.6,s,原報,本文,,,,未完了,距離・電力・系列長・計時機器が異なる,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,C-SSFM時間,=,288.3,s,原報,本文,,,,未完了,距離・電力・系列長・計時機器が異なる,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
+3,Yang 2022 FDD-BiLSTM,図5(b),5波 1040 km 5 dBm/ch 16384 symbols/波/偏波 RTX 3090,NP-SSFM時間,=,22.5,s,原報,本文,,,,未完了,距離・電力・系列長・計時機器が異なる,未完了,fdd_bilstm,fwd_paper_fdd_bilstm-f5313c1a316c,,,,,キュー train=running
 4,Song 2022 PINO,図2(b),80 km −3/0/3 dBm,シンボルMSEが0.0005未満の割合,>,95,%,原報,本文,,,,未実施,先行3研究の対象外,未実施,,,,,,,
 4,Song 2022 PINO,図5,320 km 131072 symbols,SSFM比高速化,≈,1013,倍,原報,本文,,,,未実施,先行3研究の対象外,未実施,,,,,,,
 5,N. Zhang 2022 OFDM Transformer,図5,2048副搬送波 1600 km ASEなし,EVM,=,2.06,%,原報,本文,,,,未実施,先行3研究の対象外,未実施,,,,,,,

@@ -3,8 +3,8 @@
 | 研究・run ID | 状態 | 終端電界 NMSE（研究9は CDC 後の ΔSNR、dB） |
 | --- | --- | --- |
 | 13 kno | 完了 | -3 dBm 4.6764、0 dBm 38.134、3 dBm 1256、6 dBm 65150（0.0035 未満 0/4 点）。上限停止、収束未確認 |
-| 9 co_lstm | 完了 | 800 km X -0.47045、800 km Y -0.46956、1600 km X -0.79698、1600 km Y -0.81883（0.5 未満 2/4 点） |
-| 3 fdd_bilstm | 未完了 | キュー generate=running |
+| 9 co_lstm | 完了 | 800 km X -0.47045、800 km Y -0.46956、1600 km X -0.79698、1600 km Y -0.81883（ΔSNR の絶対値が 0.5 未満 2/4 点） |
+| 3 fdd_bilstm | 未完了 | キュー train=running |
 
 ![原報・総説の値と独立 test での測定値](comparison.svg)
 
@@ -44,13 +44,18 @@ run_reason に理由を残し、全電力の検査を通るまで測定値を空
 run_id と dataset_id は計画上の識別子、git_commit は採用した実行の版。
 
 リポジトリ直下で実行する。日本語フォント（Noto Sans CJK JP 等）が必要。
-集計は paper の JSON・学習ログとキュー記録を読み、重みの読込や推論は行わない。
+集計は全候補・全検証時点の電力別 NMSE から選択スコアを再計算する。
+[追跡した manifest](../../../datasets/) と実行側の全分割・全電力の配列ハッシュを照合し、
+test の HDF5 から分母の確認に使う配列だけを読み、ハッシュを検証する。
+研究13は各段の教師出力 y と1段・累積の両記録、研究3・9は送信場 x と
+スパン損失から求めた無 ASE の基準エネルギーを照合する。重みの読込や推論は行わない。
 別ディレクトリに出し、キューの進行や版の違いを確認する。
 
 ```bash
 main=/home/kamimura/projects/optical-comm-lab
 out=$(mktemp -d)
-export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$main/outputs"
+export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src"
+export NLC_OUTPUTS_ROOT="$main/outputs" NLC_DATASET_ROOT="$main/datasets"
 "$main/.venv-nlc/bin/python" -m optical_comm.forward.paper_summary --out "$out"
 diff -ru reports/forward/paper "$out"
 ```
