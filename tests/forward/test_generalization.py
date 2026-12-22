@@ -1,0 +1,231 @@
+"""Matched frames, frozen inference, distance handling and resumable publication."""
+
+import csv
+import hashlib
+import json
+from dataclasses import asdict, replace
+
+import numpy as np
+import pytest
+import torch
+from matplotlib.figure import Figure
+from matplotlib.text import Text
+
+from optical_comm.forward import data, runner, summary, train
+from optical_comm.forward import generalization as gen
+from optical_comm.forward.evaluate import GUARD_SYMBOLS, fixed_dbp
+from optical_comm.forward.models import build_model
+from optical_comm.forward.models.bilstm import ParamSeq2SeqSpan
+from optical_comm.forward.models.overall import CGAN
+
+
+def test_preregistered_conditions():
+    short, long = gen.plans()
+    assert short.test.powers_dbm == (-3, 0, 1.5, 3, 4.5, 6, 7.5)
+    assert long.test.powers_dbm == (3,)
+    assert len(gen.METHODS) == 22
+    assert set(summary.PHYSICS) - set(gen.METHODS) == {"precise"}
+    assert long.channel.fiber.n_spans == 30
+    assert (
+        long.channel.with_overrides({"fiber": {"n_spans": 20}}).config_hash()
+        == short.channel.config_hash()
+    )
+    assert long.dataset_id != short.dataset_id
+    for plan in (short, long):
+        assert set(plan.dataset.splits) == {"test"}
+        assert plan.test.store_spans and (plan.test.frames, plan.test.symbols) == (4, 65536)
+        assert plan.dataset.root_seed not in (20261219, 20261220)
+        assert plan.dataset.shared_test_frames
+        assert plan.dataset_id != data.dataset_id_for(
+            replace(plan.dataset, shared_test_frames=False), plan.channel
+        )
+        dbp = fixed_dbp(plan.channel, 3)
+        assert (dbp.xi, dbp.sps, dbp.steps_per_span) == (1, 4, 95)
+    assert short.dataset.root_seed == long.dataset.root_seed
+
+
+@pytest.fixture
+def tiny(tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "out"))
+    monkeypatch.setattr(runner, "_git", lambda: dict(git_commit="a" * 40, git_dirty_src=False))
+    plans = []
+    for plan, powers in zip(gen.plans(), [(1.5, 3), (3,)], strict=True):
+        channel = plan.channel.with_overrides(
+            {"ssfm": {"max_step_km": 80, "max_nonlinear_phase_deg": 100}}
+        )
+        cfg = replace(plan.dataset, splits={"test": data.SplitSpec(1, 4096, powers)})
+        plans.append(gen.Plan(channel, cfg))
+    monkeypatch.setattr(gen, "plans", lambda: plans)
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(123)
+        yield plans
+    torch.set_num_threads(previous)
+
+
+def _common(method, config):
+    """Synthetic fixed weights. No optimizer, candidate search, or test-dependent choices."""
+    directory = runner.outputs_root() / "common" / method
+    directory.mkdir(parents=True)
+    model = build_model(method, config, 4).eval()
+    cfg = train.load_training_config()
+    best = dict(
+        model=method,
+        config=asdict(model.config),
+        sps=4,
+        context=asdict(model.context()),
+        scale=cfg.scale,
+    )
+    torch.save(dict(best, state_dict=model.state_dict()), directory / "best.pt")
+    run = dict(
+        run=method,
+        track="common",
+        git_commit=gen.TRAIN_COMMIT,
+        git_dirty_src=False,
+        dataset_id=summary.WAVE,
+        exception=None,
+        training=asdict(cfg),
+        scale=cfg.scale,
+        model=asdict(train.load_model_spec(method)),
+        best=best,
+        selected={"config": best["config"]},
+        reload_check={"matched": True},
+    )
+    (directory / "train_summary.json").write_text(json.dumps(run))
+    (directory / "run_status.json").write_text(json.dumps(dict(run=method, status="complete")))
+
+
+def _snapshot(directory):
+    return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in directory.rglob("*") if p.is_file()}
+
+
+@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
+def test_frozen_cli(tmp_path, monkeypatch, tiny):
+    short, long = tiny
+    gen.main(["generate", "--device", "cpu"])
+    first, second, extended = [
+        data.load_span_split(plan.dataset_id, power, "test")
+        for plan, power in ((short, 1.5), (short, 3), (long, 3))
+    ]
+    assert np.array_equal(first.tx_bits, second.tx_bits)
+    assert np.array_equal(second.y, extended.y[:, :20])
+    assert first.meta["frames"] == second.meta["frames"] == extended.meta["frames"]
+    assert not np.array_equal(first.x[:, 0], second.x[:, 0])
+    manifest = data.read_manifest(tmp_path / "data" / long.dataset_id)
+    file = manifest["files"]["p+3.0dBm/test.h5"]
+    assert file["simulate_frame_check"]["tx_bits_equal"]
+    assert len(file["arrays"]["y"]["sha256"]) == 64
+    assert "generalization generate --device cpu" in manifest["regenerate"]
+    gen.main(["generate", "--device", "cpu"])
+
+    _common("param_seq2seq", dict(hidden=3, layers=1, block=128))
+    _common("cgan", dict(half_window=1, width=4))
+    _common("direct_bilstm", dict(half_window=1, layers=1, hidden=3))
+    root = runner.outputs_root()
+    before = _snapshot(root / "common")
+    powers = {"param_seq2seq": set(), "cgan": set()}
+    for cls in (ParamSeq2SeqSpan, CGAN):
+        forward = cls.forward
+
+        def observe(self, x, *args, original=forward):
+            powers[self.name].add(x[0, 0, -1].item())
+            return original(self, x, *args)
+
+        monkeypatch.setattr(cls, "forward", observe)
+    methods = ["linear", "ssfm1", "param_seq2seq", "direct_bilstm", "cgan"]
+    command = ["evaluate", "--device", "cpu", "--methods", *methods]
+    gen.main(command)
+    for seen in powers.values():
+        assert sorted(seen) == pytest.approx([10**0.15, 10**0.3])
+    path = long.path("param_seq2seq", 3)
+    r = json.loads(path.read_text())
+    source = r["provenance"]
+    checkpoint = root / "common/param_seq2seq/best.pt"
+    assert source["checkpoint"] == str(checkpoint)
+    assert source["checkpoint_sha256"] == hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    assert source["scale"] == train.load_training_config().scale
+    assert source["training_git_commit"] == gen.TRAIN_COMMIT
+    assert source["git_commit"] == "a" * 40 and source["dataset_id"] == long.dataset_id
+    for key in ("chained", "chained_without_ase"):
+        assert [point["span"] for point in r[key]] == list(range(1, 31))
+    assert r["fixed_dbp"] == fixed_dbp(long.channel, 3).to_dict()
+    for rx in ("dbp", "cdc"):
+        t = r["transmission"][rx]
+        assert t["model"]["ber"]["bits"] == 8 * (4096 - 2 * GUARD_SYMBOLS)
+        assert t["paired"]["delta_snr_db"] == t["model"]["snr_db"] - t["reference"]["snr_db"]
+        assert "unpaired" in json.loads(short.path("cgan", 1.5).read_text())["transmission"][rx]
+    for link in ("cgan", "direct_bilstm"):
+        missing = json.loads(long.path(link, 3).read_text())
+        assert missing["status"] == "unavailable" and "distance" in missing["reason"]
+        assert "transmission" not in missing
+    # With a single teacher step the one-step SSFM reproduces the full 30-span chain.
+    exact = json.loads(long.path("ssfm1", 3).read_text())
+    assert exact["chained"][-1]["nmse"] < 1e-10
+
+    # Inspect the rendered text even on CI hosts without a Japanese font.
+    monkeypatch.setattr(summary, "_font", lambda: "DejaVu Sans")
+    labels = {}
+    save = Figure.savefig
+
+    def capture(fig, path, **kwargs):
+        labels[path.stem] = {t.get_text() for t in fig.findobj(Text)}
+        save(fig, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture)
+    out = tmp_path / "report"
+    gen.main(["summarize", "--methods", *methods, "--out", str(out)])
+    assert {
+        "20 スパンでの電力汎化",
+        "送信電力の合計 [dBm]",
+        "SNR 差 [dB]（方式 − 精密 SSFM）",
+        "固定 DBP",
+        "CDC",
+        "学習電力",
+        "未学習電力",
+        "W CGAN（非対比較）",
+    } <= labels["power"]
+    assert {
+        "+3 dBm での距離汎化",
+        "スパン数",
+        "連結 NMSE",
+        "ASE あり",
+        "ASE なし",
+        "R 電力符号付き Seq2Seq-FDD",
+    } <= labels["distance"]
+    for name in ("summary.csv", "spans.csv"):
+        payload = (out / name).read_bytes()
+        assert b"\r" not in payload and payload.endswith(b"\n")
+    rows = list(csv.DictReader((out / "summary.csv").read_text().splitlines()))
+    assert len(rows) == 3 * len(methods)
+    assert {row["training_power"] for row in rows} == {"True", "False"}
+    assert sum(row["status"] == "unavailable" for row in rows) == 2
+    assert len((out / "spans.csv").read_text().splitlines()) == 1 + 3 * (20 + 20 + 30)
+    for name in ("power", "distance"):
+        assert (out / f"{name}.png").read_bytes().startswith(b"\x89PNG")
+
+    # A crash before atomic publication can leave a directory, but no final JSON.
+    path.unlink()
+    saved = _snapshot(root / gen.TRACK)
+    gen.main(command)
+    assert json.loads(path.read_text())["chained"] == r["chained"]
+    assert saved.items() <= _snapshot(root / gen.TRACK).items()
+    assert _snapshot(root / "common") == before
+    assert not (root / "reference").exists()
+    original = checkpoint.read_bytes()
+    checkpoint.write_bytes(original + b"changed")
+    with pytest.raises(ValueError, match="provenance mismatch"):
+        gen.main(command)
+    checkpoint.write_bytes(original)
+    r["chained"].pop()
+    path.write_text(json.dumps(r))
+    with pytest.raises(ValueError, match="incomplete chained"):
+        gen.main(command)
+    assert json.loads(path.read_text()) == r
+
+
+def test_missing_checkpoint_refused_before_physics(tiny):
+    with pytest.raises(FileNotFoundError, match="best.pt"):
+        gen.main(["evaluate", "--device", "cpu", "--methods", "linear", "param_seq2seq"])
+    assert not runner.outputs_root().exists()

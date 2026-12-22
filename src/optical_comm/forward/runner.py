@@ -29,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -130,10 +130,7 @@ def reference_symbols(
     if path.is_file():
         cached = np.load(path)
         return [cached[f"f{i}"] for i in range(split.n_frames)]
-    symbols = [
-        recovered_symbols(split.x_rx[f].astype(np.complex128), split.tx_symbols[f], link, receiver)
-        for f in range(split.n_frames)
-    ]
+    symbols = recover_reference(split, link, receiver)
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays: dict[str, Any] = {f"f{i}": s for i, s in enumerate(symbols)}
     np.savez(path, **arrays)
@@ -294,6 +291,63 @@ def evaluate_distance_cdc(
     return record
 
 
+def recover_reference(split: SpanSplit, link: ForwardLink, receiver: str) -> list[np.ndarray]:
+    """Recover directly from the stored precise SSFM fields, without a disk cache."""
+    return [
+        recovered_symbols(split.x_rx[f].astype(np.complex128), split.tx_symbols[f], link, receiver)
+        for f in range(split.n_frames)
+    ]
+
+
+def waveform_metrics(
+    factory: SpanFnFactory | LinkMap,
+    split: SpanSplit,
+    link: ForwardLink,
+    spans: Sequence[int],
+    record: dict[str, Any],
+) -> list[np.ndarray]:
+    """Record waveform errors and return the received fields for both receivers."""
+    unpaired = isinstance(factory, LinkMap) and factory.unpaired
+    if isinstance(factory, LinkMap):
+        received = received_fields(factory, split, link)
+        record["received_nmse"] = received_nmse(received, split)
+        record["comparison"] = "unpaired" if unpaired else "paired"
+        if unpaired:
+            record["linear_residual_quantiles"] = residual_quantiles(received, split, link)
+    else:
+        record["one_step"] = one_step_errors(factory, split, link)
+        per_span, received = chain(factory, split, link)
+        record["chained"] = per_span
+        record["chained_without_ase"] = chain_without_ase(factory, split, link, spans)
+    return received
+
+
+def transmission_metrics(
+    received: Sequence[np.ndarray],
+    q_split: SpanSplit,
+    q_link: ForwardLink,
+    references: Iterable[tuple[str, list[np.ndarray]]],
+    *,
+    unpaired: bool,
+    guard: int = GUARD_SYMBOLS,
+) -> dict[str, Any]:
+    """Use the same receiver, guard and energy aggregation on each side."""
+    transmission: dict[str, Any] = {}
+    for receiver, ref in references:
+        mine = [
+            recovered_symbols(r, q_split.tx_symbols[f], q_link, receiver)
+            for f, r in enumerate(received)
+        ]
+        m_ref, m_model = symbol_metrics(ref, q_split, guard), symbol_metrics(mine, q_split, guard)
+        transmission[receiver] = {
+            "reference": m_ref,
+            "model": m_model,
+            "unpaired" if unpaired else "paired": paired_difference(m_model, m_ref),
+            "noise_loaded": loaded_noise_q_error(mine, ref, q_split, guard=guard),
+        }
+    return transmission
+
+
 def evaluate_method(
     name: str,
     factory: SpanFnFactory | LinkMap,
@@ -318,7 +372,6 @@ def evaluate_method(
     """
     out = _new_metrics_path(track, name, power_dbm, root)
     started = time.perf_counter()
-    unpaired = isinstance(factory, LinkMap) and factory.unpaired
     if isinstance(factory, LinkMap):
         split = load_span_split(
             dataset_id,
@@ -334,20 +387,10 @@ def evaluate_method(
     channel = link.channel
     record["fixed_dbp"] = fixed_dbp(channel, power_dbm).to_dict()
     record["complexity"] = count
-    if isinstance(factory, LinkMap):
-        received = received_fields(factory, split, link)
-        record["received_nmse"] = received_nmse(received, split)
-        record["comparison"] = "unpaired" if unpaired else "paired"
-        if unpaired:
-            record["linear_residual_quantiles"] = residual_quantiles(received, split, link)
-    else:
-        record["one_step"] = one_step_errors(factory, split, link)
-        per_span, received = chain(factory, split, link)
-        record["chained"] = per_span
-        spans: tuple[int, ...] = QUIET_SPANS
-        if paper_channel:
-            spans = tuple(k for k in QUIET_SPANS if k < link.n_spans) + (link.n_spans,)
-        record["chained_without_ase"] = chain_without_ase(factory, split, link, spans)
+    spans: tuple[int, ...] = QUIET_SPANS
+    if paper_channel:
+        spans = tuple(k for k in QUIET_SPANS if k < link.n_spans) + (link.n_spans,)
+    received = waveform_metrics(factory, split, link, spans, record)
     q_split, q_link = split, link
     if q_dataset_id is not None:  # transmission metrics on the counting-only test frames
         q_split = load_span_split(
@@ -366,27 +409,21 @@ def evaluate_method(
         "n_frames": q_split.n_frames,
         "n_symbols_per_frame": q_split.n_symbols,
     }
-    transmission: dict[str, Any] = {}
     receivers: tuple[str, ...] = RECEIVERS
     if paper_channel and q_dataset_id is None:
         record["transmission_frames"]["q_dataset_status"] = "no separate Q dataset"
         if q_split.n_symbols <= 2 * guard:
             record["transmission_skipped"] = "no test symbols remain after guard removal"
             receivers = ()
-    for receiver in receivers:
-        ref = reference_symbols(q_split, q_link, receiver, root=root)
-        mine = [
-            recovered_symbols(r, q_split.tx_symbols[f], q_link, receiver)
-            for f, r in enumerate(received)
-        ]
-        m_ref, m_model = symbol_metrics(ref, q_split, guard), symbol_metrics(mine, q_split, guard)
-        transmission[receiver] = {
-            "reference": m_ref,
-            "model": m_model,
-            "unpaired" if unpaired else "paired": paired_difference(m_model, m_ref),
-            "noise_loaded": loaded_noise_q_error(mine, ref, q_split, guard=guard),
-        }
-    record["transmission"] = transmission
+    references = ((rx, reference_symbols(q_split, q_link, rx, root=root)) for rx in receivers)
+    record["transmission"] = transmission_metrics(
+        received,
+        q_split,
+        q_link,
+        references,
+        unpaired=isinstance(factory, LinkMap) and factory.unpaired,
+        guard=guard,
+    )
     if measure_time:
         seed = seed_of(split.meta["frames"][0]["seed"])
         record["timing"] = timing.measure(factory, link, seed)
