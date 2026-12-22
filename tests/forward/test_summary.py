@@ -469,6 +469,24 @@ def varied_rows():
     return rows
 
 
+@pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
+def test_nearby_costs_remain_distinct_on_plot_and_bound_strip():
+    # Span four decades with two nearby 0 dBm measurements and two +3 dBm bounds.
+    rows = varied_rows()[:6]
+    for row, cost in zip(rows, [100, 100, 1, 115, 111, 10000], strict=True):
+        row[summary.COST] = cost
+        if not row["power_dbm"]:
+            row["dbp_delta_q_db"] = 0.1
+    fig = summary.comparison_figure(rows, "complexity")
+    FigureCanvasAgg(fig).draw()
+    q = fig.axes[0]
+    for i in (0, 1):
+        a, b = q.lines[i], q.lines[i + 3]
+        assert a.get_xdata()[0] == 100 and b.get_xdata()[0] == (115 if i == 0 else 111)
+        assert not a.get_window_extent().overlaps(b.get_window_extent())
+    check_leaders(fig, summary.LETTERS, (6, 6))
+
+
 def coincident_rows(common):
     # Include all registered methods with deliberately coincident coordinates.
     rows = summary.collect(common)

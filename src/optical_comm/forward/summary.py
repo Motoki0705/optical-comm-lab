@@ -597,8 +597,10 @@ class _StripLeader(ConnectionStyle.Arc3):
 
 
 type Leader = ConnectionStyle.Arc3 | ConnectionStyle.Angle
-# Clear even the corners of an 8 pt square marker.
-_MARKER_GAP = math.hypot(4, 4)
+# Keep near-coincident powers legible without displacing measurements.
+_MARKER_SIZE = 5
+_STRIP_SIZE = 3.5
+_MARKER_GAP = _MARKER_SIZE / math.sqrt(2)  # Clear square corners.
 
 
 def _label_layout(
@@ -606,7 +608,8 @@ def _label_layout(
 ) -> tuple[np.ndarray, list[Leader]]:
     """Check the actual connector shapes and reassign obstructed leaders."""
     # Allow 0.1 pt for rounding when Matplotlib clips a path in display pixels.
-    markers = [Bbox.from_bounds(x - 4.1, y - 4.1, 8.2, 8.2) for x, y in anchors]
+    half = _MARKER_SIZE / 2 + 0.1
+    markers = [Bbox.from_bounds(x - half, y - half, 2 * half, 2 * half) for x, y in anchors]
     coincident = (anchors[:, None] == anchors).all(axis=2)
     straight = ConnectionStyle.Arc3()
     vertical = ConnectionStyle.Angle(angleA=0, angleB=90)
@@ -709,7 +712,7 @@ def _point_labels(ax: Axes, points: list[tuple[Line2D, str]], *, strip: bool) ->
                 lw=0.6,
                 color=line.get_color(),
                 shrinkA=0,
-                shrinkB=4 if strip else _MARKER_GAP,
+                shrinkB=_STRIP_SIZE / 2 + 0.5 if strip else _MARKER_GAP,
             ),
         )
 
@@ -740,6 +743,7 @@ def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> LabelGroups:
                     row[x],
                     STRIP_Y[p],
                     "x" if bound else "+",
+                    markersize=_STRIP_SIZE,
                     transform=ax.get_xaxis_transform(),
                     clip_on=False,
                     color="#744a7a",
@@ -755,7 +759,7 @@ def _panel(ax: Axes, rows: list[Record], x: str, y: str) -> LabelGroups:
             color=color,
             fillstyle=fill,
             markerfacecoloralt="white",
-            markersize=8,
+            markersize=_MARKER_SIZE,
             gid=gid,
         )
         groups[None].append((line, code))
