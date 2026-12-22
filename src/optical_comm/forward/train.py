@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 import numpy as np
 import torch
@@ -328,6 +328,40 @@ def _dbp_snr(fields: Sequence[np.ndarray], split: data.SpanSplit, link: ForwardL
     return float(snr)
 
 
+def _link_teachers(
+    dataset_id: str,
+    split: str,
+    cfg: TrainingConfig,
+    channel: ChannelConfig,
+    device: str,
+    root: Path | None,
+) -> Iterator[tuple[data.SpanSplit, ForwardLink]]:
+    for power in cfg.powers_dbm:
+        teacher = data.load_span_split(
+            dataset_id, power, split, root=root, arrays=("tx_symbols", "x_rx", "tx_bits")
+        )
+        if teacher.meta["channel_hash"] != channel.config_hash():
+            raise ValueError("channel config changed since the dataset was generated")
+        yield teacher, ForwardLink.build(channel, power, teacher.n_symbols, device)
+
+
+def load_link_validation(
+    dataset_id: str,
+    cfg: TrainingConfig,
+    channel: ChannelConfig,
+    device: str,
+    root: Path | None = None,
+    *,
+    cgan: bool,
+) -> LinkValidation:
+    """Use validation only, including the precise DBP reference for CGAN."""
+    validation = LinkValidation(cfg.scale, [])
+    for teacher, link in _link_teachers(dataset_id, "val", cfg, channel, device, root):
+        ref = _dbp_snr(list(teacher.x_rx), teacher, link) if cgan else None
+        validation.frames.append((teacher, link, ref))
+    return validation
+
+
 def _link_examples(
     dataset_id: str,
     cfg: TrainingConfig,
@@ -339,33 +373,22 @@ def _link_examples(
 ) -> tuple[Examples, LinkValidation]:
     """The stored symbols and seed reproduce x0, even without any saved span fields."""
     inputs, targets = [], []
-    validation = LinkValidation(cfg.scale, [])
-    for split in ("train", "val"):
-        for power in cfg.powers_dbm:
-            teacher = data.load_span_split(
-                dataset_id, power, split, root=root, arrays=("tx_symbols", "x_rx", "tx_bits")
+    for teacher, link in _link_teachers(dataset_id, "train", cfg, channel, device, root):
+        for frame, item in enumerate(teacher.meta["frames"]):
+            seed = seed_of(item["seed"])
+            _, symbols, x = link.launch(seed)
+            if not np.array_equal(symbols, teacher.tx_symbols[frame]):
+                raise ValueError("seed does not reproduce the stored symbols")
+            y = link.propagator.to_tensor(teacher.x_rx[frame].astype(np.complex128))
+            if not cgan:
+                y = y - linear_ase(link, [link.ase(seed, k) for k in range(link.n_spans)])
+            inputs.append(
+                field_to_steps((x / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
             )
-            if teacher.meta["channel_hash"] != channel.config_hash():
-                raise ValueError("channel config changed since the dataset was generated")
-            link = ForwardLink.build(channel, power, teacher.n_symbols, device)
-            if split == "val":
-                ref = _dbp_snr(list(teacher.x_rx), teacher, link) if cgan else None
-                validation.frames.append((teacher, link, ref))
-                continue
-            for frame, item in enumerate(teacher.meta["frames"]):
-                seed = seed_of(item["seed"])
-                _, symbols, x = link.launch(seed)
-                if not np.array_equal(symbols, teacher.tx_symbols[frame]):
-                    raise ValueError("seed does not reproduce the stored symbols")
-                y = link.propagator.to_tensor(teacher.x_rx[frame].astype(np.complex128))
-                if not cgan:
-                    y = y - linear_ase(link, [link.ase(seed, k) for k in range(link.n_spans)])
-                inputs.append(
-                    field_to_steps((x / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
-                )
-                targets.append(
-                    field_to_steps((y / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
-                )
+            targets.append(
+                field_to_steps((y / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
+            )
+    validation = load_link_validation(dataset_id, cfg, channel, device, root, cgan=cgan)
     return Examples(torch.stack(inputs), torch.stack(targets), cfg.powers_dbm), validation
 
 
@@ -446,7 +469,26 @@ def validate(
     return {"score": score, "nmse": dict(zip(map(str, val.powers), ratios, strict=True))}
 
 
-def load_best(path: Path, device: str = "cpu") -> tuple[SpanSurrogate, dict[str, Any]]:
+def validation_matches(expected: dict[str, Any], check: dict[str, Any]) -> bool:
+    """The reload tolerance applies to the pooled score and every individual power."""
+    return (
+        check.keys() == expected.keys()
+        and math.isfinite(expected["score"])
+        and math.isclose(expected["score"], check["score"], abs_tol=1e-6)
+        and all(
+            values.keys() == check[metric].keys()
+            and all(
+                math.isfinite(value)
+                and math.isclose(value, check[metric][power], rel_tol=1e-6, abs_tol=1e-12)
+                for power, value in values.items()
+            )
+            for metric, values in expected.items()
+            if metric != "score"
+        )
+    )
+
+
+def load_best(path: Path | BinaryIO, device: str = "cpu") -> tuple[SpanSurrogate, dict[str, Any]]:
     """Rebuild a fresh model in the stored inference context, independent of the YAML files."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     model = build_model(checkpoint["model"], checkpoint["config"], checkpoint["sps"]).to(device)
@@ -720,17 +762,7 @@ class _Trainer:
         loaded, info = load_best(best_path, str(device))
         check = validate(loaded, self.val, cfg.batch_positions)
         expected = self.summary["best"]["validation"]
-        matches = (
-            info == self.summary["best"]
-            and math.isclose(expected["score"], check["score"], abs_tol=1e-6)
-            and check.keys() == expected.keys()
-            and all(
-                math.isclose(value, check[metric][power], rel_tol=1e-6, abs_tol=1e-12)
-                for metric, values in expected.items()
-                if metric != "score"
-                for power, value in values.items()
-            )
-        )
+        matches = info == self.summary["best"] and validation_matches(expected, check)
         self.summary["reload_check"] = {"matched": matches, "validation": check}
         if not matches:
             raise RuntimeError("reloaded best disagrees with recorded validation")

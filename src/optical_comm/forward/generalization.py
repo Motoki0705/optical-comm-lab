@@ -10,8 +10,10 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import math
+import re
 import shlex
 import time
 from collections.abc import Sequence
@@ -22,7 +24,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from optical_comm.data.storage import canonical_json
+from optical_comm.data.storage import canonical_json, load_config_mapping, repo_root
 from optical_comm.experiments.runner import gpu_lock
 from optical_comm.forward import data, physics, runner, summary, train
 from optical_comm.forward.evaluate import fixed_dbp
@@ -99,14 +101,32 @@ def generate(device: str) -> None:
         print(dataset_id, flush=True)
 
 
+def checkpoint_pins() -> Record:
+    """Use the versioned input list, never a digest inferred from the current run."""
+    path = repo_root() / "configs/forward/generalization_checkpoints.yaml"
+    pins, _ = load_config_mapping(path, "forward")
+    if pins["training_git_commit"] != TRAIN_COMMIT or set(pins["checkpoints"]) != (
+        set(METHODS) - set(summary.PHYSICS)
+    ):
+        raise ValueError("invalid common checkpoint list")
+    return pins["checkpoints"]
+
+
+def _verified_bytes(path: Path, size: int, digest: str) -> bytes:
+    payload = path.read_bytes()
+    if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
+        raise ValueError(f"{path}: pinned checkpoint size or SHA-256 mismatch")
+    return payload
+
+
 def checkpoint(method: str) -> Record:
     """Verify run identity before any test access. Never consult common test scores."""
     if method in summary.PHYSICS:
         return {}
     directory = runner.outputs_root() / "common" / method
     path = directory / "best.pt"
-    with path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    pin = checkpoint_pins()[method]
+    _verified_bytes(path, pin["bytes"], pin["sha256"])
     status = json.loads((directory / "run_status.json").read_text())
     run = json.loads((directory / "train_summary.json").read_text())
     cfg = train.load_training_config()
@@ -121,18 +141,18 @@ def checkpoint(method: str) -> Record:
         and run["git_dirty_src"] is False
         and run["exception"] is None
         and run["reload_check"]["matched"] is True
-        and run["training"] == asdict(cfg)
+        and canonical_json(run["training"]) == canonical_json(asdict(cfg))
         and cfg.seed == 0
-        and canonical_json(run["model"]) == canonical_json(asdict(spec))
-        and best["config"] == run["selected"]["config"]
-        and best["model"] == spec.model
+        and spec.name == method
         and best["scale"] == run["scale"] == cfg.scale
         and best["sps"] == 4
     ):
         raise ValueError(f"{method}: inconsistent common training record")
+    summary.check_selection(run, spec, cfg, plans()[0].channel)
     return dict(
         checkpoint=str(path.resolve()),
-        checkpoint_sha256=digest,
+        checkpoint_sha256=pin["sha256"],
+        checkpoint_bytes=pin["bytes"],
         training_git_commit=run["git_commit"],
         training_dataset_id=run["dataset_id"],
         seed=cfg.seed,
@@ -144,13 +164,58 @@ def checkpoint(method: str) -> Record:
 
 def load_frozen(source: Record) -> SpanSurrogate:
     path = Path(source["checkpoint"])
-    model, info = train.load_best(path)
-    if (
-        info != source["best"]
-        or hashlib.sha256(path.read_bytes()).hexdigest() != source["checkpoint_sha256"]
-    ):
-        raise ValueError(f"{path}: checkpoint mismatch")
+    payload = _verified_bytes(path, source["checkpoint_bytes"], source["checkpoint_sha256"])
+    model, info = train.load_best(io.BytesIO(payload))
+    if info != source["best"]:
+        raise ValueError(f"{path}: checkpoint metadata mismatch")
     return model
+
+
+def replay_validation(source: Record, channel: ChannelConfig, device: str) -> Record:
+    """Replay the common val split once per pending model, before opening any test file."""
+    cfg = train.load_training_config()
+    model = load_frozen(source).to(device)
+    val: train.Examples | train.LinkValidation
+    if model.kind == "link":
+        val = train.load_link_validation(
+            summary.WAVE, cfg, channel, device, cgan=model.name == "cgan"
+        )
+    else:
+        val = train.load_examples(summary.WAVE, "val", cfg, channel, fdd=model.fdd, device=device)
+    measured = train.validate(model, val, cfg.batch_positions)
+    if not train.validation_matches(source["best"]["validation"], measured):
+        raise ValueError(f"{source['checkpoint']}: validation replay mismatch")
+    return measured
+
+
+def _clean_commit(provenance: Record) -> str:
+    commit = provenance.get("git_commit")
+    if provenance.get("git_dirty_src") is not False or not re.fullmatch(
+        "[0-9a-f]{40}", commit or ""
+    ):
+        raise ValueError("generalization requires a clean evaluation commit")
+    return commit
+
+
+def evaluation_commit(current: str | None = None) -> str | None:
+    """Even --methods subsets share one evaluation version. Reports may run at a later HEAD."""
+    for path in (runner.outputs_root() / TRACK).glob("*/*/metrics.json"):
+        commit = _clean_commit(json.loads(path.read_text())["provenance"])
+        if current is not None and current != commit:
+            raise ValueError(f"{path}: evaluation commit mismatch")
+        current = commit
+    return current
+
+
+def _check_nmse(nmse: float, error: float, signal: float) -> None:
+    # JSON preserves the binary64 operands and quotient from ErrorSums.report.
+    if not (
+        all(type(v) in (int, float) and math.isfinite(v) for v in (nmse, error, signal))
+        and error >= 0
+        and signal > 0
+        and nmse == error / signal
+    ):
+        raise ValueError("inconsistent NMSE and energy sums")
 
 
 def identity(plan: Plan, power: float, method: str, source: Record) -> Record:
@@ -168,14 +233,20 @@ def identity(plan: Plan, power: float, method: str, source: Record) -> Record:
     )
 
 
-def validate(record: Record, expected: Record, plan: Plan) -> Record:
+def validate(record: Record, expected: Record, plan: Plan, commit: str) -> Record:
     """Require a complete publication for this exact input, including every span."""
     prov = record["provenance"]
-    if not prov.get("git_commit") or not expected["provenance"].items() <= prov.items():
+    if _clean_commit(prov) != commit:
+        raise ValueError("evaluation commit mismatch")
+    if not expected["provenance"].items() <= prov.items():
         raise ValueError("provenance mismatch")
     for key, value in expected.items():
         if key != "provenance" and record.get(key) != value:
             raise ValueError(f"condition mismatch: {key}")
+    if "best" in expected["provenance"] and not train.validation_matches(
+        expected["provenance"]["best"]["validation"], prov.get("validation_replay", {})
+    ):
+        raise ValueError("invalid validation replay")
     spans = expected["n_spans"]
     link_model = expected["method"] in summary.LINK
     if link_model and spans != 20:
@@ -188,15 +259,17 @@ def validate(record: Record, expected: Record, plan: Plan) -> Record:
     ):
         raise ValueError("incomplete evaluation or wrong DBP")
     if link_model:
-        values = [record["received_nmse"]]
+        _check_nmse(
+            record["received_nmse"],
+            record["received_sum_sq_error"],
+            record["received_sum_sq_signal"],
+        )
     else:
-        values = []
         for key in ("chained", "chained_without_ase"):
             if [r["span"] for r in record[key]] != list(range(1, spans + 1)):
                 raise ValueError(f"incomplete {key}")
-            values.extend(r["nmse"] for r in record[key])
-    if any(not math.isfinite(v) or v < 0 for v in values):
-        raise ValueError("invalid NMSE")
+            for row in record[key]:
+                _check_nmse(row["nmse"], row["sum_sq_error"], row["sum_sq_signal"])
     fields = {}
     for rx in runner.RECEIVERS:
         metrics = summary._receiver(record["transmission"][rx], expected["comparison"], plan.test)
@@ -204,7 +277,9 @@ def validate(record: Record, expected: Record, plan: Plan) -> Record:
     return fields
 
 
-def _condition(plan: Plan, power: float, pending: list[tuple[Path, Record]], device: str) -> None:
+def _condition(
+    plan: Plan, power: float, pending: list[tuple[Path, Record]], device: str, commit: str
+) -> None:
     split = data.load_span_split(plan.dataset_id, power, "test")
     references: dict[str, list[np.ndarray]] = {}
     lock = gpu_lock if torch.device(device).type == "cuda" else contextlib.nullcontext
@@ -215,6 +290,8 @@ def _condition(plan: Plan, power: float, pending: list[tuple[Path, Record]], dev
         with lock():
             started = time.perf_counter()
             link, record = runner._test_record(method, TRACK, split, plan.channel, device, source)
+            if _clean_commit(record["provenance"]) != commit:
+                raise ValueError("evaluation commit changed")
             record["comparison"] = expected["comparison"]
             record["provenance"]["device"] = device
             if model is not None and model.kind == "link" and link.n_spans != 20:
@@ -252,26 +329,46 @@ def _condition(plan: Plan, power: float, pending: list[tuple[Path, Record]], dev
             if torch.device(device).type == "cuda":
                 torch.cuda.empty_cache()
             record["runtime_s"] = time.perf_counter() - started
-        validate(record, expected, plan)
+        if _clean_commit(runner._git()) != commit:
+            raise ValueError("evaluation commit changed")
+        validate(record, expected, plan, commit)
         runner._write_json(path, record, exclusive=True)
         print(record["status"], path, flush=True)
 
 
 def evaluate(methods: Sequence[str], device: str) -> None:
+    commit = _clean_commit(runner._git())
+    evaluation_commit(commit)
     sources = {name: checkpoint(name) for name in methods}
-    for plan in plans():
+    jobs = []
+    pending_models = set()
+    conditions = plans()
+    for plan in conditions:
         for power in plan.test.powers_dbm:
             pending = []
             for name, source in sources.items():
                 path = plan.path(name, power)
                 expected = identity(plan, power, name, source)
                 if path.exists() or path.is_symlink():
-                    validate(json.loads(path.read_text()), expected, plan)
+                    validate(json.loads(path.read_text()), expected, plan, commit)
                     print("skip", path, flush=True)
                 else:
-                    pending.append((path, expected))
+                    pending.append(name)
+                    if source:
+                        pending_models.add(name)
             if pending:
-                _condition(plan, power, pending, device)
+                jobs.append((plan, power, pending))
+
+    lock = gpu_lock if torch.device(device).type == "cuda" else contextlib.nullcontext
+    for name in sorted(pending_models):
+        source = sources[name]
+        with lock():
+            source["validation_replay"] = replay_validation(source, conditions[0].channel, device)
+            if torch.device(device).type == "cuda":
+                torch.cuda.empty_cache()
+    for plan, power, names in jobs:
+        tasks = [(plan.path(n, power), identity(plan, power, n, sources[n])) for n in names]
+        _condition(plan, power, tasks, device, commit)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

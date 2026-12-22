@@ -202,15 +202,22 @@ def _seed_record(seed: np.random.SeedSequence) -> dict[str, Any]:
 
 
 def checked_frame_seeds(
-    frames: object, root_seed: int, split: str, power_dbm: float, n_frames: int
+    frames: object,
+    root_seed: int,
+    split: str,
+    power_dbm: float,
+    n_frames: int,
+    *,
+    seed_power_dbm: float,
 ) -> list[np.random.SeedSequence]:
     """Check the whole file before replaying any noise. Array hashes omit these records."""
     key = f"{power_dir(power_dbm)}/{split}.h5"
+    key += f" (seed power {seed_power_dbm:g} dBm)"
     if not isinstance(frames, list) or len(frames) != n_frames:
         raise ValueError(f"{key}: expected {n_frames} frame seed records")
     seeds = []
     for index, record in enumerate(frames):
-        seed = frame_seed(root_seed, split, power_dbm, index)
+        seed = frame_seed(root_seed, split, seed_power_dbm, index)
         expected = {"frame": index, "seed": _seed_record(seed)}
         # JSON comparison also distinguishes booleans and floats from integer indices.
         if canonical_json(record) != canonical_json(expected):
@@ -319,8 +326,9 @@ class SpanSplit:
             self.meta["frames"],
             self.meta["root_seed"],
             self.meta["split"],
-            0.0 if self.meta["shared_test_frames"] else self.meta["power_dbm"],
+            self.meta["power_dbm"],
             self.n_frames,
+            seed_power_dbm=0.0 if self.meta["shared_test_frames"] else self.meta["power_dbm"],
         )
 
     @property
@@ -388,8 +396,9 @@ def generate(
                     recorded.get("frames"),
                     cfg.root_seed,
                     split,
-                    cfg.seed_power(power),
+                    power,
                     cfg.splits[split].frames,
+                    seed_power_dbm=cfg.seed_power(power),
                 )
             if path.is_file() and recorded:
                 arrays, _ = read_arrays(path)
@@ -468,8 +477,9 @@ def load_span_split(
         manifest["files"][key].get("frames"),
         cfg.root_seed,
         split,
-        cfg.seed_power(power_dbm),
+        power_dbm,
         n_frames,
+        seed_power_dbm=cfg.seed_power(power_dbm),
     )
     data, attrs = read_arrays(dataset_dir / key, list(arrays))
     if attrs.get("dataset_id") != dataset_id or attrs.get("split") != split:

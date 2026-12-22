@@ -145,10 +145,15 @@ def received_fields(
     return received
 
 
-def received_nmse(fields: Sequence[np.ndarray], split: SpanSplit) -> float:
+def received_errors(fields: Sequence[np.ndarray], split: SpanSplit) -> ErrorSums:
     """Whole-link error, pooled before division over frames, polarizations and samples."""
     error = sum(float(np.sum(np.abs(y - x) ** 2)) for y, x in zip(fields, split.x_rx, strict=True))
-    return error / float(np.sum(np.abs(split.x_rx) ** 2, dtype=np.float64))
+    return ErrorSums(error, float(np.sum(np.abs(split.x_rx) ** 2, dtype=np.float64)))
+
+
+def received_nmse(fields: Sequence[np.ndarray], split: SpanSplit) -> float:
+    sums = received_errors(fields, split)
+    return sums.error / sums.signal
 
 
 def residual_quantiles(

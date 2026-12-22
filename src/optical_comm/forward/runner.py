@@ -51,8 +51,8 @@ from optical_comm.forward.evaluate import (
     loaded_noise_q_error,
     one_step_errors,
     paired_difference,
+    received_errors,
     received_fields,
-    received_nmse,
     recovered_symbols,
     residual_quantiles,
     seed_of,
@@ -80,10 +80,10 @@ def _git() -> dict[str, Any]:
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    status = run("status", "--porcelain", "--", "src", "configs/forward")
+    status = run("status", "--porcelain", "--untracked-files=all", "--", "src", "configs/forward")
     return {
         "git_commit": run("rev-parse", "HEAD"),
-        "git_dirty_src": bool(status) if status else False,
+        "git_dirty_src": bool(status) if status is not None else None,
     }
 
 
@@ -310,7 +310,12 @@ def waveform_metrics(
     unpaired = isinstance(factory, LinkMap) and factory.unpaired
     if isinstance(factory, LinkMap):
         received = received_fields(factory, split, link)
-        record["received_nmse"] = received_nmse(received, split)
+        sums = received_errors(received, split)
+        record.update(
+            received_nmse=sums.error / sums.signal,
+            received_sum_sq_error=sums.error,
+            received_sum_sq_signal=sums.signal,
+        )
         record["comparison"] = "unpaired" if unpaired else "paired"
         if unpaired:
             record["linear_residual_quantiles"] = residual_quantiles(received, split, link)

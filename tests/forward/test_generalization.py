@@ -3,7 +3,7 @@
 import csv
 import hashlib
 import json
-from dataclasses import asdict, replace
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -14,9 +14,7 @@ from matplotlib.text import Text
 from optical_comm.forward import data, runner, summary, train
 from optical_comm.forward import generalization as gen
 from optical_comm.forward.evaluate import GUARD_SYMBOLS, fixed_dbp
-from optical_comm.forward.models import build_model
-from optical_comm.forward.models.bilstm import ParamSeq2SeqSpan
-from optical_comm.forward.models.overall import CGAN
+from optical_comm.forward.generalization_summary import collect
 
 
 def test_preregistered_conditions():
@@ -24,6 +22,7 @@ def test_preregistered_conditions():
     assert short.test.powers_dbm == (-3, 0, 1.5, 3, 4.5, 6, 7.5)
     assert long.test.powers_dbm == (3,)
     assert len(gen.METHODS) == 22
+    assert len(gen.checkpoint_pins()) == 17
     assert set(summary.PHYSICS) - set(gen.METHODS) == {"precise"}
     assert long.channel.fiber.n_spans == 30
     assert (
@@ -65,36 +64,112 @@ def tiny(tmp_path, monkeypatch):
     torch.set_num_threads(previous)
 
 
-def _common(method, config):
-    """Synthetic fixed weights. No optimizer, candidate search, or test-dependent choices."""
-    directory = runner.outputs_root() / "common" / method
-    directory.mkdir(parents=True)
-    model = build_model(method, config, 4).eval()
-    cfg = train.load_training_config()
-    best = dict(
-        model=method,
-        config=asdict(model.config),
-        sps=4,
-        context=asdict(model.context()),
-        scale=cfg.scale,
+@pytest.fixture
+def common(tiny, monkeypatch):
+    """Exercise the real candidate selection, reload and validation paths on tiny CPU data."""
+    channel = tiny[0].channel
+    cfg = replace(
+        train.load_training_config(),
+        batch_positions=512,
+        learning_rates=[0.001, 0.003],
+        candidate_updates=1,
+        max_updates=2,
+        validation_interval=1,
+        transfer_min_updates=1,
     )
-    torch.save(dict(best, state_dict=model.state_dict()), directory / "best.pt")
-    run = dict(
-        run=method,
-        track="common",
-        git_commit=gen.TRAIN_COMMIT,
-        git_dirty_src=False,
-        dataset_id=summary.WAVE,
-        exception=None,
-        training=asdict(cfg),
-        scale=cfg.scale,
-        model=asdict(train.load_model_spec(method)),
-        best=best,
-        selected={"config": best["config"]},
-        reload_check={"matched": True},
+    dataset = replace(
+        data.load_forward_dataset_config("tiny"),
+        channel=channel.name,
+        splits={
+            key: data.SplitSpec(1, n, cfg.powers_dbm) for key, n in (("train", 1024), ("val", 4096))
+        },
     )
-    (directory / "train_summary.json").write_text(json.dumps(run))
-    (directory / "run_status.json").write_text(json.dumps(dict(run=method, status="complete")))
+    wave = data.generate(dataset, channel=channel, device="cpu")
+    specs = {
+        "param_seq2seq": train.ModelSpec(
+            "param_seq2seq", "param_seq2seq", dict(hidden=3, layers=1, block=128), pads=[2]
+        ),
+        "cgan": train.ModelSpec("cgan", "cgan", dict(width=4), windows=[3]),
+        "direct_bilstm": train.ModelSpec(
+            "direct_bilstm", "direct_bilstm", dict(layers=1, hidden=3), windows=[3]
+        ),
+    }
+    monkeypatch.setattr(train, "load_channel_config", lambda _: channel)
+    monkeypatch.setattr(train, "load_model_spec", specs.__getitem__)
+    monkeypatch.setattr(train, "load_training_config", lambda: cfg)
+    monkeypatch.setattr(summary, "WAVE", wave)
+    monkeypatch.setattr(gen, "TRAIN_COMMIT", "a" * 40)
+    pins = {}
+    for name, spec in specs.items():
+        train.run_training(spec, cfg, wave, device="cpu")
+        payload = (runner.outputs_root() / "common" / name / "best.pt").read_bytes()
+        pins[name] = dict(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+    monkeypatch.setattr(gen, "checkpoint_pins", lambda: pins)
+    return pins
+
+
+def test_first_evaluation_checks_frozen_weights(common):
+    name = "param_seq2seq"
+    path = runner.outputs_root() / "common" / name / "best.pt"
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    next(iter(payload["state_dict"].values())).add_(1)
+    torch.save(payload, path)
+    changed = path.read_bytes()
+    assert len(changed) == common[name]["bytes"]
+    methods = ["linear", name]
+    with pytest.raises(ValueError, match="pinned checkpoint"):
+        gen.evaluate(methods, "cpu")
+    with pytest.raises(ValueError, match="pinned checkpoint"):
+        collect(methods)
+    # Even if the replacement was pinned, its validation must reproduce the original.
+    common[name]["sha256"] = hashlib.sha256(changed).hexdigest()
+    with pytest.raises(ValueError, match="validation replay mismatch"):
+        gen.evaluate(methods, "cpu")
+    assert not (runner.outputs_root() / gen.TRACK).exists()
+
+
+def test_selection_history_required(common):
+    name = "param_seq2seq"
+    path = runner.outputs_root() / "common" / name / "train_summary.json"
+    original = path.read_text()
+    for reason in (
+        "missing selection history",
+        "candidate grid",
+        "validation minimum",
+        "reload_check validation",
+    ):
+        run = json.loads(original)
+        if reason == "missing selection history":
+            del run["candidates"]
+        elif reason == "candidate grid":
+            run["candidates"][0]["config"]["hidden"] += 1
+        elif reason == "validation minimum":
+            run["selected"] = next(c for c in run["candidates"] if c != run["selected"])
+        else:
+            run["reload_check"]["validation"]["nmse"]["0.0"] += 1
+        path.write_text(json.dumps(run))
+        with pytest.raises(ValueError, match=reason):
+            gen.checkpoint(name)
+
+
+def test_dirty_evaluation_refused(tiny, monkeypatch):
+    monkeypatch.setattr(runner, "_git", lambda: dict(git_commit="a" * 40, git_dirty_src=True))
+    with pytest.raises(ValueError, match="clean evaluation commit"):
+        gen.evaluate(["linear"], "cpu")
+    assert not runner.outputs_root().exists()
+
+
+def _reject_record(path, methods, mutate, reason):
+    original = path.read_bytes()
+    record = json.loads(original)
+    mutate(record)
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match=reason):
+        gen.evaluate(methods, "cpu")
+    with pytest.raises(ValueError, match=reason):
+        collect(methods)
+    assert json.loads(path.read_text()) == record
+    path.write_bytes(original)
 
 
 def _snapshot(directory):
@@ -102,7 +177,7 @@ def _snapshot(directory):
 
 
 @pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
-def test_frozen_cli(tmp_path, monkeypatch, tiny):
+def test_frozen_cli(tmp_path, monkeypatch, tiny, common):
     short, long = tiny
     gen.main(["generate", "--device", "cpu"])
     first, second, extended = [
@@ -120,31 +195,46 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny):
     assert "generalization generate --device cpu" in manifest["regenerate"]
     gen.main(["generate", "--device", "cpu"])
 
-    _common("param_seq2seq", dict(hidden=3, layers=1, block=128))
-    _common("cgan", dict(half_window=1, width=4))
-    _common("direct_bilstm", dict(half_window=1, layers=1, hidden=3))
+    first.meta["frames"][0]["seed"]["entropy"] = "wrong"
+    with pytest.raises(ValueError, match=r"p\+1\.5dBm/test\.h5 .*seed power 0 dBm"):
+        first.frame_seeds()
     root = runner.outputs_root()
     before = _snapshot(root / "common")
-    powers = {"param_seq2seq": set(), "cgan": set()}
-    for cls in (ParamSeq2SeqSpan, CGAN):
-        forward = cls.forward
+    seen = set()
+    run_metrics = runner.waveform_metrics
 
-        def observe(self, x, *args, original=forward):
-            powers[self.name].add(x[0, 0, -1].item())
-            return original(self, x, *args)
+    def observe(factory, split, link, spans, record):
+        method = record["method"]
+        if method not in ("param_seq2seq", "cgan"):
+            return run_metrics(factory, split, link, spans, record)
+        power = split.meta["power_dbm"]
 
-        monkeypatch.setattr(cls, "forward", observe)
+        def check_input(model, args):
+            values = args[0][..., -1]
+            assert torch.allclose(values, torch.full_like(values, 10 ** (power / 10)))
+            seen.add((method, split.n_spans, power))
+
+        with factory.model.register_forward_pre_hook(check_input):
+            return run_metrics(factory, split, link, spans, record)
+
+    monkeypatch.setattr(runner, "waveform_metrics", observe)
     methods = ["linear", "ssfm1", "param_seq2seq", "direct_bilstm", "cgan"]
     command = ["evaluate", "--device", "cpu", "--methods", *methods]
     gen.main(command)
-    for seen in powers.values():
-        assert sorted(seen) == pytest.approx([10**0.15, 10**0.3])
+    assert seen == {
+        ("param_seq2seq", 20, 1.5),
+        ("param_seq2seq", 20, 3),
+        ("param_seq2seq", 30, 3),
+        ("cgan", 20, 1.5),
+        ("cgan", 20, 3),
+    }
     path = long.path("param_seq2seq", 3)
     r = json.loads(path.read_text())
     source = r["provenance"]
     checkpoint = root / "common/param_seq2seq/best.pt"
     assert source["checkpoint"] == str(checkpoint)
     assert source["checkpoint_sha256"] == hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    assert source["validation_replay"] == source["best"]["validation"]
     assert source["scale"] == train.load_training_config().scale
     assert source["training_git_commit"] == gen.TRAIN_COMMIT
     assert source["git_commit"] == "a" * 40 and source["dataset_id"] == long.dataset_id
@@ -213,9 +303,36 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny):
     assert saved.items() <= _snapshot(root / gen.TRACK).items()
     assert _snapshot(root / "common") == before
     assert not (root / "reference").exists()
+    # A different method cannot hide incompatible records behind --methods.
+    _reject_record(
+        path,
+        ["linear"],
+        lambda r: r["provenance"].update(git_commit="b" * 40),
+        "evaluation commit mismatch",
+    )
+    _reject_record(
+        path,
+        ["linear"],
+        lambda r: r["provenance"].update(git_dirty_src=True),
+        "clean evaluation commit",
+    )
+    _reject_record(
+        path,
+        methods,
+        lambda r: r["provenance"]["validation_replay"].update(score=123),
+        "invalid validation replay",
+    )
+    for key in ("chained", "chained_without_ase"):
+        _reject_record(path, methods, lambda r, k=key: r[k][14].update(nmse=0), "inconsistent NMSE")
+    _reject_record(
+        short.path("direct_bilstm", 3),
+        methods,
+        lambda r: r.update(received_nmse=0),
+        "inconsistent NMSE",
+    )
     original = checkpoint.read_bytes()
     checkpoint.write_bytes(original + b"changed")
-    with pytest.raises(ValueError, match="provenance mismatch"):
+    with pytest.raises(ValueError, match="pinned checkpoint"):
         gen.main(command)
     checkpoint.write_bytes(original)
     r["chained"].pop()
