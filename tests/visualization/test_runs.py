@@ -4,10 +4,13 @@ import json
 
 import numpy as np
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from optical_comm.cli.main import app
 from optical_comm.data.generation import generate_dataset, load_dataset_config
+from optical_comm.experiments.runner import run
+from optical_comm.experiments.spec import load_experiment
 from optical_comm.forward import summary
 from optical_comm.visualization import runs
 
@@ -82,3 +85,75 @@ def test_cli_writes_to_the_requested_directory(tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert _load(tmp_path / "view")["conditions"]["powers_dbm"] == [2.0]
+
+
+def _finished_runs(tmp_path):
+    training = {"max_epochs": 1, "batch_positions": 512, "lr": 1e-3}
+    experiment = {
+        "track": "common_comparison",
+        "defaults": {"dataset": "tiny", "training_overrides": training, "lr_selection": False},
+        "powers": [3.0],
+        "runs": [
+            {"name": "dsp_only", "method": "dsp_only"},
+            {"name": "linear", "method": "linear", "method_options": {"taps": 5}},
+            {"name": "dbp_ideal", "method": "dbp", "method_options": {"steps_per_span": 4}},
+            {"name": "mlp", "method": "learned", "model_config": "mlp"},
+        ],
+    }
+    path = tmp_path / "experiment.yaml"
+    path.write_text(yaml.safe_dump(experiment))
+    specs = load_experiment(path)
+    for spec in specs:
+        run(spec, device="cpu")
+    return {spec.name.split("__")[0]: spec.run_dir for spec in specs}
+
+
+def test_compensation_reproduces_every_kind_of_run(tiny_root, tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tiny_root))
+    dirs = _finished_runs(tmp_path)
+    entries = [name for name in dirs if name != "dsp_only"]
+    view = _load(runs.run_compensation(entries, 3.0, device="cpu", max_lag=20))
+    table = view["results"]["runs"]
+    assert list(table) == [f"common_comparison/{name}" for name in dirs]  # reference first
+    for name, directory in dirs.items():
+        stored = json.loads((directory / "metrics" / "val.json").read_text())
+        row = table[f"common_comparison/{name}"]
+        assert row["bit_errors"] == stored["ber"]["total"]["errors"]
+        ratio = 10 ** ((table["common_comparison/dsp_only"]["snr_db"] - row["snr_db"]) / 10)
+        assert sum(row["error_energy_share"].values()) == pytest.approx(ratio, rel=1e-3)
+    assert table["common_comparison/dbp_ideal"]["exceedance"][20] < 1e-2
+    with pytest.raises(ValueError, match="not a finished run"):
+        runs.run_compensation(["cnn"], 3.0, device="cpu")
+
+    path = dirs["linear"] / "metrics" / "val.json"
+    stored = json.loads(path.read_text())
+    stored["snr_db"]["total"] += 0.1
+    path.write_text(json.dumps(stored))
+    with pytest.raises(RuntimeError, match="reported"):
+        runs.run_compensation(["linear"], 3.0, device="cpu")
+
+
+def test_waveform_views_are_saved_with_their_numbers(tiny_root):
+    power_map = runs.run_power_map(
+        CHANNEL, 3.0, spans=2, shown_symbols=16, n_symbols=512, device="cpu"
+    )
+    numbers = _load(power_map)["results"]
+    assert numbers["distance_km"][0] == 0 and numbers["distance_km"][-1] == pytest.approx(160)
+    with np.load(power_map / "arrays.npz") as arrays:
+        assert arrays["power_w"].shape == (len(numbers["mean_mw"]), 16 * 16)
+
+    spectrum = _load(runs.run_spectrum(CHANNEL, 3.0, n_symbols=1024, bins=64, device="cpu"))
+    outside = spectrum["results"]["power_outside_w"]
+    assert len(outside["both"]) == 3
+    assert all(b > k > 0 for b, k in zip(outside["both"], outside["kerr"], strict=True))
+
+    receiver = _load(runs.run_receiver("tiny", 3.0, root=tiny_root))
+    snr = receiver["results"]["snr_db"]
+    assert snr["frontend"] < snr["cdc"] < snr["matched"]
+    assert receiver["conditions"]["split"] == "val"
+
+
+def test_cli_offers_every_view():
+    result = CliRunner().invoke(app, ["visualize", "--help"])
+    for name in ("compensation", "power-map", "spectrum", "receiver"):
+        assert name in result.output

@@ -1,0 +1,77 @@
+"""Validation symbols of finished runs, rebuilt from what each run saved.
+
+Nothing is fitted here. Weights, DBP settings and the gain correction are read
+from the run directory, and the result must reproduce the validation SNR that
+the run reported.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import yaml
+
+from optical_comm.baselines import dsp_only
+from optical_comm.baselines.dbp import DbpConfig
+from optical_comm.baselines.linear import load_linear
+from optical_comm.data.schema import RecoveredSymbols, SequenceSplit
+from optical_comm.data.windowing import ScalarNormalization, predict_split
+from optical_comm.evaluation.evaluator import evaluate
+from optical_comm.experiments.runner import _dbp_recover, apply_gain, gains_from_record
+from optical_comm.simulation.channels import load_channel
+from optical_comm.training.checkpoint import load_best
+
+SNR_TOLERANCE_DB = 0.01  # runs were scored on a GPU; other devices round differently
+
+
+def _recover(
+    run_dir: Path, config: dict[str, Any], val: SequenceSplit, device: str
+) -> RecoveredSymbols:
+    method = config["run"]["method"]
+    if method == "dsp_only":
+        return dsp_only.recover(val.inputs())
+    if method == "dbp":
+        channel = load_channel(config["dataset_config"]["channel"])
+        return _dbp_recover(val, channel, DbpConfig(**config["dbp_config"]), device)
+    if method == "linear":
+        linear, normalization, report = load_linear(run_dir / "linear_equalizer.npz")
+        batch = report["config"]["batch_positions"]
+        return predict_split(
+            linear.to(device), val.inputs(), batch, normalization=normalization, device=device
+        )
+    model, info = load_best(run_dir / "checkpoints" / "best.pt", map_location=device)
+    return predict_split(
+        model,
+        val.inputs(),
+        info["prediction_batch_positions"],
+        normalization=ScalarNormalization.from_dict(info["normalization"]),
+        device=device,
+        pad_mode=info["pad_mode"],
+        remainder=info["remainder"],
+    )
+
+
+def recover_validation(
+    run_dir: Path, val: SequenceSplit, device: str
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Gain-corrected symbols ``[R, 2, N]`` of a finished run and their metrics.
+
+    Raises unless ``val`` is the validation split of the run's dataset and power,
+    and the SNR equals the one stored in ``metrics/val.json``.
+    """
+    config = yaml.safe_load((run_dir / "config.yaml").read_text())
+    stored = json.loads((run_dir / "metrics" / "val.json").read_text())
+    expected = ("val", config["dataset_id"], float(config["run"]["power_dbm"]))
+    if (val.split, val.dataset_id, val.power_dbm) != expected:
+        raise ValueError(f"{run_dir.name} was not evaluated on {val.dataset_id} {val.split}")
+    recovered = _recover(run_dir, config, val, device)
+    if stored.get("gain_correction"):
+        recovered = apply_gain(recovered, gains_from_record(stored["gain_correction"]))
+    metrics = evaluate(recovered, val, confidence=stored["confidence"])
+    snr, reported = metrics["snr_db"]["total"], stored["snr_db"]["total"]
+    if abs(snr - reported) > SNR_TOLERANCE_DB:
+        raise RuntimeError(f"{run_dir}: SNR {snr:.3f} dB, but the run reported {reported:.3f} dB")
+    return recovered.symbols, metrics

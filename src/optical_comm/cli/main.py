@@ -224,5 +224,70 @@ def visualize_error_correlation(
     typer.echo(run_error_correlation(dataset, power, split=split, out=out))
 
 
+Power = Annotated[float, typer.Option(help="launch power [dBm]")]
+
+
+@visualize.command("compensation")
+def visualize_compensation(
+    power: Power = 3.0,
+    run: Annotated[
+        list[str],
+        typer.Option(help="finished run: <entry> of common_comparison, or <track>/<entry>"),
+    ] = ["dbp_1step_filtered", "dbp_ideal", "bilstm", "masked_transformer"],  # noqa: B006
+    device: str = "auto",
+    out: Out = None,
+) -> None:
+    """Distortion that remains after DBP and learned equalizers, against DSP only."""
+    from optical_comm.visualization.runs import run_compensation
+
+    typer.echo(run_compensation(run, power, device=device, out=out))
+
+
+@visualize.command("power-map")
+def visualize_power_map(
+    channel: Channel = COMMON,
+    power: Power = 3.0,
+    spans: int = 2,
+    shown: Annotated[int, typer.Option(help="symbols on the time axis")] = 40,
+    symbols: int = 4096,
+    device: str = "auto",
+    out: Out = None,
+) -> None:
+    """Power over time and distance inside the first spans."""
+    from optical_comm.visualization.runs import run_power_map
+
+    typer.echo(
+        run_power_map(
+            channel, power, spans=spans, shown_symbols=shown, n_symbols=symbols,
+            device=device, out=out,
+        )
+    )  # fmt: skip
+
+
+@visualize.command("spectrum")
+def visualize_spectrum(
+    channel: Channel = COMMON,
+    power: Power = 6.0,
+    frames: int = 2,
+    symbols: int = 8192,
+    device: str = "auto",
+    out: Out = None,
+) -> None:
+    """Spectrum along the link, with and without ASE."""
+    from optical_comm.visualization.runs import run_spectrum
+
+    typer.echo(
+        run_spectrum(channel, power, frames=frames, n_symbols=symbols, device=device, out=out)
+    )
+
+
+@visualize.command("receiver")
+def visualize_receiver(dataset: Dataset = COMMON, power: Power = 3.0, out: Out = None) -> None:
+    """Constellation and waveform after every stage of the common DSP."""
+    from optical_comm.visualization.runs import run_receiver
+
+    typer.echo(run_receiver(dataset, power, out=out))
+
+
 if __name__ == "__main__":
     app()
