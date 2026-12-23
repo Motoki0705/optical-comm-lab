@@ -14,7 +14,35 @@ from matplotlib.text import Text
 from optical_comm.forward import data, runner, summary, train
 from optical_comm.forward import generalization as gen
 from optical_comm.forward.evaluate import GUARD_SYMBOLS, fixed_dbp
-from optical_comm.forward.generalization_summary import collect
+from optical_comm.forward.generalization_summary import _figure, collect
+
+
+def test_power_scale_preserves_small_signed_differences():
+    rows = [
+        dict(
+            method=method,
+            n_spans=20,
+            power_dbm=0,
+            training_power=True,
+            dbp_delta_snr_db=-0.005,
+            cdc_delta_snr_db=0.005,
+        )
+        for method in ("ssfm8", "param_seq2seq")
+    ]
+    fig = _figure(rows, distance=False)
+    for ax in fig.axes:
+        assert ax.get_yscale() == "symlog"
+        assert ax.yaxis.get_transform().linthresh == 0.01
+        assert {-0.01, 0, 0.01} <= set(ax.get_yticks())
+
+
+@pytest.mark.parametrize("error", [0.0, 0.01])
+def test_distance_scale_keeps_zero_visible(error):
+    rows = [dict(method="ssfm8", n_spans=30, span=1, nmse=error, nmse_without_ase=0.02)]
+    ax = _figure(rows, distance=True).axes[0]
+    assert ax.get_yscale() == ("symlog" if error == 0 else "log")
+    if error == 0:
+        assert ax.yaxis.get_transform().linthresh == 0.02
 
 
 def test_preregistered_conditions():
@@ -294,6 +322,8 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny, common):
     assert len((out / "spans.csv").read_text().splitlines()) == 1 + 3 * (20 + 20 + 30)
     for name in ("power", "distance"):
         assert (out / f"{name}.png").read_bytes().startswith(b"\x89PNG")
+        svg = (out / f"{name}.svg").read_text()
+        assert "<svg " in svg and "<dc:date>" not in svg
 
     # A crash before atomic publication can leave a directory, but no final JSON.
     path.unlink()

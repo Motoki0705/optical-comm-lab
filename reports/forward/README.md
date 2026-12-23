@@ -219,9 +219,9 @@ lead memory --gib 4 -- "$py" -m optical_comm.forward.generalization generate --d
 lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --device cuda
 ```
 
-[CPU 集計と図の再生成](generalization/README.md)は、作業ツリーのルートで環境を設定し、`CUDA_VISIBLE_DEVICES="" "$py" -m optical_comm.forward.generalization summarize --out "$out"` で新しい一時ディレクトリに出す。
+[CPU 集計と図の再生成](generalization/README.md)は、作業ツリーのルートで環境を設定し、`CUDA_VISIBLE_DEVICES="" "$py" -m optical_comm.forward.generalization summarize --out "$out"` で CSV・SVG・PNG を新しい一時ディレクトリに出す。
 
-**汎化の照合結果（`5efae81`）**　集計器の重み・検証値・実行版・受信基準・誤差エネルギーの検査を通過した。条件別 176 行（完了 174、対象外 2）とスパン別 3,400 行を実行記録と照合した。§7 の順位・内挿と外挿の比較・段ごとの増加は丸め前の値で確認した。別の一時ディレクトリで CSV と図を再生成し、一致を確認した。CPU テストは 806 件合格、GPU 対象 5 件は選択外。
+**汎化の照合結果（`5efae81`）**　集計器の重み・検証値・実行版・受信基準・誤差エネルギーの検査を通過した。条件別 176 行（完了 174、対象外 2）とスパン別 3,400 行を実行記録と照合した。§7 の順位・内挿と外挿の比較・段ごとの増加は丸め前の値で確認した。CPU テストは 806 件合格、GPU 対象 5 件は選択外。
 
 <a id="github"></a>
 ## 10. GitHub への統合

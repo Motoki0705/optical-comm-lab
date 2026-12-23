@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -107,6 +108,11 @@ def _figure(rows: list[Record], *, distance: bool) -> Figure:
             axes[0, 0].set_yscale("symlog", linthresh=threshold)
         else:
             axes[0, 0].set_yscale("log")
+    else:
+        # Keep sub-dB differences visible on the shared, signed power scale.
+        axes[0, 0].set_yscale("symlog", linthresh=0.01)
+        ticks = [-10, -1, -0.1, -0.01, 0, 0.01, 0.1, 1, 10]
+        axes[0, 0].set_yticks(ticks, [f"{t:g}" for t in ticks])
     for ax, (method, points) in zip(axes.flat, groups.items(), strict=False):
         title = f"{summary.LETTERS[method]} {summary.METHOD_NAMES[method]}"
         ax.set_title(title + ("（非対比較）" if method == "cgan" else ""), fontsize=11)
@@ -143,11 +149,19 @@ def summarize(methods: Sequence[str], out: Path) -> None:
                 writer = csv.DictWriter(stream, fields, lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(records)
-        with rc_context({"font.family": summary._font()}):
-            _figure(rows, distance=False).savefig(stage / "power.png", dpi=160)
-            if spans:
-                _figure(spans, distance=True).savefig(stage / "distance.png", dpi=160)
+        with rc_context({"font.family": summary._font(), "svg.hashsalt": "f19"}):
+            for name, records in (("power", rows), ("distance", spans)):
+                if not records:
+                    continue
+                fig = _figure(records, distance=name == "distance")
+                svg = stage / f"{name}.svg"
+                fig.savefig(svg, metadata={"Date": None})
+                svg.write_text(
+                    re.sub(r"[ \t]+\n", "\n", svg.read_text(encoding="utf-8")), encoding="utf-8"
+                )
+                fig.savefig(stage / f"{name}.png", dpi=160)
         for path in stage.iterdir():
             path.replace(out / path.name)
         if not spans:
-            (out / "distance.png").unlink(missing_ok=True)
+            for ext in ("png", "svg"):
+                (out / f"distance.{ext}").unlink(missing_ok=True)

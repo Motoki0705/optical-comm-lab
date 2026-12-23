@@ -12,7 +12,7 @@
 
 ![20 スパンの送信電力と符号付き SNR 差。固定 DBP と CDC の比較](power.svg)
 
-横軸は両偏波合計の送信電力（dBm）。■ は学習電力、● は未学習電力。物理基準も同じ記号で示す。縦軸は方式 − 精密 SSFM の SNR 差（dB）。青の実線は固定 DBP、橙の破線は分散補償（CDC）のみ。ゼロに近いほど SNR が基準に近い。線形目盛ではゼロ付近で線が重なるため、掲載図は全パネル共通で ±0.01 dB 以内を線形、外側を対数にした。
+横軸は両偏波合計の送信電力（dBm）。■ は学習電力、● は未学習電力。物理基準も同じ記号で示す。縦軸は方式 − 精密 SSFM の SNR 差（dB）。青の実線は固定 DBP、橙の破線は分散補償（CDC）のみ。ゼロに近いほど SNR が基準に近い。全パネルで縦軸を共有する。ゼロ付近の差を読み取れるよう、−0.01〜+0.01 dB は線形、その外側は符号を保った対数目盛（`symlog`）とした。
 
 ### Q の下限と主指標
 
@@ -70,7 +70,9 @@
 
 ## 再生成と比較
 
-リポジトリ直下で実行する。保存済みの汎化記録、共通の重みと学習記録、日本語フォントが必要。`metrics_path` が各点の元記録を指す。`summarize` は CSV と PNG を生成する。掲載用 SVG は同じ作図関数で生成し、日時を除いて ID を固定する。電力図だけ縦軸の目盛を変更する。数値と点の順序は変えない。
+リポジトリ直下で実行する。保存済みの汎化記録、共通の重みと学習記録、日本語フォントが必要。各点の元記録は `metrics_path` で確認できる。
+
+`summarize` は CSV と、同じ軸設定の SVG・PNG を一度に生成する。SVG は作成日時を除き、描画用 ID の生成に固定値を使い、行末の空白を取り除く。以下では収録した CSV と SVG をバイト単位で比較する。図の比較には同じ Matplotlib とフォントを使う。
 
 ```bash
 (
@@ -81,26 +83,6 @@ export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src"
 export NLC_OUTPUTS_ROOT="$M/outputs" NLC_DATASET_ROOT="$M/datasets"
 py="$M/.venv-nlc/bin/python"
 "$py" -m optical_comm.forward.generalization summarize --out "$out"
-"$py" - "$out" <<'PY'
-import re, sys
-from pathlib import Path
-from matplotlib import rc_context
-from optical_comm.forward import generalization as gen, generalization_summary as plots
-
-out = Path(sys.argv[1])
-rows, spans = plots.collect(gen.METHODS)
-with rc_context({"font.family": plots.summary._font(), "svg.hashsalt": "f19"}):
-    for name, records in (("power", rows), ("distance", spans)):
-        fig = plots._figure(records, distance=name == "distance")
-        if name == "power":
-            ax = fig.axes[0]
-            ax.set_yscale("symlog", linthresh=0.01)
-            ticks = [-10, -1, -0.1, -0.01, 0, 0.01, 0.1, 1, 10]
-            ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
-        path = out / (name + ".svg")
-        fig.savefig(path, metadata={"Date": None})
-        path.write_text(re.sub(r"[ \t]+\n", "\n", path.read_text()))
-PY
 for name in summary.csv spans.csv power.svg distance.svg; do
     cmp "reports/forward/generalization/$name" "$out/$name"
 done
