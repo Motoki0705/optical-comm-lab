@@ -129,6 +129,10 @@ class Equalizer(nn.Module):
 
 3系統は名前空間で分ける: `paper_reproduction`（原論文条件）、`common_comparison`（共通伝送路・同一データ）、`ablation`（要素別検証・派生実験）。原論文の報告値は `docs/papers/reported_values.csv` に別保存し、実測値と同じ列に混ぜない。
 
+## 7. 伝送路の可視化（`optical_comm.visualization`）
+
+`nlc visualize <図の種類>` が、伝送中の信号の変化と共通 DSP 後の残留歪みを図にし、`outputs/visualization/` に図・数値・条件を保存する。探索専用で、固定データは train/val だけを読み、シミュレーションは固定データと別の seed を使う。図の一覧と使い方は [パッケージの README](../../src/optical_comm/visualization/README.md) を参照。
+
 ## 所有範囲
 
 | パス | 所有者 |

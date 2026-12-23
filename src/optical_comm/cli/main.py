@@ -7,6 +7,7 @@ Examples::
     nlc sweep configs/experiment/common_comparison/models.yaml
     nlc progress
     nlc compare --out reports/nlc-rebuild-20261219/tables/comparison.csv
+    nlc visualize causes --power 0 --power 6
 """
 
 from __future__ import annotations
@@ -151,6 +152,76 @@ def report(
     typer.echo(json.dumps({k: summary[k] for k in ("n_expected", "status_counts")}, indent=1))
     for name, reason in summary.get("skipped", {}).items():
         typer.echo(f"skipped {name}: {reason}")
+
+
+visualize = typer.Typer(no_args_is_help=True, help="Draw the link and its residual distortion.")
+app.add_typer(visualize, name="visualize")
+
+COMMON = "sc_dp16qam_32gbd_20x80km"
+Channel = Annotated[str, typer.Option(help="single-carrier configs/channel/<name>.yaml")]
+Dataset = Annotated[str, typer.Option(help="configs/dataset/<name>.yaml, already generated")]
+Split = Annotated[str, typer.Option(help="train or val (test is kept for final reports)")]
+Out = Annotated[Path | None, typer.Option(help="directory instead of outputs/visualization/...")]
+
+
+@visualize.command("distance")
+def visualize_distance(
+    channel: Channel = COMMON,
+    power: Annotated[list[float], typer.Option(help="launch power [dBm]")] = [0.0, 3.0, 6.0],  # noqa: B006
+    frames: int = 2,
+    symbols: int = 16384,
+    device: str = "auto",
+    out: Out = None,
+) -> None:
+    """Constellation and SNR after every span."""
+    from optical_comm.visualization.runs import run_distance
+
+    typer.echo(
+        run_distance(channel, power, frames=frames, n_symbols=symbols, device=device, out=out)
+    )
+
+
+@visualize.command("causes")
+def visualize_causes(
+    channel: Channel = COMMON,
+    power: Annotated[list[float], typer.Option(help="launch power [dBm]")] = [  # noqa: B006
+        float(p) for p in range(-3, 8)
+    ],
+    frames: int = 4,
+    symbols: int = 16384,
+    device: str = "auto",
+    out: Out = None,
+) -> None:
+    """SNR with ASE only, Kerr only and both."""
+    from optical_comm.visualization.runs import run_causes
+
+    typer.echo(run_causes(channel, power, frames=frames, n_symbols=symbols, device=device, out=out))
+
+
+@visualize.command("error-vectors")
+def visualize_error_vectors(
+    dataset: Dataset = COMMON,
+    power: Annotated[list[float], typer.Option(help="launch power [dBm]")] = [0.0, 3.0, 6.0],  # noqa: B006
+    split: Split = "val",
+    out: Out = None,
+) -> None:
+    """Error ellipse of every constellation point, amplitude and phase spread."""
+    from optical_comm.visualization.runs import run_error_vectors
+
+    typer.echo(run_error_vectors(dataset, power, split=split, out=out))
+
+
+@visualize.command("error-correlation")
+def visualize_error_correlation(
+    dataset: Dataset = COMMON,
+    power: Annotated[list[float], typer.Option(help="launch power [dBm]")] = [0.0, 3.0, 6.0],  # noqa: B006
+    split: Split = "val",
+    out: Out = None,
+) -> None:
+    """Correlation of the error along time and between polarizations."""
+    from optical_comm.visualization.runs import run_error_correlation
+
+    typer.echo(run_error_correlation(dataset, power, split=split, out=out))
 
 
 if __name__ == "__main__":
