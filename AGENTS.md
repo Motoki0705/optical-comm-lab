@@ -1,6 +1,9 @@
 # 共通の作業手順
 
-担当・委任・検証・報告・引き継ぎは、Claude と Codex 共通の `lead-session` に従う。作業を引き受ける前に `lead guide` と `lead list` で手順と既存担当を確認する。オーケストレーターはユーザーの依頼範囲で担当間を調整する。
+- 作業は自分で行う。サブエージェントは、独立した作業を並行できるときか、大量の読み取りを任せたいときだけ使う。
+- コードの変更は専用の worktree で行い、関係するテストを通してから PR を出す。
+- レビューは、データの削除、本番環境、公表する数値の計算に関わる変更だけ、マージ前に、実装に関わっていないサブエージェントが差分を1回読む。指摘は直すか、直さない理由を PR に書く。再レビューは人間が指示したときだけ行う。
+- PR の HEAD で CI（`tests`）が成功し、衝突も未対応の指摘もなければ `gh pr merge <PR> --merge --match-head-commit <SHA>` で取り込む。
 
 # Research repository rules
 
@@ -12,7 +15,7 @@ This repository studies software equalization of nonlinear (Kerr) impairments in
 
 Keep `/home/kamimura/projects/optical-comm-lab` on `main`. Never switch branches, develop features or commit feature work there. Update `main` only by merging verified branches.
 
-Leads and workers develop only in `<main checkout>/.worktrees/<name>/`. From the main checkout, create a dedicated branch and worktree with `git worktree add -b <branch> .worktrees/<name> main`. Each lead starts their own Claude or Codex session in that worktree because `lead start` and `lead adopt` attach the terminal pane only when its working directory matches the registered worktree (starting in the main checkout causes `project_mismatch`). Register that worktree as the lead's working location. After merging the branch, run `git worktree remove .worktrees/<name>` from the main checkout.
+Develop only in `<main checkout>/.worktrees/<name>/`. From the main checkout, create a dedicated branch and worktree with `git worktree add -b <branch> .worktrees/<name> main`. After merging the branch, run `git worktree remove .worktrees/<name>` from the main checkout.
 
 Run experiments that produce results from the main checkout on `main`. Keep all results, run logs and queue records under its `outputs/` on D: with an [hourly mirror to E:](.agents/ops/storage_mirror/README.md). Store standalone logs and queue records directly in `outputs/logs/` (e.g. `<job>.log` and `<job>.json`). The mirror expects a run status in per-job subdirectories. Use the system temporary directory for scratch files and delete them after use. Do not recreate the old scratch directory in the repository.
 
