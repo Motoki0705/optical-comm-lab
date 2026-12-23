@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from optical_comm.simulation.transmitter.modulation import constellation
+
 
 def error_components(rx: np.ndarray, tx: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Radial and tangential error of every symbol."""
@@ -83,3 +85,18 @@ def relative_errors(rx: np.ndarray, tx: np.ndarray) -> tuple[np.ndarray, np.ndar
     """Amplitude error and phase error [rad, small-angle] relative to ``|tx|``."""
     radial, tangential = error_components(rx, tx)
     return radial / np.abs(tx), tangential / np.abs(tx)
+
+
+def exceedance(values: np.ndarray, levels: np.ndarray) -> np.ndarray:
+    """Fraction of ``values`` above each level."""
+    ordered = np.sort(values, axis=None)
+    return 1 - np.searchsorted(ordered, levels, side="right") / ordered.size
+
+
+def boundary_distance(error: np.ndarray, order: int) -> np.ndarray:
+    """``|I|`` and ``|Q|`` error in units of the distance to the decision boundary.
+
+    1 is the boundary next to the sent point, 2 the neighbouring point.
+    """
+    levels = np.unique(np.round(constellation(order).real, 9))
+    return np.abs(np.stack([error.real, error.imag])) / (np.diff(levels).min() / 2)

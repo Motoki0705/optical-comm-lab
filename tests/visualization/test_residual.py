@@ -64,3 +64,20 @@ def test_correlation_lag_sign_and_input_checks():
         residual.correlation(a, a[:, :10], 5)
     with pytest.raises(ValueError):
         residual.correlation(a, a, 5000)
+
+
+def test_exceedance_counts_values_above_each_level():
+    values = np.array([[0.5, 1.0], [1.5, 2.5]])
+    assert residual.exceedance(values, np.array([0.0, 1.0, 2.0, 3.0])).tolist() == [
+        1.0,
+        0.5,
+        0.25,
+        0.0,
+    ]
+
+
+def test_boundary_distance_is_one_at_the_boundary_and_two_at_the_neighbour():
+    levels = np.unique(constellation(16).real)
+    step = levels[1] - levels[0]
+    error = np.array([step / 2 - 1j * step, 0.25j * step])
+    assert np.allclose(residual.boundary_distance(error, 16), [[1.0, 0.0], [2.0, 0.5]])

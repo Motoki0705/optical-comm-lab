@@ -1,12 +1,14 @@
-"""The four figures, drawn from the arrays computed in ``link`` and ``residual``.
+"""The figures, drawn from the arrays computed in ``link``, ``signal`` and ``residual``.
 
-Launch power is ordered, so it is one blue ramp (light = low); causes and error
-directions are categories with one fixed colour each.
+Launch power and distance are ordered, so each is one blue ramp (light = low or
+near); causes and error directions are categories with one fixed colour each, and
+compensation methods keep their colours of the reports.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -15,10 +17,11 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse
 from matplotlib.ticker import StrMethodFormatter
 
-from optical_comm.reporting.styles import GREY, GRID, OKABE_ITO, TEXT
+from optical_comm.reporting.styles import GREY, GRID, OKABE_ITO, TEXT, Style
 from optical_comm.simulation.transmitter.modulation import constellation
 from optical_comm.visualization.link import CauseErrors
 from optical_comm.visualization.residual import PointErrors, RingErrors
+from optical_comm.visualization.signal import STAGES, FibrePower, Spectra
 
 RAMP = LinearSegmentedColormap.from_list("power", ["#6aabf1", "#257de0", "#0e3d7e"])
 DENSITY = LinearSegmentedColormap.from_list("density", ["#ffffff", "#84b9f3", "#1b64be", "#0b2c5c"])
@@ -58,6 +61,24 @@ def _iq_axis(ax: Any, limit: float) -> None:
         side.set_color(GRID)
 
 
+def _density(ax: Any, symbols: np.ndarray, limit: float) -> None:
+    """Square root of the point density in the I/Q plane."""
+    points = symbols.ravel()
+    density, *_ = np.histogram2d(points.real, points.imag, bins=120, range=[[-limit, limit]] * 2)
+    ax.imshow(
+        np.sqrt(density.T),
+        origin="lower",
+        extent=(-limit, limit, -limit, limit),
+        cmap=DENSITY,
+        interpolation="bilinear",
+    )
+    _iq_axis(ax, limit)
+
+
+def _iq_limit(order: int) -> float:
+    return 1.75 * float(np.abs(constellation(order).real).max())
+
+
 def distance_figure(
     span_km: float,
     snr_db: Mapping[float, np.ndarray],
@@ -70,23 +91,11 @@ def distance_figure(
     rows, cols = len(powers), len(shown)
     fig = Figure(figsize=(2.05 * cols + 5.2, max(2.2 * rows, 4.2) + 0.5), layout="constrained")
     grid = fig.add_gridspec(rows, cols + 1, width_ratios=[1] * cols + [2.3])
-    ideal = constellation(order)
-    limit = 1.75 * float(np.abs(ideal.real).max())
+    limit = _iq_limit(order)
     for r, power in enumerate(powers):
         for c, k in enumerate(shown):
             ax = fig.add_subplot(grid[r, c])
-            points = symbols[power][k].ravel()
-            density, *_ = np.histogram2d(
-                points.real, points.imag, bins=120, range=[[-limit, limit]] * 2
-            )
-            ax.imshow(
-                np.sqrt(density.T),
-                origin="lower",
-                extent=(-limit, limit, -limit, limit),
-                cmap=DENSITY,
-                interpolation="bilinear",
-            )
-            _iq_axis(ax, limit)
+            _density(ax, symbols[power][k], limit)
             head = f"{k * span_km:g} km\n" if r == 0 else ""
             ax.set_title(f"{head}SNR {snr_db[power][k - 1]:.1f} dB", fontsize=9.5, color=TEXT)
             if c == 0:
@@ -247,6 +256,265 @@ def error_correlation_figure(
     axes[2].legend(title="送信電力", frameon=False, fontsize=9.5)
     fig.suptitle(
         "誤差は何シンボル先まで似ているか（灰色は無相関なら 95% が入る範囲）",
+        fontsize=13,
+        color=TEXT,
+    )
+    return fig
+
+
+@dataclass(frozen=True)
+class MethodView:
+    """What the compensation figure shows of one method."""
+
+    label: str
+    style: Style
+    symbols: np.ndarray
+    snr_db: float
+    q_db: float
+    q_is_lower_bound: bool  # no bit error was counted
+    exceedance: np.ndarray  # over the levels passed to the figure
+    share: Mapping[str, float]  # error direction -> energy relative to DSP only
+    covariance: np.ndarray  # phase error at lag 1, 2, ..., DSP-only variance = 1
+
+    @property
+    def q_text(self) -> str:
+        return f"Q {'≥ ' if self.q_is_lower_bound else ''}{self.q_db:.1f} dB"
+
+
+def compensation_figure(
+    views: Sequence[MethodView], levels: np.ndarray, power: float, order: int
+) -> Figure:
+    """Output constellations, error tails, error energy by direction and error memory."""
+    cols = len(views)
+    fig = Figure(figsize=(max(2.75 * cols, 11), 8.4), layout="constrained")
+    halves: Any = fig.subfigures(2, 1, height_ratios=[1, 1.35])
+    top, bottom = halves
+    limit = 0.8 * _iq_limit(order)
+    for ax, view in zip(np.atleast_1d(top.subplots(1, cols)), views, strict=True):
+        _density(ax, view.symbols, limit)
+        ax.set_title(
+            f"{view.label}\n{view.q_text} / SNR {view.snr_db:.1f} dB",
+            fontsize=10,
+            color=TEXT,
+        )
+    tail, split, memory = bottom.subplots(1, 3, width_ratios=[1.25, 1, 1.1])
+    for ax in (tail, split, memory):
+        _style(ax)
+    lags = np.arange(1, views[0].covariance.size + 1)
+    for view in views:
+        look = {"color": view.style.color, "linestyle": view.style.linestyle, "linewidth": 2}
+        shown = np.where(view.exceedance > 0, view.exceedance, np.nan)
+        tail.plot(levels, shown, label=view.label, **look)
+        memory.plot(lags, view.covariance, **look)
+    tail.axvline(1, color=GREY, linewidth=1.2, linestyle="--")
+    tail.annotate(
+        "判定の境界",
+        (1, 1),
+        xycoords=("data", "axes fraction"),
+        xytext=(4, -4),
+        textcoords="offset points",
+        va="top",
+        fontsize=9,
+        color=TEXT,
+    )
+    tail.set(yscale="log", xlim=(0, levels[-1]), ylim=(1e-6, 1.5))
+    tail.set_xlabel("正しい点からのずれ（1 = 判定の境界、2 = 隣の点）", color=TEXT)
+    tail.set_ylabel("これより大きくずれた割合", color=TEXT)
+    tail.set_title("大きなずれがどれだけ残るか", fontsize=11, color=TEXT)
+    tail.legend(frameon=False, fontsize=9, loc="upper right")
+
+    rows = np.arange(cols)
+    start = np.zeros(cols)
+    for direction, (color, label) in DIRECTION_STYLE.items():
+        width = np.array([100 * v.share[direction] for v in views])
+        split.barh(rows, width, 0.6, left=start, color=color, edgecolor="white", label=label)
+        start += width
+    # A small error energy alone misleads: outputs pulled onto wrong points have one too.
+    for row, total, view in zip(rows, start, views, strict=True):
+        split.annotate(
+            f"{total:.0f}%（{view.q_text}）",
+            (total, row),
+            xytext=(4, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=9.5,
+            color=TEXT,
+        )
+    split.set_yticks(rows, [v.label.replace(", ", "\n") for v in views])
+    split.invert_yaxis()
+    split.grid(False, axis="y")
+    split.set_xlim(0, 1.5 * start.max())
+    split.set_xticks(range(0, 101, 20))
+    split.set_xlabel("DSP only の誤差電力に対する割合 [%]", color=TEXT)
+    split.set_title("残った誤差電力", fontsize=11, color=TEXT)
+    split.legend(frameon=False, fontsize=9, loc="lower right")
+
+    memory.set_xscale("log")
+    memory.xaxis.set_major_formatter(StrMethodFormatter("{x:g}"))
+    memory.set_xlim(1, lags[-1])
+    memory.axhline(0, color=GREY, linewidth=0.8)
+    memory.set_xlabel("ずれ [シンボル]", color=TEXT)
+    memory.set_ylabel("位相誤差の共分散（DSP only の分散 = 1）", color=TEXT)
+    memory.set_title("前後と似た位相誤差が残る長さ", fontsize=11, color=TEXT)
+    fig.suptitle(f"補償の前後で残る歪み（{_power(power)}、validation）", fontsize=13, color=TEXT)
+    return fig
+
+
+def fibre_power_figure(data: FibrePower, power: float) -> Figure:
+    """Instantaneous power over time and distance, with the mean and high power beside it."""
+    km = data.distance_m / 1e3
+    middle = (km[1:] + km[:-1]) / 2
+    rows = np.concatenate(([km[0]], middle, [km[-1]]))
+    half = (data.time_symbols[1] - data.time_symbols[0]) / 2
+    columns = np.append(data.time_symbols - half, data.time_symbols[-1] + half)
+    fig = Figure(figsize=(12.5, 6.4), layout="constrained")
+    left, right = fig.subplots(1, 2, sharey=True, width_ratios=[2.7, 1])
+    relative = data.power_w / data.mean_w[:, None]
+    mesh = left.pcolormesh(
+        columns, rows, relative, cmap=DENSITY, vmin=0, vmax=np.quantile(relative, 0.995)
+    )
+    mesh.set_rasterized(True)
+    left.set_xlabel("時間 [シンボル]", color=TEXT)
+    left.set_ylabel("距離 [km]（上が送信側）", color=TEXT)
+    left.set_title("瞬時電力（その距離の平均電力 = 1）", fontsize=11, color=TEXT)
+    left.tick_params(colors=TEXT, labelsize=9)
+    bar = fig.colorbar(mesh, ax=left, pad=0.01, extend="max")
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(colors=TEXT, labelsize=9)
+    _style(right)
+    right.plot(1e3 * data.high_w, km, color="#6aabf1", linewidth=2, label="上位 1% の境目")
+    right.plot(1e3 * data.mean_w, km, color="#0e3d7e", linewidth=2, label="平均")
+    right.set_xlim(left=0)
+    right.set_xlabel("電力 [mW]（両偏波の合計）", color=TEXT)
+    right.set_title("Kerr 効果の強さを決める電力", fontsize=11, color=TEXT)
+    right.legend(frameon=False, fontsize=9.5, loc="lower right")
+    left.set_ylim(km[-1], 0)
+    fig.suptitle(
+        f"ファイバの中で波形が崩れる様子（送信電力 {_power(power)}）", fontsize=13, color=TEXT
+    )
+    return fig
+
+
+def spectrum_figure(
+    spectra: Mapping[str, Spectra],
+    shown: Sequence[int],
+    span_km: float,
+    half_band_hz: float,
+    ase_psd: float,
+    power: float,
+) -> Figure:
+    """Spectra along the link with and without ASE, and the power outside the signal band.
+
+    ``ase_psd`` is the density one amplifier adds, summed over polarizations [W/Hz].
+    """
+
+    def dbm(watt: Any) -> np.ndarray:
+        return 10 * np.log10(np.maximum(1e3 * np.asarray(watt), 1e-30))
+
+    fig = Figure(figsize=(15, 5), layout="constrained")
+    both, kerr, outside = fig.subplots(1, 3, width_ratios=[1, 1, 0.95])
+    kerr.sharey(both)
+    names = {"both": "ASE と Kerr の両方", "kerr": "Kerr のみ（ASE なし）"}
+    colors = _power_colors(shown)
+    last = max(shown)
+    for ax, (cause, name) in zip((both, kerr), names.items(), strict=True):
+        _style(ax)
+        data = spectra[cause]
+        for k, color in reversed(list(zip(shown, colors, strict=True))):
+            label = f"{k * span_km:g} km" if k else "送信直後"
+            ax.plot(
+                data.frequency_hz / 1e9, dbm(1e9 * data.psd[k]), color=color, lw=1.5, label=label
+            )
+        ax.set_xlabel("中心からの周波数 [GHz]", color=TEXT)
+        ax.set_title(name, fontsize=11, color=TEXT)
+    peak = float(dbm(1e9 * spectra["both"].psd[0]).max())
+    floor = float(dbm(1e9 * ase_psd))
+    both.set_ylim(min(floor, peak - 50) - 5, peak + 4)
+    level = float(dbm(1e9 * ase_psd * last))
+    both.axhline(level, color=TEXT, linewidth=1.2, linestyle="--")
+    both.annotate(
+        "ASE の理論値",
+        (0, level),
+        xycoords=("axes fraction", "data"),
+        xytext=(4, 7),
+        textcoords="offset points",
+        fontsize=8.5,
+        color=TEXT,
+    )
+    both.set_ylabel("電力スペクトル密度 [dBm/GHz]（両偏波の合計）", color=TEXT)
+    both.legend(frameon=False, fontsize=8.5, loc="upper right")  # far to near, as the curves lie
+
+    _style(outside)
+    edges = spectra["both"].frequency_hz
+    width = float((np.abs(edges) > half_band_hz).sum() * (edges[1] - edges[0]))
+    spans = np.array([k for k in spectra["both"].psd if k])
+    lines = {
+        "both": [spectra["both"].power_outside(half_band_hz)[k] for k in spans],
+        "ase": ase_psd * width * spans,
+        "kerr": [spectra["kerr"].power_outside(half_band_hz)[k] for k in spans],
+    }
+    for cause, values in lines.items():
+        color, label = CAUSE_STYLE[cause]
+        theory = cause == "ase"
+        outside.plot(
+            span_km * spans,
+            dbm(values),
+            color=color,
+            linewidth=2,
+            linestyle="--" if theory else "-",
+            label=f"{label}の理論値" if theory else label,
+        )
+    outside.set_xlim(0, span_km * spans[-1])
+    outside.set_xlabel("距離 [km]", color=TEXT)
+    outside.set_ylabel(f"電力 [dBm]（中心から {half_band_hz / 1e9:.1f} GHz より外）", color=TEXT)
+    outside.set_title("信号の帯域の外に出た電力", fontsize=11, color=TEXT)
+    outside.legend(frameon=False, fontsize=9.5)
+    fig.suptitle(
+        f"距離とともにスペクトルが広がる様子（送信電力 {_power(power)}）", fontsize=13, color=TEXT
+    )
+    return fig
+
+
+STAGE_LABELS = {
+    "frontend": "1. 受信した波形",
+    "cdc": "2. 分散補償の後",
+    "matched": "3. 整合フィルタの後",
+    "output": "4. 位相と振幅をそろえた後",
+}
+
+
+def receiver_figure(
+    symbols: Mapping[str, np.ndarray],
+    snr_db: Mapping[str, float],
+    time_symbols: np.ndarray,
+    envelope: Mapping[str, np.ndarray],
+    sent: np.ndarray,
+    power: float,
+    order: int,
+) -> Figure:
+    """Constellation at the symbol times and the waveform amplitude after every DSP stage."""
+    fig = Figure(figsize=(14, 6.9), layout="constrained")
+    axes = fig.subplots(2, len(STAGES), height_ratios=[1.6, 1])
+    limit = _iq_limit(order)
+    for c, stage in enumerate(STAGES):
+        _density(axes[0][c], symbols[stage], limit)
+        axes[0][c].set_title(
+            f"{STAGE_LABELS[stage]}\nSNR {snr_db[stage]:.1f} dB",
+            fontsize=10.5,
+            color=TEXT,
+        )
+        ax = axes[1][c]
+        _style(ax)
+        ax.plot(time_symbols, envelope[stage], color="#257de0", linewidth=1.8, label="波形の振幅")
+        ax.plot(np.arange(sent.size), sent, "o", color=TEXT, markersize=4.5, label="送信シンボル")
+        ax.set(xlim=(-0.5, sent.size - 0.5), ylim=(0, 2.6))
+        ax.set_xlabel("時間 [シンボル]", color=TEXT)
+    axes[1][0].set_ylabel("振幅（X 偏波、平均電力 = 1）", color=TEXT)
+    handles, labels = axes[1][0].get_legend_handles_labels()
+    axes[1][0].legend(handles, labels, frameon=False, fontsize=9, ncols=2, loc="upper center")
+    fig.suptitle(
+        f"受信処理の各段で信号が戻る様子（{_power(power)}、validation の1フレーム、"
+        "SNR は位相と大きさの差を除いて計算）",
         fontsize=13,
         color=TEXT,
     )
