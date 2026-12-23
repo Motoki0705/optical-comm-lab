@@ -1,18 +1,76 @@
-# 未学習の電力と距離への汎化
+# 未学習の電力と距離での独立評価
 
-**実行待ち**。以下は[事前規約 §2](../../../docs/forward/README.md)と[評価手順](../../../src/optical_comm/forward/generalization.py)に基づく掲載予定。共通条件の [best の一覧](../../../configs/forward/generalization_checkpoints.yaml)で重みのハッシュを確かめ、validation の再計算値を学習記録と照合する。追加学習も重みの選び直しも行わない。
+**+6 から +7.5 dBm に上げると、学習型 17 方式の全てで固定 DBP 後の |ΔSNR| が増えた。** 低電力側では SENO の悪化が大きい。+3 dBm で距離を延ばすと、連結した全方式で 20 段目以降も誤差が積み上がった。[総合報告 §7](../README.md#generalization)に固定 SSFM との比較を示す。
 
-## 電力別の図（power.png）
+## 何を固定し、何を変えたか
 
-20 スパンで −3、+1.5、+4.5、+7.5 dBm を評価する。同じ送信ビットと ASE で学習電力の 0、+3、+6 dBm も測る。横軸は両偏波合計の送信電力、縦軸は精密 SSFM からの SNR 差。固定 DBP と CDC を分ける。
+[共通伝送路](../../../configs/channel/sc_dp16qam_32gbd_20x80km.yaml)は 80 km × 20 スパン。[学習電力](../../../configs/forward/training/common.yaml)は 0・+3・+6 dBm だけだった。[事前規約 §2](../../../docs/forward/README.md)に従い、未学習電力を 20 スパンで、未学習距離を +3 dBm で評価した。学習 seed は 0。学習型は [共通の best](../../../configs/forward/generalization_checkpoints.yaml) のハッシュと validation の再計算値を照合した。追加学習や test による選び直しはしていない。
 
-## 距離別の図（distance.png）
+各条件とも汎化専用の 4 フレームを使った。`root_seed` は 20261222。学習電力の再測定も同じ標本を使う。送信ビットと増幅器雑音（ASE）の乱数を電力間で共有し、方式と精密 SSFM を対比較した。CGAN（W）だけは独立の潜在乱数で雑音込みの受信場を生成する非対比較（`unpaired`）。受信場 NMSE は参考値である。
 
-+3 dBm で 30 スパン（2,400 km）まで延長する。横軸はスパン数、縦軸は連結電界 NMSE。ASE の有無を分ける。距離入力を持たない全区間型 V・W は対象外とし、理由を残す。
+## 電力を変えたときの受信誤差
 
-## 記録が揃った後の集計
+![20 スパンの送信電力と符号付き SNR 差。固定 DBP と CDC の比較](power.svg)
 
-リポジトリ直下で実行する。`outputs/forward/generalization/<方式>/<条件>/metrics.json` と共通の重み・学習記録を使用する。初回は一時出力を点検し、掲載後に同じ版と環境で下の比較を行う。
+横軸は両偏波合計の送信電力（dBm）。■ は学習電力、● は未学習電力。物理基準も同じ記号で示す。縦軸は方式 − 精密 SSFM の SNR 差（dB）。青の実線は固定 DBP、橙の破線は分散補償（CDC）のみ。ゼロに近いほど SNR が基準に近い。線形目盛ではゼロ付近で線が重なるため、掲載図は全パネル共通で ±0.01 dB 以内を線形、外側を対数にした。
+
+### Q の下限と主指標
+
+[summary.csv](summary.csv) は符号付きの ΔQ と ΔSNR を別々に記録する。図は全電力で ΔSNR。集計器は主指標を自動選択しない。本文では追加雑音なしの固定 DBP を使い、0 dBm と、同じく ΔQ が測れた −3 dBm は |ΔQ| を読む。基準か方式のビット誤りがゼロなら Q は下限となる。ΔQ の点推定を空欄とし、|ΔSNR| を比較する。
+
+| スパン | dBm | 区分 | 固定 DBP の ΔQ（測定可 / Q 下限） | 主指標 | CSV 行 |
+|---:|---:|---|---:|---|---:|
+| 20 | −3 | 外挿 | 22 / 0 | ΔQ の絶対値 | 2–23 |
+| 20 | 0 | 学習電力 | 22 / 0 | ΔQ の絶対値 | 24–45 |
+| 20 | +1.5 | 内挿 | 0 / 22 | ΔSNR の絶対値 | 46–67 |
+| 20 | +3 | 学習電力 | 0 / 22 | ΔSNR の絶対値 | 68–89 |
+| 20 | +4.5 | 内挿 | 0 / 22 | ΔSNR の絶対値 | 90–111 |
+| 20 | +6 | 学習電力 | 0 / 22 | ΔSNR の絶対値 | 112–133 |
+| 20 | +7.5 | 外挿 | 0 / 22 | ΔSNR の絶対値 | 134–155 |
+| 30 | +3 | 距離外挿 | 0 / 20 | ΔSNR の絶対値 | 156–177 |
+
+件数は `dbp_delta_q_status` の `measured` / `zero_errors_lower_bound`。30 スパンの対象外 2 件はどちらにも数えない。`dbp_delta_q_low95_db` と `dbp_delta_q_high95_db` は符号付き差の 95% 区間で、定まらない端点は空欄。0 dBm の F・O・R は ΔQ が 0 でも区間は各 [−0.756, +0.756] dB。共通条件の 64 フレームでの順位をこの標本からは確定できない。補助の CDC では −3、0 dBm は全方式で ΔQ を測定でき、他の条件は線形（B）だけが下限だった。
+
+### 全方式の固定 DBP 後の差（dB）
+
+[英字と方式名](../README.md#results)は共通図と同じ。下表は `dbp_delta_q_db` と `dbp_delta_snr_db` を符号付きで示す。列見出しは電力（dBm）。数値欄の先頭 2 列は ΔQ、続く 8 列は ΔSNR。末列だけが 30 スパン。`training_power` は電力だけを示すため、距離は `n_spans` で区別する。
+
+| 図 | ΔQ −3 | ΔQ 0 | ΔSNR −3 | 0 | +1.5 | +3 | +4.5 | +6 | +7.5 | +3（30 段） |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | −0.317 | −2.3 | −0.331 | −2.1 | −4.39 | −7.7 | −11.6 | −15.8 | −20 | −8.01 |
+| C | −0.216 | −1.47 | −0.213 | −1.41 | −3.16 | −6.03 | −9.75 | −13.9 | −18.2 | −6.06 |
+| D | −0.0449 | −0.353 | −0.0411 | −0.306 | −0.807 | −1.98 | −4.21 | −7.52 | −11.5 | −2 |
+| E | 0 | −0.0552 | −0.00657 | −0.05 | −0.138 | −0.376 | −0.99 | −2.38 | −4.91 | −0.385 |
+| F | −0.0034 | 0 | −0.000882 | −0.00597 | −0.0161 | −0.0444 | −0.124 | −0.343 | −0.927 | −0.0472 |
+| G | −0.376 | −0.453 | −0.395 | −0.485 | −0.551 | −0.64 | −0.78 | −1.11 | −2.33 | −2.55 |
+| H | −10.4 | −10.7 | −10.7 | −11.1 | −11.3 | −11.4 | −11.4 | −11.5 | −12.1 | −12.3 |
+| I | −5.05 | −7.26 | −5.51 | −7.68 | −8.89 | −10.1 | −11.4 | −12.6 | −13.7 | −11.1 |
+| J | −23 | −1.08 | −16.9 | −1.07 | −1.32 | −1.83 | −2.7 | −4.52 | −8.44 | −2.9 |
+| K | −48.3 | −50.8 | −20.4 | −23.5 | −25 | −26.5 | −27.9 | −29.1 | −30 | −24.4 |
+| L | −18.4 | −22.4 | −16.6 | −20.3 | −22 | −23.6 | −25.3 | −26.7 | −27.9 | −22.7 |
+| M | −0.0186 | −0.262 | −0.0123 | −0.0788 | −0.195 | −0.425 | −0.808 | −1.68 | −4.76 | −0.532 |
+| N | −3.88 | −4.05 | −4.68 | −5.03 | −5.28 | −5.56 | −5.92 | −6.75 | −9.79 | −6.03 |
+| O | −0.0324 | 0 | −0.0199 | −0.0163 | −0.0262 | −0.0633 | −0.173 | −0.532 | −2.19 | −0.103 |
+| P | −1.99 | −2.94 | −2.24 | −3.15 | −3.82 | −4.72 | −5.93 | −7.43 | −9.26 | −5.7 |
+| Q | −0.1 | −0.324 | −0.0985 | −0.176 | −0.297 | −0.546 | −0.944 | −1.79 | −5.22 | −0.666 |
+| R | −0.0307 | 0 | −0.0139 | −0.0189 | −0.0303 | −0.0616 | −0.155 | −0.461 | −2.21 | −0.0858 |
+| S | −0.0236 | −0.19 | −0.0219 | −0.232 | −0.675 | −1.75 | −3.83 | −6.86 | −10.4 | −2.13 |
+| T | −0.455 | −1.49 | −0.442 | −1.43 | −2.9 | −5.43 | −8.97 | −13.1 | −17.6 | −5.82 |
+| U | −28.1 | −30.9 | −25.6 | −28.6 | −30.3 | −32.6 | −33.1 | −34.4 | −35.1 | −30.5 |
+| V | −0.806 | −2.13 | −0.838 | −2.02 | −4.86 | −6.17 | −10.2 | −13.7 | −21.3 | — |
+| W | −1.84 | −4.79 | −2.07 | −4.97 | −8.25 | −10.6 | −14.3 | −18.2 | −23.1 | — |
+
+## 距離を延ばしたときの電界誤差
+
+![+3 dBm で 30 スパンまで連結した各方式の電界 NMSE](distance.svg)
+
+横軸はスパン数。縦の点線が学習距離の 20 スパン。縦軸は精密 SSFM の電界エネルギーに対する誤差エネルギーの比（NMSE、無次元、対数目盛）。青の実線は ASE あり、橙の破線は ASE なし。線が重なる場合も [spans.csv](spans.csv) の `nmse`、`nmse_without_ase` で両方を確認できる。`n_spans=30` の `span` は 1〜30。先頭 20 段は +3 dBm の 20 スパン実行と両列とも一致した。
+
+直接 BiLSTM（V）と CGAN（W）は 20 スパン全体を一度に写す。距離入力も再利用できる 1 スパンの写像も持たない。30 スパンは `summary.csv` の 176・177 行に `status=unavailable` と理由を残した。20 スパンでも両方式の波形指標は `received_nmse` のみ。`spans.csv` はスパン型と物理基準だけを含む。
+
+## 再生成と比較
+
+リポジトリ直下で実行する。保存済みの汎化記録、共通の重みと学習記録、日本語フォントが必要。`metrics_path` が各点の元記録を指す。`summarize` は CSV と PNG を生成する。掲載用 SVG は同じ作図関数で生成し、日時を除いて ID を固定する。電力図だけ縦軸の目盛を変更する。数値と点の順序は変えない。
 
 ```bash
 (
@@ -21,11 +79,32 @@ M=/home/kamimura/projects/optical-comm-lab
 out=$(mktemp -d)
 export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src"
 export NLC_OUTPUTS_ROOT="$M/outputs" NLC_DATASET_ROOT="$M/datasets"
-"$M/.venv-nlc/bin/python" -m optical_comm.forward.generalization summarize --out "$out"
-for name in summary.csv spans.csv power.png distance.png; do
+py="$M/.venv-nlc/bin/python"
+"$py" -m optical_comm.forward.generalization summarize --out "$out"
+"$py" - "$out" <<'PY'
+import re, sys
+from pathlib import Path
+from matplotlib import rc_context
+from optical_comm.forward import generalization as gen, generalization_summary as plots
+
+out = Path(sys.argv[1])
+rows, spans = plots.collect(gen.METHODS)
+with rc_context({"font.family": plots.summary._font(), "svg.hashsalt": "f19"}):
+    for name, records in (("power", rows), ("distance", spans)):
+        fig = plots._figure(records, distance=name == "distance")
+        if name == "power":
+            ax = fig.axes[0]
+            ax.set_yscale("symlog", linthresh=0.01)
+            ticks = [-10, -1, -0.1, -0.01, 0, 0.01, 0.1, 1, 10]
+            ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+        path = out / (name + ".svg")
+        fig.savefig(path, metadata={"Date": None})
+        path.write_text(re.sub(r"[ \t]+\n", "\n", path.read_text()))
+PY
+for name in summary.csv spans.csv power.svg distance.svg; do
     cmp "reports/forward/generalization/$name" "$out/$name"
 done
 )
 ```
 
-[総合報告に戻る](../README.md)
+[生成・評価の実行版、データ ID、所要時間](../README.md#verify)
