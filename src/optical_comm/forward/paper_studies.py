@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from optical_comm.forward import evaluate, paper_metrics, runner
+from optical_comm.forward import evaluate, ofdm, paper_metrics, runner
 from optical_comm.forward.physics import SpanFnFactory
 from optical_comm.forward.single_polarization import SinglePolarizationOfdmChannel
 from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
@@ -209,6 +209,12 @@ def _ofdm(plan: PaperPlan) -> None:
             f"dB in the evaluation, training spans {training_spans}, window 11, width 256, FFN "
             f"1024, batches of 1000 and frames of whole {longest}-sample OFDM symbols"
         )
+    # The evaluation relaunches the test frames with every tested signal.
+    symbols = plan.dataset.splits["test"].symbols
+    stored = ofdm.data_symbols(signal, symbols)
+    for subcarriers in paper_metrics.OFDM_SUBCARRIERS:
+        tested = ch.with_overrides(paper_metrics.ofdm_test(subcarriers, ase=False))
+        paper_metrics.ofdm_payload(tested.ofdm, symbols, stored)
     _relaunched_test(plan, 4, 780505)
 
 

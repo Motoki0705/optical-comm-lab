@@ -157,6 +157,8 @@ WRONG = [
     ("training", {"scale_powers_mw": [5.0]}),
     ("test", {"powers_dbm": [3.0]}),
     ("test", {"symbols": 62720}),
+    ("test", {"symbols": 5120}),
+    ("test", {"symbols": 409_600}),
     ("dataset", {"root_seed": 780505}),
 ]
 
@@ -193,6 +195,31 @@ def test_wrong_plan_before_test(section, change, tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump(values))
     with pytest.raises(ValueError, match="study 5"):
         paper.main(["--plan", str(path), "train", "--device", "cpu"])
+
+
+@pytest.mark.parametrize(
+    ("samples", "error"),
+    [
+        # Two OFDM symbols of 2560 samples are both training symbols.
+        (5120, "2048 subcarriers: .* at least one data symbol"),
+        (7680, None),
+        (64_000, None),
+        # Beyond 327,680 samples 512 subcarriers carry more labels than the stored 256.
+        (327_680, None),
+        (345_600, "512 subcarriers: 274918 data symbols .* only 274890 stored"),
+        (409_600, "512 subcarriers: 326018 data symbols .* only 325890 stored"),
+    ],
+)
+def test_every_tested_signal_fits_the_stored_test_frames(samples, error, tmp_path):
+    values = paper.load_plan(NAME).source
+    values["dataset"]["splits"]["test"]["symbols"] = samples
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump(values))
+    if error is None:
+        assert paper.load_plan(path).dataset.splits["test"].symbols == samples
+    else:
+        with pytest.raises(ValueError, match=error):
+            paper.load_plan(path)
 
 
 def test_waveform_polarization_and_stored_spans_must_match(tmp_path):
@@ -443,6 +470,18 @@ def test_errors_from_known_changes(tiny, monkeypatch):
             expected = -10 * math.log10(10 ** (-before / 10) + 0.1**2 / 4) - before
             assert first["delta_snr_db"] == 0 and expected < -0.8
             assert last["delta_snr_db"] == pytest.approx(expected, abs=0.15)
+
+
+def test_too_few_stored_symbols_are_an_error(tiny, monkeypatch):
+    read = runner.load_span_split
+
+    def shortened(*args, **kwargs):
+        split = read(*args, **kwargs)
+        return replace(split, tx_symbols=split.tx_symbols[..., :5000])
+
+    monkeypatch.setattr(runner, "load_span_split", shortened)
+    with pytest.raises(ValueError, match="256 subcarriers: 5610 data symbols .* only 5000 stored"):
+        measure(tiny, "short", physics.precise)
 
 
 def test_divergence_at_one_condition(tiny, monkeypatch):
