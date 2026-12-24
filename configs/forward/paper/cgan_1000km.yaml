@@ -1,0 +1,65 @@
+study: 2
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  # Scalar NLSE, 2 pi n2 / (lambda Aeff) from Table I: n2 2.6e-8 um2/W, Aeff 80 um2, 1550 nm.
+  # fiber.gamma_per_w_km becomes 9/8 of this value (docs/forward/paper.md).
+  single_polarization: {gamma_sp_per_w_km: 1.3174420805}
+  overrides:
+    signal: {symbol_rate_gbaud: 30.0}
+    # beta3 from the slope 0.075 ps/(nm2 km) and D of Table I.
+    fiber: {n_spans: 20, span_length_km: 50.0, dispersion_ps_per_nm_km: 16.75, beta3_ps3_per_km: 0.15716679}
+    amplifier: {ase: true, noise_figure_db: 5.0}
+    ssfm: {max_step_km: 1.0}
+dataset:
+  name: fwd_paper_cgan_1000km
+  channel: paper_cgan_1000km
+  root_seed: 780102
+  test_root_seed: 780302
+  splits:
+    # 4,194,304 examples. The paper has 4x10^6.
+    # The map covers the whole link, so no span fields are kept.
+    train: {frames: 64, symbols: 65536, powers_dbm: &powers [0.0], store_spans: false}
+    val:   {frames: 1, symbols: 65536, powers_dbm: *powers, store_spans: false}
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 0 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at 0 dBm.
+    test:  {frames: 2, symbols: 65536, powers_dbm: [0.0], store_spans: false}
+model:
+  name: cgan_1000km
+  model: cgan_sp
+  config:
+    fdd: false
+    latent: 10
+    widths: [288, 256, 64]
+    discriminator_widths: [256, 256, 64]
+    discriminator_lr: 0.0005
+    l1_weight: 1.0
+  windows: [201]
+  changes_from_paper:
+    - "Yang 2021 (arXiv:2002.12648v2). Confirmed there: single-polarization 16QAM, 30 GBd, 4 samples, 50 km spans, Table I fibre, NF 5 dB with ASE, whole link in one pass, five symbols per span on each side, power in mW, latent 10, one symbol out, Fig. 6 layers with BN and leaky ReLU, He initialization, zero biases, Eq. (6) input and output scaling, minimax loss plus L1, labels in [0.7,1.2] and [0,0.3], Adam 0.0005 for both networks, batch 500."
+    - "Teacher steps of at most 0.05 degrees and 1 km. The paper's fixed step is 0.01 km. The step check compares both before the first teacher."
+    - "1000 km at 0 dBm only."
+    - "Random windows with replacement instead of epochs. 160,000 updates cover 19 times the training symbols."
+    - "Common gradient-norm limit of 1 for both networks. The paper gives none."
+  assumptions:
+    - "One example is one output symbol with its window, because 20 epochs of 2000 batches of 500 give 10^6 examples per epoch. The paper uses 4x10^6 examples for 1000 km."
+    - "160,000 updates, which are 20 epochs of 4x10^6 examples. The paper states 20 epochs of 2000 batches for (50 km, 10 dBm) with 10^6 examples. That the 20 epochs carry over to 1000 km is assumed. The paper does not say so."
+    - "Loss as in the text, log(1 - D(G)) plus the summed absolute error of the 8 outputs with weight 1. The weight and the sum are not stated."
+    - "One D then one G update on the same batch. D sees real and generated examples in one batch, G sees D with fixed statistics. Leaky slope 0.2. The sigmoid of D is part of the loss."
+    - "One scale, the root mean launch power over the training powers, for input and output. Eq. (6) uses the RMS of each."
+    - "The checkpoint with the lowest mean log10 of Eq. (7) on validation, checked every 1000 updates. No early stop. The paper names no selection."
+    - "The generator's latent is drawn once per symbol from seed stream 3 in validation and test."
+    - "RRC 0.1, no precompensation, ASE at the full simulation bandwidth, no receiver filter before Eq. (7)."
+    - "Frame counts, length and seeds above. Two test frames pooled. The paper averages 20 iterations on its test data."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [1.0]
+    batch_positions: 500
+    learning_rates: [5.0e-4]
+    candidate_updates: 1  # one candidate, nothing to select
+    max_updates: 160000  # 20 epochs of 4x10^6 examples, the epoch count is assumed
+    time_limit_s: 5400  # the estimate is 0.2 to 1.0 h
+    patience: 160  # no early stop
+training_spans: all

@@ -69,6 +69,11 @@ def test_shapes_and_span_relation(tiny):
 def test_splits_are_independent(tiny):
     root, dataset_id = tiny
     manifest = json.loads((root / dataset_id / "manifest.json").read_text())
+    # The description in the manifests of all published dual-polarization teachers.
+    assert manifest["teacher"] == (
+        "precise SSFM of forward.link.ForwardLink (bit-identical to simulate_frame); "
+        "y_k is the span output before its EDFA, without new ASE"
+    )
     keys = [tuple(f["seed"]["spawn_key"]) for v in manifest["files"].values() for f in v["frames"]]
     assert len(keys) == len(set(keys))
     symbols = {}

@@ -16,7 +16,7 @@ import traceback
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal
 
 import numpy as np
 import torch
@@ -31,6 +31,7 @@ from optical_comm.forward.evaluate import (
     recovered_symbols,
     seed_of,
     symbol_metrics,
+    waveform_errors,
 )
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS, build_model
@@ -42,11 +43,12 @@ from optical_comm.forward.models.base import (
     steps_to_field,
 )
 from optical_comm.forward.models.bilstm import Seq2SeqSpan
-from optical_comm.forward.models.overall import CGAN, DirectBiLSTM
+from optical_comm.forward.models.overall import CGAN, DirectBiLSTM, ScalarCGAN
 from optical_comm.forward.models.pino import PINOSpan
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
 from optical_comm.forward.pino_training import Launches
+from optical_comm.forward.single_polarization import polarizations
 from optical_comm.forward.surrogate import (
     LinkMap,
     chain_count,
@@ -67,7 +69,7 @@ type TrainingSpans = Literal["all"] | list[int]
 
 SEQ_MODELS = ("seq2seq", "param_seq2seq", "staged_seq2seq", "coded_seq2seq")
 # Their configs carry the fibre constants and scale of the channel they are trained on.
-PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino")
+PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino", "pino_link")
 
 
 @dataclass(frozen=True)
@@ -108,11 +110,11 @@ class ModelSpec:
             ]
         if self.steps:
             raise ValueError("step candidates are only for Learned SSFM and SENO")
-        if self.model in ("fno", "kno", "ssfm_fno"):
+        if self.model in ("fno", "fno_sp", "kno", "ssfm_fno"):
             if self.windows or self.pads:
                 raise ValueError("full-frame operators have a fixed training crop")
             return [dict(self.config)]
-        if self.model in (*SEQ_MODELS, "pino"):
+        if self.model in (*SEQ_MODELS, "pino", "pino_sp", "pino_link"):
             if self.windows or not self.pads or min(self.pads) < 0:
                 raise ValueError("block models need non-negative padding candidates")
             return [dict(self.config, pad=m) for m in self.pads]
@@ -139,6 +141,7 @@ class TrainingConfig:
     transfer_fraction: float
     transfer_min_updates: int
     transfer_lr_ratio: float
+    polarizations: ClassVar[int] = 2
 
     def __post_init__(self) -> None:
         if len(set(self.powers_dbm)) != len(self.powers_dbm) or len(self.powers_dbm) != len(
@@ -167,8 +170,9 @@ class TrainingConfig:
 
     @property
     def scale(self) -> float:
+        """Root mean power of one polarization that carries a signal."""
         mean_w = 1e-3 * sum(self.scale_powers_mw) / len(self.scale_powers_mw)
-        return math.sqrt(mean_w / 2)
+        return math.sqrt(mean_w / self.polarizations)
 
     def transfer_updates(self, first: int) -> int:
         return max(self.transfer_min_updates, round(first * self.transfer_fraction))
@@ -181,6 +185,12 @@ class TrainingConfig:
         if first < 1:
             raise ValueError("max_updates is too small for both Seq2Seq stages")
         return first
+
+
+class ScalarTrainingConfig(TrainingConfig):
+    """Single-polarization plans: the whole nominal power is in X."""
+
+    polarizations: ClassVar[int] = 1
 
 
 def load_model_spec(path: str | Path) -> ModelSpec:
@@ -266,7 +276,7 @@ def load_examples(
     if split == "train" and training_spans != "all":
         selected = training_spans
         spans = len(training_spans)
-    sps = channel.signal.sps_sim
+    sps, pols = channel.signal.sps_sim, polarizations(channel)
     for i, power in enumerate(cfg.powers_dbm):
         teacher = data.load_span_split(dataset_id, power, split, root=root, arrays=("x", "y"))
         if teacher.meta["channel_hash"] != channel.config_hash():
@@ -274,26 +284,27 @@ def load_examples(
         frames, stored_spans, _, samples = teacher.x.shape
         link = ForwardLink.build(channel, power, samples // sps, device)
         rows = frames * spans
+        shape = (len(cfg.powers_dbm) * rows, link.n_symbols, 2 * pols * sps)
         if i == 0:
-            shape = (len(cfg.powers_dbm) * rows, link.n_symbols, 4 * sps)
             inputs = torch.empty(shape, device=device, dtype=torch.float32)
             targets = torch.empty_like(inputs)
         if (
-            shape != (len(cfg.powers_dbm) * rows, link.n_symbols, 4 * sps)
+            shape != inputs.shape
             or teacher.x.shape != teacher.y.shape
             or stored_spans != link.n_spans
         ):
             raise ValueError("inconsistent teacher shapes across powers or spans")
-        # The shared propagator accepts a single dual-polarization field. Copy
+        # The shared propagator accepts a single field with both rows. Copy
         # one frame at a time from the read-only arrays, keeping its FFT precision.
         for frame in range(frames):
             start = i * rows + frame * spans
             x = torch.tensor(teacher.x[frame, selected], device=device, dtype=link.propagator.dtype)
             y = torch.tensor(teacher.y[frame, selected], device=device, dtype=link.propagator.dtype)
-            inputs[start : start + spans] = field_to_steps((x / cfg.scale).to(torch.complex64), sps)
+            x = (x[:, :pols] / cfg.scale).to(torch.complex64)
+            inputs[start : start + spans] = field_to_steps(x, sps)
             for k in range(spans):
                 t = to_target(link, y[k], fdd) / cfg.scale
-                targets[start + k] = field_to_steps(t.to(torch.complex64), sps)
+                targets[start + k] = field_to_steps(t[:pols].to(torch.complex64), sps)
     return Examples(inputs, targets, cfg.powers_dbm)
 
 
@@ -311,9 +322,14 @@ class LinkValidation:
     def score(self, model: SpanSurrogate, batch_positions: int) -> dict[str, Any]:
         factory = LinkMap(model, self.scale, batch_positions)
         values = {}
+        # The paper of the scalar CGAN compares Eq. (7), so its checkpoints are ranked by it.
+        by_power = isinstance(model, ScalarCGAN)
+        by_snr = factory.unpaired and not by_power
         for split, link, reference_snr in self.frames:
             fields = received_fields(factory, split, link)
-            if factory.unpaired:
+            if by_power:
+                value = waveform_errors(fields, split.x_rx)["power_nmse"]
+            elif by_snr:
                 snr = _dbp_snr(fields, split, link)
                 if reference_snr is None:
                     raise ValueError("CGAN needs a validation DBP reference")
@@ -323,10 +339,11 @@ class LinkValidation:
             if not math.isfinite(value):
                 raise FloatingPointError("non-finite link validation")
             values[str(link.launch_power_dbm)] = value
-        if factory.unpaired:
+        if by_snr:
             return {"score": sum(values.values()) / len(values), "abs_delta_snr_db": values}
         logs = [math.log10(max(r, sys.float_info.min)) for r in values.values()]
-        return {"score": sum(logs) / len(logs), "received_nmse": values}
+        name = "received_power_nmse" if by_power else "received_nmse"
+        return {"score": sum(logs) / len(logs), name: values}
 
 
 def _dbp_snr(fields: Sequence[np.ndarray], split: data.SpanSplit, link: ForwardLink) -> float:
@@ -381,7 +398,8 @@ def _link_examples(
     cgan: bool,
 ) -> tuple[Examples, LinkValidation]:
     """The stored symbols and seed reproduce x0, even without any saved span fields."""
-    inputs, targets = [], []
+    inputs: list[Tensor] = []
+    targets: list[Tensor] = []
     for teacher, link in _link_teachers(dataset_id, "train", cfg, channel, device, root):
         for frame, item in enumerate(teacher.meta["frames"]):
             seed = seed_of(item["seed"])
@@ -391,13 +409,12 @@ def _link_examples(
             y = link.propagator.to_tensor(teacher.x_rx[frame].astype(np.complex128))
             if not cgan:
                 y = y - linear_ase(link, [link.ase(seed, k) for k in range(link.n_spans)])
-            inputs.append(
-                field_to_steps((x / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
-            )
-            targets.append(
-                field_to_steps((y / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
-            )
-    validation = load_link_validation(dataset_id, cfg, channel, device, root, cgan=cgan)
+            for rows, field in ((inputs, x), (targets, y)):
+                signal = (field[: link.polarizations] / cfg.scale).to(torch.complex64)
+                rows.append(field_to_steps(signal, channel.signal.sps_sim))
+    # The scalar CGAN is not ranked by its SNR and needs no DBP reference.
+    dbp = cgan and polarizations(channel) == 2
+    validation = load_link_validation(dataset_id, cfg, channel, device, root, cgan=dbp)
     return Examples(torch.stack(inputs), torch.stack(targets), cfg.powers_dbm), validation
 
 
@@ -633,7 +650,8 @@ class _Trainer:
         stale = 0
         for step in range(1, budget + 1):
             try:
-                lr = schedule.lr_at(step - 1)
+                # Yang 2021 gives one constant rate for both networks.
+                lr = rate if isinstance(model, ScalarCGAN) else schedule.lr_at(step - 1)
                 optimizer.param_groups[0]["lr"] = lr
                 optimizer.zero_grad(set_to_none=True)
                 if isinstance(model, PINOSpan):
@@ -784,8 +802,16 @@ class _Trainer:
             possibly_unconverged=first["stop_reason"] != "early_stopping"
             or last["stop_reason"] == "time_limit",
         )
-        loaded, info = load_best(best_path, str(device))
-        check = validate(loaded, self.val, cfg.batch_positions)
+        return self.reload()
+
+    def score(self, model: SpanSurrogate) -> dict[str, Any]:
+        return validate(model, self.val, self.cfg.batch_positions)
+
+    def reload(self) -> SpanSurrogate:
+        """The best checkpoint, after it reproduced its recorded validation."""
+        device = str(self.train.inputs.device)
+        loaded, info = load_best(self.directory / "best.pt", device)
+        check = self.score(loaded)
         expected = self.summary["best"]["validation"]
         matches = info == self.summary["best"] and validation_matches(expected, check)
         self.summary["reload_check"] = {"matched": matches, "validation": check}
@@ -923,9 +949,25 @@ def run_training(
                 val = load_examples(
                     dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
                 )
-            elif spec.model in ("direct_bilstm", "cgan"):
+            elif spec.model == "pino_link":
+                # Launch signals only. The teacher of the validation split ranks checkpoints.
+                spans = [
+                    ForwardLink.build(
+                        channel.with_overrides({"fiber": {"n_spans": 1}}),
+                        power,
+                        spec.config["launch_symbols"],
+                        device,
+                    )
+                    for power in cfg.powers_dbm
+                ]
+                train = Launches.launch(spans, manifest["config"]["root_seed"], 1, cfg.scale)
+                val = load_examples(
+                    dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
+                )
+            elif MODELS[spec.model][0].kind == "link":
+                cgan = spec.model != "direct_bilstm"
                 train, val = _link_examples(
-                    dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
+                    dataset_id, cfg, channel, device, dataset_root, cgan=cgan
                 )
             elif spec.model == "learned_ssfm_link":
                 train, val = (
@@ -957,7 +999,14 @@ def run_training(
                     for split in ("train", "val")
                 )
             summary["train_positions"] = train.positions
-            model = _Trainer(spec, cfg, train, val, directory, summary).fit()
+            if spec.model == "pino_link":
+                from optical_comm.forward.transfer_training import LinkTrainer
+
+                trainer: _Trainer = LinkTrainer(spec, cfg, train, val, directory, summary)
+            else:
+                trainer = _Trainer(spec, cfg, train, val, directory, summary)
+            model = trainer.fit()
+            del trainer
             del train, val
             summary["epochs"] = (
                 summary["updates"] * cfg.batch_positions / summary["train_positions"]
@@ -968,15 +1017,19 @@ def run_training(
                 if paper is not None and not paper.supports_evaluation:
                     summary["evaluation_status"] = "not_implemented"
                     raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装")
+                factory = (
+                    LinkMap(model, cfg.scale, cfg.batch_positions)
+                    if model.kind == "link"
+                    else surrogate_factory(model, cfg.scale, cfg.batch_positions)
+                )
                 if paper is not None:
                     study = STUDIES[paper.study]
-                    span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
                     # Same as the training powers unless a study keeps its own test split.
                     for power in paper.dataset.splits["test"].powers_dbm:
                         study.evaluate(
                             paper,
                             name,
-                            span_factory,
+                            factory,
                             power,
                             device=device,
                             root=root,
@@ -990,11 +1043,6 @@ def run_training(
                     return summary
                 test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
-                factory = (
-                    LinkMap(model, cfg.scale, cfg.batch_positions)
-                    if model.kind == "link"
-                    else surrogate_factory(model, cfg.scale, cfg.batch_positions)
-                )
                 for power in cfg.powers_dbm:
                     runner.evaluate_method(
                         name,

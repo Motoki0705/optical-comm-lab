@@ -3,6 +3,18 @@ study_id,study,figure_table,condition,metric,relation,value,unit,source,extracti
 1,Wang 2020 BiLSTM,§3.1,PAM4 20–80 km,振幅nMSE,<,0.005,1,R,本文
 1,Wang 2020 BiLSTM,§3.1・表2,80 km 32768 bit,SSFM比時間,≈,20,%,R,総説記載
 2,Yang 2021 CGAN,図11,1000 km 0 dBm 20回平均,振幅の正規化MSE,=,0.00925,1,原報,本文
+2,Yang 2021 CGAN,§IV-A,200 km −2 dBm,式(7)の正規化MSE,=,0.0009,1,原報,本文
+2,Yang 2021 CGAN,§IV-B,200 km −1 dBm,式(7)の正規化MSE,=,0.00091,1,原報,本文
+2,Yang 2021 CGAN,§IV-A,200 km 0 dBm,式(7)の正規化MSE,=,0.000925,1,原報,本文
+2,Yang 2021 CGAN,§IV-B,200 km 1 dBm,式(7)の正規化MSE,=,0.000951,1,原報,本文
+2,Yang 2021 CGAN,§IV-A,200 km 2 dBm,式(7)の正規化MSE,=,0.000979,1,原報,本文
+2,Yang 2021 CGAN,§IV-B,200 km 3 dBm,式(7)の正規化MSE,=,0.00136,1,原報,本文
+2,Yang 2021 CGAN,§IV-A,200 km 4 dBm,式(7)の正規化MSE,=,0.0018,1,原報,本文
+2,Yang 2021 CGAN,§IV-B,200 km 4.5 dBm,式(7)の正規化MSE,=,0.0021,1,原報,本文
+2,Yang 2021 CGAN,図17(b),200 km 500 samples,GANの実乗算,≈,23500000,回,原報,本文
+2,Yang 2021 CGAN,図17(b),200 km 500 samples,SSFMの実乗算,≈,459000000,回,原報,本文
+2,Yang 2021 CGAN,図17(a),1000 km 40000 samples,GANの実乗算,≈,5570000000,回,原報,本文
+2,Yang 2021 CGAN,図17(a),1000 km 40000 samples,SSFMの実乗算,≈,285000000000,回,原報,本文
 3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.1 mW/ch,正規化MSE,=,0.000132,1,原報,本文
 3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.25 mW/ch,正規化MSE,=,0.000292,1,原報,本文
 3,Yang 2022 FDD-BiLSTM,図3(b),5波 400 km ASEなし 0.5 mW/ch,正規化MSE,=,0.000421,1,原報,本文

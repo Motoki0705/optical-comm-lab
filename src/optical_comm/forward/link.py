@@ -20,6 +20,9 @@ Notation used throughout ``optical_comm.forward`` (``docs/forward/README.md``):
 * ``x_{k+1} = sqrt(G) y_k + n_k`` with ``n_k`` the ASE of amplifier ``k``.
 
 A span function maps ``(x_k, k) -> y_k``. It must not add noise.
+
+Fields of a :class:`SinglePolarizationChannel` have the same shape with ``Y = 0``. Their
+bits and symbols have one row.
 """
 
 from __future__ import annotations
@@ -31,6 +34,11 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+from optical_comm.forward.single_polarization import (
+    SinglePolarizationChannel,
+    polarizations,
+    scalar_launch,
+)
 from optical_comm.simulation.amplifier.edfa import ase_noise, ase_psd_per_polarization
 from optical_comm.simulation.config import ChannelConfig
 from optical_comm.simulation.fiber.ssfm import FiberSpan, ManakovPropagator, nonlinear_phase_steps
@@ -108,6 +116,11 @@ class ForwardLink:
         return self.channel.fiber.n_spans
 
     @property
+    def polarizations(self) -> int:
+        """Polarizations that carry a signal. Fields always have two rows."""
+        return polarizations(self.channel)
+
+    @property
     def n_samples(self) -> int:
         return self.propagator.n_samples
 
@@ -125,6 +138,11 @@ class ForwardLink:
         bits, symbols, field_tx = transmit(
             self.channel, self.launch_power_dbm, self.n_symbols, seed
         )
+        if isinstance(self.channel, SinglePolarizationChannel):
+            power = total_launch_power_w(self.channel, self.launch_power_dbm)
+            bits, symbols, field_tx = scalar_launch(
+                self.channel, (bits, symbols, field_tx), power, seed
+            )
         return bits, symbols, self.propagator.to_tensor(field_tx)
 
     def ase(self, seed: np.random.SeedSequence, amplifier: int) -> torch.Tensor:
@@ -132,9 +150,12 @@ class ForwardLink:
         if not self.channel.amplifier.ase:
             return torch.zeros((2, self.n_samples), dtype=self.propagator.dtype, device=self.device)
         generators = [
-            np.random.default_rng(stream_seed(seed, STREAM_ASE, amplifier, pol)) for pol in range(2)
+            np.random.default_rng(stream_seed(seed, STREAM_ASE, amplifier, pol))
+            for pol in range(self.polarizations)
         ]
         noise = ase_noise(self.n_samples, self.sample_rate, self.ase_psd, generators)
+        if self.polarizations == 1:
+            noise = np.concatenate((noise, np.zeros_like(noise)))
         return self.propagator.to_tensor(noise)
 
     def reference_span(self, field: torch.Tensor, index: int) -> torch.Tensor:

@@ -1,0 +1,62 @@
+study: 4
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  # Scalar NLSE. fiber.gamma_per_w_km becomes 9/8 of this value (docs/forward/paper.md).
+  # The OSNR adds noise to X of every launch, the paper's signal after the transmitter.
+  single_polarization: {gamma_sp_per_w_km: 1.3, launch_osnr_db: 30.0}
+  overrides:
+    signal: {symbol_rate_gbaud: 14.0}
+    fiber: {n_spans: 4}
+    amplifier: {ase: true, noise_figure_db: 5.0}
+    ssfm: {max_step_km: 1.0}
+dataset:
+  name: fwd_paper_pino
+  channel: paper_pino
+  # Training uses launch signals of these seeds and no teacher, so there is no train split.
+  root_seed: 780004
+  test_root_seed: 780304
+  splits:
+    val:  {frames: 1, symbols: 8192, powers_dbm: &powers [-3.0, 0.0, 3.0]}
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 0 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at the three powers.
+    test: {frames: 4, symbols: 8192, powers_dbm: [0.0], store_spans: false}
+model:
+  name: pino
+  model: pino_link
+  config:
+    fdd: false
+    width: 128
+    layers: 3
+    basis: 64
+    points: 64
+    n_spans: 4
+    launch_symbols: 808
+  pads: [4]
+  changes_from_paper:
+    - "Song 2022 (arXiv:2208.08868v1). Confirmed there: single-polarization 16QAM, 14 GBd, 80 km x 4, -3 / 0 / 3 dBm with 808 launch symbols each, OSNR 30 dB, overlap 4 and 8 central symbols, I and Q branches with one (z, t) trunk, NLSE residual plus input-signal loss without paired data, NF 5 dB, and for span N a network that starts from the parameters of span N-1 and learns from its amplified output with ASE."
+    - "The validation teacher ranks learning rates and checkpoints. It enters no loss. The paper shows such an error as a validation curve only."
+    - "Teacher steps of at most 0.05 degrees and 1 km. The step check compares them with 0.1 km before the first teacher."
+    - "16QAM only. The paper also mentions OOK and QPSK."
+  assumptions:
+    - "Fibre of the paper's reference 10, taken from R Table 8: D 17, gamma 1.3, loss 0.2 dB/km. beta3 zero, 1550 nm."
+    - "4 samples per symbol, RRC 0.1, no precompensation."
+    - "OSNR is the signal power over the noise of X in 0.1 nm (12.5 GHz). The noise fills the simulation band."
+    - "Branches and trunk of three 128-wide GELU layers, 64 basis functions, as in the common PINO. The paper gives no size or activation."
+    - "The network gives the loss-compensated field. Equal weights of the residual, at 64 random (z, t) points redrawn each update, and of the input-signal loss."
+    - "60,000 updates in span 1, one for each of the paper's 600 x 10^2 epochs, with 303 random windows of the 3 x 808 symbols. Adam, warm-up and cosine rate, three rates tried for 2000 updates each, stop after 20,000 updates without a better validation."
+    - "Spans 2 to 4: a quarter of the updates of span 1 at 0.3 of its rate. The paper says very quickly and gives no number."
+    - "Symbol error after the span gain, because the waveforms of Fig. 3 have about the launch amplitude. The error before the gain is recorded as well."
+    - "Frame counts, length and seeds above. The paper tests 2^13 symbols per power."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [0.5011872336272722, 1.0, 1.9952623149688795]
+    batch_positions: 2424
+    max_updates: 60000
+    patience: 20
+    transfer_fraction: 0.25  # updates of each later span
+    transfer_min_updates: 1
+    transfer_lr_ratio: 0.3
+training_spans: all

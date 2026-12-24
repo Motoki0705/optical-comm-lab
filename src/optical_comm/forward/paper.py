@@ -24,6 +24,7 @@ from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
+from optical_comm.forward.single_polarization import SECTION, SinglePolarizationChannel
 from optical_comm.forward.teacher_steps import compare_steps, record_holds
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
@@ -45,6 +46,14 @@ class PaperPlan:
     @property
     def dataset_id(self) -> str:
         return data.dataset_id_for(self.dataset, self.channel)
+
+    @property
+    def step_check_powers(self) -> tuple[float, ...]:
+        """Lowest and highest power of the precise SSFM, in teachers and the evaluation."""
+        used = [p for split in self.dataset.splits.values() for p in split.powers_dbm]
+        if (sweep := STUDIES[self.study].test_sweep) is not None:
+            used += sweep(self)
+        return tuple(sorted({min(used), max(used)}))
 
     def resolved(self) -> dict[str, Any]:
         """Keep the base/override choices as well as all defaults used for this run."""
@@ -83,17 +92,27 @@ def load_plan(name: str | Path) -> PaperPlan:
     # The common channel description refers to its original rate, grid and length.
     channel = replace(channel, description="")
     training = replace(train.load_training_config(fit["base"]), **fit["overrides"])
+    if SECTION in ch:
+        if "gamma_per_w_km" in ch["overrides"].get("fiber", {}):
+            raise ValueError(f"{SECTION} derives the fibre gamma. Do not override it as well")
+        channel = SinglePolarizationChannel.wrap(channel, ch[SECTION])
+        training = train.ScalarTrainingConfig(**vars(training))
     spans = values["training_spans"]
     train.check_training_spans(spans, channel.fiber.n_spans)
     powers = tuple(training.powers_dbm)
     # A study with its own test split checks that split itself.
-    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].own_test]
+    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].test_sweep]
+    stored = not STUDIES[study].link_teacher
+    needed = set(data.SPLITS) - ({"train"} if STUDIES[study].unpaired else set())
     if (
-        set(dataset.splits) != set(data.SPLITS)
-        or any(not s.store_spans or s.powers_dbm != powers for s in paired)
+        set(dataset.splits) != needed
+        or any(s.store_spans is not stored or s.powers_dbm != powers for s in paired)
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
-        raise ValueError("paper plans need span teachers at all training powers in each split")
+        kind = "span teachers" if stored else "received fields without span teachers"
+        raise ValueError(
+            f"paper plans need {kind} at all training powers in {sorted(needed)} and no other split"
+        )
     if STUDIES[study].count_link and any(
         s.symbols & (s.symbols - 1) for s in dataset.splits.values()
     ):
@@ -116,7 +135,10 @@ def check_steps(plan: PaperPlan, device: str) -> dict[str, Any]:
         record = compare_steps(plan, rule, device)
     print(json.dumps(record), flush=True)
     if not record["passed"]:
-        raise RuntimeError(f"study {plan.study}: the teacher step error is above the limit")
+        failed = [point["power_dbm"] for point in record["points"] if not point["passed"]]
+        raise RuntimeError(
+            f"study {plan.study}: the teacher step error is above the limit at {failed} dBm"
+        )
     return record
 
 

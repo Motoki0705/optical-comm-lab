@@ -18,23 +18,27 @@ from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.forward.models import MODELS
+from optical_comm.forward.single_polarization import SECTION, SinglePolarizationChannel
 from optical_comm.forward.train import ModelSpec, load_training_config
 from optical_comm.simulation.config import load_channel_config
 
 PAPER = Path(__file__).resolve().parents[2] / "configs" / "forward" / "paper"
 PLANS = sorted(PAPER.glob("*.yaml"))
+LINK = {"cgan", "cgan_1000km"}  # whole-link maps, whose teachers keep no span fields
+UNPAIRED = {"pino"}  # trained on launch signals, without a training teacher
+SCALAR = {"fno", *LINK, *UNPAIRED}  # single-polarization studies
+# The one stored power of a test sweep.
+OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR, 0.0)
 
 
 def test_paper_inventory() -> None:
     assert {"co_lstm", "kno", "fdd_bilstm"} <= {file.stem for file in PLANS}
     plans = [load_config_mapping(file, "forward/paper")[0] for file in PLANS]
-    other = [plan["study"] for plan in plans if plan["study"] != 15]
+    several = {2: LINK, 15: {"seno", "seno_p10", "seno_d120"}}
+    other = [plan["study"] for plan in plans if plan["study"] not in several]
     assert len(set(other)) == len(other)
-    assert {plan["model"]["name"] for plan in plans if plan["study"] == 15} == {
-        "seno",
-        "seno_p10",
-        "seno_d120",
-    }
+    for study, names in several.items():
+        assert {plan["model"]["name"] for plan in plans if plan["study"] == study} == names
     assert len({plan["dataset"]["root_seed"] for plan in plans}) == len(plans)
 
 
@@ -54,24 +58,30 @@ def test_paper_plan(path: Path) -> None:
     name = f"paper_{path.stem}"
     channel = plan["channel"]
     training = plan["training"]
-    assert set(channel) == set(training) == {"base", "overrides"}
+    scalar = path.stem in SCALAR
+    assert set(training) == {"base", "overrides"}
+    assert set(channel) == {"base", "overrides"} | ({SECTION} if scalar else set())
     link = load_channel_config(channel["base"]).with_overrides(channel["overrides"], name)
     cfg = replace(load_training_config(training["base"]), **training["overrides"])
     data = ForwardDatasetConfig.from_mapping(plan["dataset"])
     resolved = paper.load_plan(path.stem)
+    if scalar:
+        link = SinglePolarizationChannel.wrap(link, channel[SECTION])
+        cfg = train.ScalarTrainingConfig(**vars(cfg))
     assert resolved.channel == replace(link, description="")
     assert resolved.channel.config_hash() == link.config_hash()
     assert (resolved.dataset, resolved.training) == (data, cfg)
     assert resolved.dataset_id == paper.load_plan(path).dataset_id
     assert resolved.dataset_id.startswith(f"{data.name}-")
     assert data.channel == link.name and data.name == f"fwd_{name}"
-    assert set(data.splits) == {"train", "val", "test"}
+    assert set(data.splits) == {"val", "test"} | (set() if path.stem in UNPAIRED else {"train"})
     assert len({power_dir(p) for p in cfg.powers_dbm}) == len(cfg.powers_dbm)
     for role, split in data.splits.items():
-        # Study 14 stores only seeds and symbols for its test sweep, under one power key.
-        own_test = role == "test" and path.stem == "param_seq2seq"
-        assert split.powers_dbm == ((3.5,) if own_test else tuple(cfg.powers_dbm))
-        assert split.store_spans is not own_test
+        # A test sweep stores no span fields, and one power key for all its powers.
+        own_test = role == "test" and path.stem in OWN_TEST
+        expected = (OWN_TEST[path.stem],) if own_test else tuple(cfg.powers_dbm)
+        assert split.powers_dbm == expected
+        assert split.store_spans is not (own_test or path.stem in LINK)
         if link.signal.n_channels > 1:
             bins = split.symbols * link.signal.channel_spacing_ghz / link.signal.symbol_rate_gbaud
             assert math.isclose(bins, round(bins), abs_tol=1e-9)
@@ -91,6 +101,12 @@ def test_paper_plan(path: Path) -> None:
         if path.stem == "seno_p10":
             assert len(steps) == 810 and 0 < steps.min() < steps.max() <= 100
             assert steps.sum() == pytest.approx(80000)
+            continue
+        if scalar:
+            # The common rule of 0.05 degrees and 1 km. The step check covers these studies.
+            assert steps.max() <= 1000 + 1e-9 and link.ssfm.max_nonlinear_phase_deg == 0.05
+            assert steps.sum() == pytest.approx(1000 * link.fiber.span_length_km)
+            assert paper.STUDIES[plan["study"]].step_rule is not None
             continue
         if path.stem == "param_seq2seq" and power > 1.5:
             # Above 1.5 dBm the phase limit also shortens the first steps of the span.
