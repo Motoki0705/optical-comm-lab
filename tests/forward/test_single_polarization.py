@@ -529,7 +529,8 @@ def test_partial_ofdm_teachers_keep_the_named_spans(tmp_path):
     assert "independent scalar split step" in manifest["teacher"]
     checks = [entry["simulate_frame_check"] for entry in manifest["files"].values()]
     assert checks and all("both polarizations" in check["skipped"] for check in checks)
-    full, partial = (data.load_span_split(i, 4.0, "train", root=tmp_path) for i in ids)
+    full = data.load_span_split(ids[0], 4.0, "train", root=tmp_path)
+    partial = data.load_span_split(ids[1], 4.0, "train", root=tmp_path, partial_spans=True)
     assert partial.meta["stored_spans"] == (1, 3) and full.meta["stored_spans"] == (0, 1, 2, 3)
     assert partial.x.shape == partial.y.shape == (2, 2, 2, 5120)
     # Labels are the 2 x 255 data subcarriers, the frame length is that of the link.

@@ -157,6 +157,8 @@ WRONG = [
     ("training", {"scale_powers_mw": [5.0]}),
     ("test", {"powers_dbm": [3.0]}),
     ("test", {"symbols": 62720}),
+    ("test", {"symbols": 5120}),
+    ("test", {"symbols": 409_600}),
     ("dataset", {"root_seed": 780505}),
 ]
 
@@ -193,6 +195,31 @@ def test_wrong_plan_before_test(section, change, tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump(values))
     with pytest.raises(ValueError, match="study 5"):
         paper.main(["--plan", str(path), "train", "--device", "cpu"])
+
+
+@pytest.mark.parametrize(
+    ("samples", "error"),
+    [
+        # Two OFDM symbols of 2560 samples are both training symbols.
+        (5120, "2048 subcarriers: .* at least one data symbol"),
+        (7680, None),
+        (64_000, None),
+        # Beyond 327,680 samples 512 subcarriers carry more labels than the stored 256.
+        (327_680, None),
+        (345_600, "512 subcarriers: 274918 data symbols .* only 274890 stored"),
+        (409_600, "512 subcarriers: 326018 data symbols .* only 325890 stored"),
+    ],
+)
+def test_every_tested_signal_fits_the_stored_test_frames(samples, error, tmp_path):
+    values = paper.load_plan(NAME).source
+    values["dataset"]["splits"]["test"]["symbols"] = samples
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump(values))
+    if error is None:
+        assert paper.load_plan(path).dataset.splits["test"].symbols == samples
+    else:
+        with pytest.raises(ValueError, match=error):
+            paper.load_plan(path)
 
 
 def test_waveform_polarization_and_stored_spans_must_match(tmp_path):
@@ -351,12 +378,23 @@ def test_run_reload_and_evaluate_once(tiny, teachers, monkeypatch):
             count = payload["ofdm_symbols"] * payload["data_subcarriers"]
             assert x["model"]["sum_sq_signal"] == pytest.approx(count, rel=0.05)
 
+    # One factor fitted to the sent data hides a uniform error, and the record says so.
+    for part in ("least-squares fit", "sent data", "uniform error", "no payload labels"):
+        assert part in r["dbp_definition"]
+
     count = r["published_count"]
     assert count["transformer"] == pytest.approx(
         count["reported_values"]["Transformerの乗算数"]["value"], rel=3e-4
     )
-    assert r["complexity"]["n_symbols"] == 65536 and r["complexity"]["total"] > 0
-    assert r["reference_complexity"]["steps_per_span"] == 1
+    # The evaluated frames have no count by the common rules. Those of 65,536 samples stand apart.
+    assert r["complexity"] is None and "(this run: 30720)" in r["complexity_skipped"]
+    assert "reference_complexity" not in r
+    common = r["common_rule_count"]
+    assert "65,536 of them instead of the evaluated 7,680" in common["scope"]
+    for system in ("model", "reference"):
+        assert common[system]["n_symbols"] == common["n_symbols"] == 65_536
+        assert common[system]["n_spans"] == 2 and common[system]["total"] > 0
+    assert common["reference"]["steps_per_span"] == 1
 
     manifest = read_manifest(teachers / tiny.dataset_id)
     assert len(manifest["step_check"]["points"]) == 2 and manifest["step_check"]["passed"]
@@ -443,6 +481,18 @@ def test_errors_from_known_changes(tiny, monkeypatch):
             expected = -10 * math.log10(10 ** (-before / 10) + 0.1**2 / 4) - before
             assert first["delta_snr_db"] == 0 and expected < -0.8
             assert last["delta_snr_db"] == pytest.approx(expected, abs=0.15)
+
+
+def test_too_few_stored_symbols_are_an_error(tiny, monkeypatch):
+    read = runner.load_span_split
+
+    def shortened(*args, **kwargs):
+        split = read(*args, **kwargs)
+        return replace(split, tx_symbols=split.tx_symbols[..., :5000])
+
+    monkeypatch.setattr(runner, "load_span_split", shortened)
+    with pytest.raises(ValueError, match="256 subcarriers: 5610 data symbols .* only 5000 stored"):
+        measure(tiny, "short", physics.precise)
 
 
 def test_divergence_at_one_condition(tiny, monkeypatch):

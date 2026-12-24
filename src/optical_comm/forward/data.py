@@ -31,6 +31,8 @@ The symbols of an intensity-modulated channel are its transmitted intensities fr
 
 A split may name the spans that it keeps (``store_spans: [1, 3]``, zero-based). ``S`` is
 then their number, in that order. All spans before the last one are still propagated.
+``x[:, 0]`` need then not be the launch, nor ``y[:, -1]`` the end of the link, so
+:func:`load_span_split` returns them only to callers that ask for partial spans.
 """
 
 from __future__ import annotations
@@ -600,8 +602,13 @@ def load_span_split(
     root: Path | str | None = None,
     verify: bool = True,
     arrays: Sequence[str] = ARRAYS,
+    partial_spans: bool = False,
 ) -> SpanSplit:
-    """Read one file; check the id, split, power and (by default) every array hash."""
+    """Read one file; check the id, split, power and (by default) every array hash.
+
+    ``x`` and ``y`` of a file that keeps only some spans need ``partial_spans=True``. Row ``i``
+    is then span ``meta["stored_spans"][i]``.
+    """
     dataset_dir = Path(root or default_dataset_root()) / dataset_id
     manifest = read_manifest(dataset_dir)
     key = f"{power_dir(float(power_dbm))}/{split}.h5"
@@ -619,6 +626,13 @@ def load_span_split(
         n_frames,
         seed_power_dbm=cfg.seed_power(power_dbm, split),
     )
+    n_spans = int(manifest["channel"]["fiber"]["n_spans"])
+    stored = cfg.splits[split].spans(n_spans)
+    if 0 < len(stored) < n_spans and not partial_spans and {"x", "y"} & set(arrays):
+        raise ValueError(
+            f"{dataset_id}/{key} keeps only the zero-based spans {stored} of {n_spans}, "
+            "so its x and y need partial_spans=True"
+        )
     data, attrs = read_arrays(dataset_dir / key, list(arrays))
     if attrs.get("dataset_id") != dataset_id or attrs.get("split") != split:
         raise ValueError(f"{key}: file attributes do not match {dataset_id}/{split}")
@@ -642,8 +656,8 @@ def load_span_split(
         "n_frames": n_frames,
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],
-        "n_spans": int(manifest["channel"]["fiber"]["n_spans"]),
-        "stored_spans": cfg.splits[split].spans(int(manifest["channel"]["fiber"]["n_spans"])),
+        "n_spans": n_spans,
+        "stored_spans": stored,
         "n_symbols": cfg.splits[split].symbols,
         # Verified above. The dataset id covers the settings only, not the arrays.
         "sha256": {name: recorded[name]["sha256"] for name in data} if verify else {},

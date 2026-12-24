@@ -32,6 +32,7 @@ from optical_comm.forward.physics import SpanFnFactory
 from optical_comm.forward.single_polarization import Y_SKIPPED, intensity_levels
 from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
 from optical_comm.simulation.config import ChannelConfig
+from optical_comm.simulation.ofdm.config import OfdmSignalConfig
 from optical_comm.simulation.pipeline import stream_seed
 
 type Record = dict[str, Any]
@@ -974,6 +975,20 @@ def ofdm_test(subcarriers: int, *, ase: bool) -> dict[str, dict[str, Any]]:
     }
 
 
+def ofdm_payload(signal: OfdmSignalConfig, n_samples: int, stored: int) -> int:
+    """Data symbols of a tested signal. Its relaunch is compared with the first of the stored."""
+    where = f"study 5 at {signal.fft_size} subcarriers"
+    try:
+        count = ofdm.data_symbols(signal, n_samples)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from error
+    if count > stored:
+        raise ValueError(
+            f"{where}: {count} data symbols in {n_samples} DAC samples, but only {stored} stored"
+        )
+    return count
+
+
 def _evm(row: Record) -> float | None:
     return None if row["nmse"] is None else 100 * math.sqrt(row["nmse"])
 
@@ -986,7 +1001,7 @@ def _ofdm_point(
     test = ForwardLink.build(channel, link.launch_power_dbm, split.n_symbols, link.device)
     signal = channel.ofdm
     # Fewer data symbols fit next to longer training symbols. They are the first of the stored.
-    count = ofdm.data_symbols(signal, split.n_symbols)
+    count = ofdm_payload(signal, split.n_symbols, split.tx_symbols.shape[-1])
     split = replace(split, tx_symbols=split.tx_symbols[..., :count])
     launches = _launch(split, test, 5)
     receivers = []
@@ -1097,12 +1112,18 @@ def _ofdm_count(factory: Model, test: ForwardLink) -> Record:
             reported_values=_reported(5, "Transformerの乗算数", "SSFMの乗算数"),
             definition="Weight matrices only, for 200 OFDM symbols of 320 samples and 20 spans",
         ),
-        complexity=chain_count(model, OFDM_COMMON_SAMPLES, model.sps, test.n_spans),
-        reference_complexity=complexity.ssfm_link_count(
-            OFDM_COMMON_SAMPLES, model.sps, len(test.steps), test.n_spans, 1
+        common_rule_count=dict(
+            n_symbols=OFDM_COMMON_SAMPLES,
+            model=chain_count(model, OFDM_COMMON_SAMPLES, model.sps, test.n_spans),
+            reference=complexity.ssfm_link_count(
+                OFDM_COMMON_SAMPLES, model.sps, len(test.steps), test.n_spans, 1
+            ),
+            scope="Per DAC sample, for a frame of 65,536 of them instead of the evaluated "
+            f"{test.n_symbols:,}. No whole number of 320-sample OFDM symbols has that length, "
+            "so this is not a count of an evaluated frame",
         ),
-        complexity_scope="Common rules per DAC sample, for a frame of 65,536 of them. "
-        + NO_FFT_COUNT.format(test.n_samples),
+        complexity=None,
+        complexity_skipped=NO_FFT_COUNT.format(test.n_samples),
     )
 
 

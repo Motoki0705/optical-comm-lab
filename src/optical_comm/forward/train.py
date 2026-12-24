@@ -285,7 +285,9 @@ def load_examples(
     spans = len(wanted)
     sps, pols = channel.signal.sps_sim, polarizations(channel)
     for i, power in enumerate(cfg.powers_dbm):
-        teacher = data.load_span_split(dataset_id, power, split, root=root, arrays=("x", "y"))
+        teacher = data.load_span_split(
+            dataset_id, power, split, root=root, arrays=("x", "y"), partial_spans=True
+        )
         if teacher.meta["channel_hash"] != channel.config_hash():
             raise ValueError("channel config changed since the dataset was generated")
         frames, stored_spans, _, samples = teacher.x.shape

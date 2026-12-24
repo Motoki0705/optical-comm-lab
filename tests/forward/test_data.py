@@ -4,12 +4,13 @@ import json
 import math
 import shutil
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import pytest
 
 from optical_comm.data.generation import frame_seed
-from optical_comm.forward import data
+from optical_comm.forward import data, paper_metrics, physics, runner, train
 from optical_comm.forward.data import (
     SplitSpec,
     generate,
@@ -18,6 +19,7 @@ from optical_comm.forward.data import (
     power_dir,
 )
 from optical_comm.forward.link import ForwardLink
+from optical_comm.forward.terminal_training import TerminalFrames
 from optical_comm.simulation.config import load_channel_config
 
 CFG = load_forward_dataset_config("tiny")
@@ -104,6 +106,57 @@ def test_counting_only_split_has_no_spans(tiny):
     assert split.x.size == 0 and split.x_rx.shape == (1, 2, 2048 * 4)
     with pytest.raises(KeyError):
         load_span_split(dataset_id, 4.0, "test", root=root)
+
+
+def test_files_of_some_spans_are_kept_from_readers_of_the_whole_link(tmp_path):
+    """Two of three spans: training lacks the end of the link, the test its launch."""
+    every = SplitSpec(1, 1024, (4.0,), store_spans=(0, 1, 2))
+    splits = {
+        "train": replace(every, store_spans=(0, 1)),
+        "val": every,
+        "test": SplitSpec(1, 2560, (4.0,), store_spans=(1, 2)),
+    }
+    cfg = replace(CFG, splits=splits)
+    dataset_id = generate(cfg, root=tmp_path, device="cpu", log=lambda _: None)
+
+    def load(split, **kwargs):
+        return load_span_split(dataset_id, 4.0, split, root=tmp_path, **kwargs)
+
+    for arrays in (data.ARRAYS, ("x", "tx_symbols"), ("y",)):
+        with pytest.raises(ValueError, match="keeps only the zero-based spans"):
+            load("train", arrays=arrays)
+    # x_rx is the end of the whole link in every file, and the labels do not depend on spans.
+    whole = load("train", arrays=("x_rx", "tx_symbols", "tx_bits"))
+    assert whole.x.size == whole.y.size == 0 and whole.x_rx.shape == (1, 2, 4096)
+    asked = load("train", partial_spans=True)
+    assert asked.meta["stored_spans"] == (0, 1) and asked.x.shape[1] == asked.y.shape[1] == 2
+    assert load("val").x.shape[1] == 3  # naming every span is not partial
+
+    fit = replace(train.load_training_config(), powers_dbm=[4.0], scale_powers_mw=[10**0.4])
+    args = (fit.powers_dbm, fit.scale, CHANNEL, "cpu", tmp_path)
+    assert len(TerminalFrames.load(dataset_id, "val", *args).targets) == 1
+    with pytest.raises(ValueError, match="keeps only the zero-based spans"):
+        TerminalFrames.load(dataset_id, "train", *args)
+    options = dict(channel=CHANNEL, device="cpu", root=tmp_path / "out", dataset_root=tmp_path)
+    for evaluate in (
+        paper_metrics.evaluate_seq2seq,  # reads the launch only
+        partial(runner.evaluate_method, track="paper", count={}),  # reads every span
+    ):
+        with pytest.raises(ValueError, match="keeps only the zero-based spans"):
+            evaluate("m", physics.linear_span, dataset_id, 4.0, measure_time=False, **options)
+    assert not (tmp_path / "out").exists()
+
+    rows = train.load_examples(
+        dataset_id,
+        "train",
+        fit,
+        CHANNEL,
+        fdd=False,
+        device="cpu",
+        root=tmp_path,
+        training_spans=[0, 1],
+    )
+    assert rows.spans == len(rows.inputs) == 2
 
 
 @pytest.mark.parametrize("key", ["p+0.0dBm/val.h5", "p+4.0dBm/test.h5"])
