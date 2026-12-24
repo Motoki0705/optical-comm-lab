@@ -23,7 +23,7 @@ from optical_comm.forward.models.deeponet import DeepONetConfig, DeepONetSpan
 from optical_comm.forward.models.operators import FNOConfig, FNOSpan, KNOConfig, KNOSpan
 from optical_comm.forward.models.overall import CGAN, CGANConfig, DirectBiLSTM, DirectConfig
 from optical_comm.forward.models.pino import PINOConfig, PINOSpan
-from optical_comm.forward.models.seno import SENOConfig, SENOSpan
+from optical_comm.forward.models.seno import SampleSENOConfig, SampleSENOSpan, SENOConfig, SENOSpan
 from optical_comm.forward.models.ssfm import (
     LearnedSSFMConfig,
     LearnedSSFMSpan,
@@ -44,6 +44,7 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "ofdm_transformer": (OFDMTransformerSpan, OFDMTransformerConfig),
     "param_seq2seq": (ParamSeq2SeqSpan, Seq2SeqConfig),
     "seno": (SENOSpan, SENOConfig),
+    "seno_samples": (SampleSENOSpan, SampleSENOConfig),
     "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),
     "transformer": (TransformerSpan, TransformerConfig),
     "learned_ssfm": (LearnedSSFMSpan, LearnedSSFMConfig),

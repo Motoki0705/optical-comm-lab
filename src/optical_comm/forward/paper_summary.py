@@ -120,11 +120,11 @@ def _check_teachers(plan: PaperPlan) -> None:
             )
             data.checked_frame_seeds(
                 record["frames"],
-                cfg.root_seed,
+                cfg.seed_root(split),
                 split,
                 power,
                 cfg.splits[split].frames,
-                seed_power_dbm=cfg.seed_power(power),
+                seed_power_dbm=cfg.seed_power(power, split),
             )
 
 
@@ -154,7 +154,7 @@ def _training(path: Path, plan: PaperPlan) -> Record:
         s["git_dirty_src"] is False and bool(re.fullmatch("[0-9a-f]{40}", s["git_commit"])),
         "training git",
     )
-    expected = {3: "full_band_nmse", 9: "distance_cdc_snr"}.get(plan.study)
+    expected = paper.STUDIES[plan.study].status
     _check(s.get("evaluation_status") == expected, "evaluation_status")
     for candidate in s["candidates"]:
         _check_score(candidate["validation"], plan)

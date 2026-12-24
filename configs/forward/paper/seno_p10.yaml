@@ -1,0 +1,39 @@
+study: 15
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal: {symbol_rate_gbaud: 30.0}
+    fiber: {n_spans: 1, span_length_km: 80.0}
+    amplifier: {ase: false}
+    ssfm: {max_step_km: 0.1}
+dataset:
+  name: fwd_paper_seno_p10
+  channel: paper_seno_p10
+  root_seed: 780115
+  test_root_seed: 780315
+  splits:
+    train: {frames: 200, symbols: 16384, powers_dbm: &powers [10.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: *powers}
+    test:  {frames: 2, symbols: 16384, powers_dbm: *powers}
+model:
+  name: seno_p10
+  model: seno_samples
+  config: {fdd: false, block: 512, layers: 2, width: 128, heads: 4, ffn: 512, head_width: 32, window_samples: 40, output_samples: 16}
+  steps: [4]
+  changes_from_paper:
+    - "Teng 2026 Supplement Tables S1–3. Match 13,107,200 training samples and 404,260 parameters. Common Adam, normalized MSE and schedule replace AdamW. Validation/test 65,536/131,072 samples instead of 32,768 each."
+    - "Fig. S1 and Eq. (S1). Only the 10 dBm and 120 km conditions get separate baseline runs. Omit fractional steps at 5 and 10 km."
+  assumptions:
+    - "Power baseline for Eq. (S1). Train 80 km pairs at 10 dBm and evaluate only 5 x 80 km at 10 dBm."
+    - "Single carrier, DP-16QAM at 30 GBd and 4 sps from the experiment. Simulation rate and modulation unconfirmed. DP sample tokens inferred from parameter count."
+    - "No ASE even at 400 km. SSFM cap 0.1 km, phase cap 0.05 degrees. Other settings from common including RRC 0.1, 1550 nm, no precompensation, loss 0.2 dB/km, D 17, beta3 zero, gamma 1.3."
+    - "Loss-compensated 20 km rule, shared steps with end supervision only. Fixed training power scale. Pre-EDFA field NMSE."
+    - "Zero-padded parallel CNNs (32 channels per branch), ReLU, extra LayerNorm before post-norm encoder, no dropout or positional encoding. ReLU head. Predict central 16 of 40 samples, stride 16. Tile 512 symbols."
+    - "Frame layout and seeds above. Shared test symbols only, independent training and validation. Common validation selection, seed 0 and budget."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [10.0]
+training_spans: all

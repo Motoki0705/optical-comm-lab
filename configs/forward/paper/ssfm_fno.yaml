@@ -1,0 +1,36 @@
+study: 12
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal: {symbol_rate_gbaud: 64.0}
+    fiber: {n_spans: 30}
+    amplifier: {ase: true}
+    ssfm: {max_step_km: 0.1}
+dataset:
+  name: fwd_paper_ssfm_fno
+  channel: paper_ssfm_fno
+  root_seed: 780012
+  splits:
+    train: {frames: 4, symbols: 16384, powers_dbm: &powers [0.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: *powers}
+    test:  {frames: 2, symbols: 16384, powers_dbm: *powers}
+model:
+  name: ssfm_fno
+  model: ssfm_fno
+  config: {fdd: true, layers: 4, width: 16, block: 512, pad: 64}
+  changes_from_paper:
+    - "T. Zhang 2025 abstract, single carrier up to 2400 km. C Fig. 10 / Table 1 for 64 GBd, 80 km units and ASE after correction. Exclude WDM."
+  assumptions:
+    - "DP-16QAM, 0 dBm, 30 identical spans. Adopt the fixed 0.1 km comparator as teacher."
+    - "One symmetric coarse step and a zero-initialized additive FNO residual in inverse-linear coordinates. Shared weights, fixed scale."
+    - "Four layers, width 16, DC through 0.55 Rs with nearest training bins, central 512 of cyclic 64+512+64 crops. Infer whole frames."
+    - "Same ASE, pooled post-CDC constellation SNR at 800/1600/2400 km. Original SNR definition unknown."
+    - "Other channel settings from common including 4 sps, RRC 0.1, 1550 nm, no precompensation, loss 0.2 dB/km, D 17, beta3 zero, gamma 1.3, NF 5 dB, phase cap 0.05 degrees."
+    - "Frame counts, length and seeds above. Common Adam, normalized MSE, validation selection, seed 0 and common budget."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [1.0]
+training_spans: all

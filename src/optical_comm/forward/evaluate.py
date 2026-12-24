@@ -16,6 +16,7 @@ Decisions, BER, Q and SNR use the compensation study's functions
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -27,7 +28,7 @@ from optical_comm.baselines.dbp import DbpConfig, dbp_equalize
 from optical_comm.dsp.chain import common_dsp
 from optical_comm.evaluation.metrics import ber_report, q_from_ber, snr_db
 from optical_comm.forward.data import SpanSplit
-from optical_comm.forward.link import ForwardLink, reference_steps
+from optical_comm.forward.link import ForwardLink, SpanFn, reference_steps
 from optical_comm.forward.physics import SpanFnFactory, linear_span
 from optical_comm.forward.surrogate import LinkMap
 from optical_comm.simulation.config import ChannelConfig
@@ -178,22 +179,22 @@ def residual_quantiles(
 
 
 def chain_without_ase(
-    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, spans: Sequence[int]
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    spans: Sequence[int],
+    *,
+    checked: bool = False,
 ) -> list[dict[str, Any]]:
     """Chained NMSE against the precise SSFM when neither chain has any ASE."""
     quiet = replace(link, channel=link.channel.with_overrides({"amplifier": {"ase": False}}))
     span_fn = factory(quiet)
-    sums = {k: ErrorSums() for k in spans}
+    errors = SpanErrors(spans, checked=checked)
     with torch.no_grad():
         for frame, seed in enumerate(split.frame_seeds()):
-            ref = model = quiet.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
-            for k in range(max(spans)):
-                y_ref = quiet.reference_span(ref, k)
-                y_model = span_fn(model, k)
-                if k + 1 in sums:
-                    sums[k + 1].add(_sum_sq(y_model - y_ref), _sum_sq(y_ref))
-                ref, model = quiet.amplify(y_ref, seed, k), quiet.amplify(y_model, seed, k)
-    return [{"span": k, **sums[k].report()} for k in spans]
+            x = quiet.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
+            errors.advance(quiet, span_fn, seed, x, x, 0, max(spans))
+    return errors.report()["chained"]
 
 
 def eval_positions(n_symbols: int, guard: int = GUARD_SYMBOLS) -> slice:
@@ -216,7 +217,7 @@ def recovered_symbols(
 
 
 def polarization_snr(
-    tx: np.ndarray, reference: np.ndarray, model: np.ndarray, guard: int = GUARD_SYMBOLS
+    tx: np.ndarray, reference: np.ndarray, model: np.ndarray | None, guard: int = GUARD_SYMBOLS
 ) -> dict[str, Any]:
     """Pool [frame, polarization, symbol] energies before taking any logarithms."""
     window = eval_positions(tx.shape[-1], guard)
@@ -224,6 +225,10 @@ def polarization_snr(
     signal = np.sum(np.abs(target) ** 2, axis=(0, 2))
     results: dict[str, Any] = {"X": {}, "Y": {}}
     for system, recovered in (("reference", reference), ("model", model)):
+        if recovered is None:
+            for row in results.values():
+                row[system] = {"sum_sq_signal": None, "sum_sq_error": None, "snr_db": None}
+            continue
         error = np.sum(np.abs(recovered[:, :, window] - target) ** 2, axis=(0, 2))
         for pol, row in enumerate(results.values()):
             row[system] = {
@@ -241,9 +246,104 @@ def polarization_snr(
     return results
 
 
+def _diverged(span: int, reason: str) -> dict[str, Any]:
+    return {"status": "diverged", "first_diverged_span": span, "reason": reason}
+
+
+class SpanErrors:
+    """Compare pre-EDFA fields, optionally checking for divergence during paper evaluation."""
+
+    def __init__(
+        self, spans: Sequence[int], *, one_step: bool = False, checked: bool = True
+    ) -> None:
+        self.chained = {k: ErrorSums() for k in spans}
+        self.one_step = {k: ErrorSums() for k in spans} if one_step else {}
+        self.checked = checked
+        self.first_diverged: int | None = None
+
+    def advance(
+        self,
+        link: ForwardLink,
+        span_fn: SpanFn,
+        seed: np.random.SeedSequence,
+        ref: torch.Tensor,
+        model: torch.Tensor | None,
+        first: int,
+        stop: int,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Continue through span stop. One-step comparisons always restart from the teacher."""
+        if self.checked and first == 0 and not torch.isfinite(ref).all():
+            raise ValueError("non-finite launch field")
+        linear = linear_span(link) if self.one_step else None
+        for k in range(first, stop):
+            span = k + 1
+            y = link.reference_span(ref, k)
+            if self.checked and not math.isfinite(_sum_sq(y)):
+                raise ValueError(f"non-finite reference at span {span}")
+            if linear is not None and span in self.one_step:
+                self.one_step[span].add(
+                    _sum_sq(span_fn(ref, k) - y), _sum_sq(y), _sum_sq(y - linear(ref, k))
+                )
+            ref = link.amplify(y, seed, k)
+            if self.checked and not torch.isfinite(ref).all():
+                raise ValueError(f"non-finite amplified reference at span {span}")
+            prediction = None
+            if model is not None:
+                prediction = span_fn(model, k)
+                if prediction.shape != y.shape:
+                    raise ValueError("span function changed the field shape")
+                model = link.amplify(prediction, seed, k)
+                if self.checked and not math.isfinite(_sum_sq(model)):
+                    # Do not feed a divergent field to another span or to the receiver.
+                    self.first_diverged = min(span, self.first_diverged or span)
+                    model = None
+            if span in self.chained:
+                if prediction is None or model is None:
+                    self.chained[span].signal += _sum_sq(y)
+                else:
+                    self.chained[span].add(_sum_sq(prediction - y), _sum_sq(y))
+        return ref, model
+
+    def _row(self, span: int, sums: ErrorSums, one_step: bool) -> dict[str, Any]:
+        row = {"span": span, **sums.report()}
+        if not self.checked:
+            return row
+        if not math.isfinite(sums.signal) or not math.isfinite(sums.nonlinear):
+            raise ValueError(f"non-finite reference energy at span {span}")
+        if sums.signal == 0:
+            raise ValueError(f"zero reference energy at span {span}")
+        if not one_step:
+            for key in ("nl_residual_nmse", "nl_residual_withheld", "sum_sq_nonlinear"):
+                del row[key]
+            row["nl_residual_skipped"] = "linear residual measured only for one-step comparisons"
+        lost = not one_step and self.first_diverged is not None and self.first_diverged <= span
+        if lost or any(
+            v is not None and not math.isfinite(v)
+            for v in (sums.error, row["nmse"], row.get("nl_residual_nmse"))
+        ):
+            first = self.first_diverged if lost else span
+            row.update(_diverged(first, "non-finite model field or error energy"))
+            row.update(nmse=None, sum_sq_error=None)
+            if one_step:
+                row["nl_residual_nmse"] = None
+        return row
+
+    def report(self) -> dict[str, Any]:
+        return {
+            name: [self._row(k, s, name == "one_step") for k, s in sums.items()]
+            for name, sums in (("chained", self.chained), ("one_step", self.one_step))
+            if sums
+        }
+
+
 @torch.no_grad()
 def cdc_by_distance(
-    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, spans: Sequence[int]
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    spans: Sequence[int],
+    *,
+    errors: SpanErrors | None = None,
 ) -> list[dict[str, Any]]:
     """Continue both post-EDFA fields at each checkpoint. CDC sees only the distance so far."""
     span_fn = factory(link)
@@ -253,25 +353,58 @@ def cdc_by_distance(
     }
     reference = {k: np.empty_like(split.tx_symbols) for k in spans}
     model = {k: np.empty_like(split.tx_symbols) for k in spans}
+    # Replay the precise trajectory from x_0. Stored complex64 teachers would
+    # leave a quantization floor even when evaluating the reference against itself.
+    failures = {}
     for frame, seed in enumerate(split.frame_seeds()):
         tx = split.tx_symbols[frame]
         x_ref = x_model = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
         first = 0
         for k, rx in receivers.items():
-            x_ref = link.propagate(x_ref, seed, n_spans=k - first, first_span=first)
-            x_model = link.propagate(x_model, seed, span_fn, n_spans=k - first, first_span=first)
+            if errors is None:
+                # Preserve the published distance study's propagation and draw order.
+                x_ref = link.propagate(x_ref, seed, n_spans=k - first, first_span=first)
+                x_model = link.propagate(
+                    x_model, seed, span_fn, n_spans=k - first, first_span=first
+                )
+            else:
+                x_ref, x_model = errors.advance(link, span_fn, seed, x_ref, x_model, first, k)
             first = k
             reference[k][frame] = recovered_symbols(x_ref.cpu().numpy(), tx, rx, "cdc")
-            model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
-    return [
-        {
-            "span": k,
-            "distance_km": rx.channel.link_length / 1000,
-            "guard_symbols": GUARD_SYMBOLS,
-            "polarizations": polarization_snr(split.tx_symbols, reference[k], model[k]),
-        }
-        for k, rx in receivers.items()
-    ]
+            if errors is None:
+                model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
+                continue
+            if not np.isfinite(reference[k][frame]).all():
+                raise ValueError(f"non-finite reference CDC at span {k}")
+            if x_model is None:
+                failures[k] = _diverged(
+                    errors.first_diverged or k, "non-finite model field or energy"
+                )
+                continue
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
+                    if not np.isfinite(model[k][frame]).all():
+                        raise FloatingPointError
+            except (FloatingPointError, OverflowError):
+                failures[k] = _diverged(k, "non-finite model receiver or CDC output")
+
+    points = []
+    for k, rx in receivers.items():
+        # Compute the reference even when one frame invalidates the pooled model SNR.
+        pols = polarization_snr(
+            split.tx_symbols, reference[k], None if k in failures else model[k], guard=GUARD_SYMBOLS
+        )
+        points.append(
+            {
+                "span": k,
+                "distance_km": rx.channel.link_length / 1000,
+                "guard_symbols": GUARD_SYMBOLS,
+                "polarizations": pols,
+                **failures.get(k, {}),
+            }
+        )
+    return points
 
 
 def symbol_metrics(

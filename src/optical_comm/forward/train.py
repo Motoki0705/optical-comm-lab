@@ -15,7 +15,6 @@ import time
 import traceback
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
@@ -46,6 +45,7 @@ from optical_comm.forward.models.bilstm import Seq2SeqSpan
 from optical_comm.forward.models.overall import CGAN, DirectBiLSTM
 from optical_comm.forward.models.pino import PINOSpan
 from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.paper_studies import STUDIES
 from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.surrogate import (
     LinkMap,
@@ -79,9 +79,11 @@ class ModelSpec:
     steps: Sequence[int] = ()
 
     def candidates(self) -> list[dict[str, Any]]:
-        if self.model == "learned_ssfm":
+        if self.model in ("learned_ssfm", "seno_samples"):
             if self.pads or self.windows or not self.steps or min(self.steps) < 1:
-                raise ValueError("Learned SSFM needs positive step counts")
+                raise ValueError(
+                    f"{self.model} needs positive step counts without window or pad grids"
+                )
             return [dict(self.config, steps=k) for k in self.steps]
         if self.model == "seno":
             if (
@@ -912,32 +914,26 @@ def run_training(
                 if paper is not None and not paper.supports_evaluation:
                     summary["evaluation_status"] = "not_implemented"
                     raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装")
-                test_symbols = manifest["config"]["splits"]["test"]["symbols"]
-                if paper is not None and paper.study in (3, 9):
+                if paper is not None:
+                    study = STUDIES[paper.study]
                     span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
-                    if paper.study == 3:
-                        evaluate_power = runner.evaluate_full_band
-                        status = "full_band_nmse"
-                    else:
-                        count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
-                        evaluate_power = partial(runner.evaluate_distance_cdc, count=count)
-                        status = "distance_cdc_snr"
                     for power in cfg.powers_dbm:
-                        evaluate_power(
+                        study.evaluate(
+                            paper,
                             name,
                             span_factory,
-                            dataset_id,
                             power,
-                            channel=channel,
                             device=device,
                             root=root,
                             dataset_root=dataset_root,
                             measure_time=measure_time,
                             provenance={"checkpoint": "best.pt", **summary["best"]},
                         )
-                    summary["evaluation_status"] = status
-                    runner._write_json(path, summary)
+                    if study.status is not None:
+                        summary["evaluation_status"] = study.status
+                        runner._write_json(path, summary)
                     return summary
+                test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
                 factory = (
                     LinkMap(model, cfg.scale, cfg.batch_positions)
@@ -957,7 +953,6 @@ def run_training(
                         dataset_root=dataset_root,
                         q_dataset_id=q_dataset_id,
                         measure_time=measure_time,
-                        channel=paper.channel if paper else None,
                         provenance={"checkpoint": "best.pt", **summary["best"]},
                     )
         except Exception as exc:
