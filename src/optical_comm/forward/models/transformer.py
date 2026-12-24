@@ -7,7 +7,8 @@ for the choices made when adapting the architecture to the common channel.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import ClassVar
 
 import torch
 from torch import Tensor, nn
@@ -146,3 +147,32 @@ class OFDMTransformerSpan(SpanSurrogate):
             1,
             "Eight linear groups, mixing, FFN, two affine LayerNorms and head. No attention.",
         )
+
+
+class ScalarOFDMTransformerSpan(OFDMTransformerSpan):
+    """Study 5's own encoder: X only, with two ``width x width`` projections instead of one.
+
+    The reported multiplications fit the head block of an encoder without its attention: the
+    projection of the eight heads, then the one that joins them. The adaptation above has one.
+    """
+
+    name = "ofdm_transformer_sp"
+    polarizations: ClassVar[int] = 1
+
+    def __init__(self, config: OFDMTransformerConfig, sps: int) -> None:
+        super().__init__(config, sps)
+        d = config.width
+        self.mix = nn.Sequential(nn.Linear(d, d), nn.Linear(d, d))
+
+    def loss(self, predicted: Tensor, target: Tensor) -> Tensor:
+        """Relative squared error of the batch, Eq. (8) of the paper."""
+        return (predicted - target).square().sum() / target.square().sum()
+
+    def matrix_products(self) -> int:
+        """Multiplications of one output position by the paper's rule: weight matrices only."""
+        layers = (m for m in self.modules() if isinstance(m, nn.Linear))
+        return sum(m.in_features * m.out_features for m in layers)
+
+    def op_count(self) -> WindowOps:
+        ops = super().op_count()
+        return replace(ops, real_mults=ops.real_mults + self.config.width**2)

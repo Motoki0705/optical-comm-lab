@@ -103,6 +103,10 @@ class SpanSurrogate(nn.Module):
         """Window: [B, L, features + requires_power] -> [B, out, features]. Field: [2, n]."""
         raise NotImplementedError
 
+    def loss(self, predicted: Tensor, target: Tensor) -> Tensor:
+        """Training loss of normalized waveforms."""
+        return nn.functional.mse_loss(predicted, target)
+
     def op_count(self) -> WindowOps:
         raise NotImplementedError
 
