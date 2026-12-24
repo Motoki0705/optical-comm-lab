@@ -24,20 +24,20 @@ from optical_comm.simulation.config import load_channel_config
 
 PAPER = Path(__file__).resolve().parents[2] / "configs" / "forward" / "paper"
 PLANS = sorted(PAPER.glob("*.yaml"))
-SCALAR = {"fno"}  # single-polarization studies
-OWN_TEST = {"param_seq2seq": 3.5, "fno": 0.0}  # the one stored power of a test sweep
+LINK = {"cgan", "cgan_1000km"}  # whole-link maps, whose teachers keep no span fields
+SCALAR = {"fno", *LINK}  # single-polarization studies
+# The one stored power of a test sweep.
+OWN_TEST = {"param_seq2seq": 3.5, "fno": 0.0, "cgan": 0.0, "cgan_1000km": 0.0}
 
 
 def test_paper_inventory() -> None:
     assert {"co_lstm", "kno", "fdd_bilstm"} <= {file.stem for file in PLANS}
     plans = [load_config_mapping(file, "forward/paper")[0] for file in PLANS]
-    other = [plan["study"] for plan in plans if plan["study"] != 15]
+    several = {2: LINK, 15: {"seno", "seno_p10", "seno_d120"}}
+    other = [plan["study"] for plan in plans if plan["study"] not in several]
     assert len(set(other)) == len(other)
-    assert {plan["model"]["name"] for plan in plans if plan["study"] == 15} == {
-        "seno",
-        "seno_p10",
-        "seno_d120",
-    }
+    for study, names in several.items():
+        assert {plan["model"]["name"] for plan in plans if plan["study"] == study} == names
     assert len({plan["dataset"]["root_seed"] for plan in plans}) == len(plans)
 
 
@@ -80,7 +80,7 @@ def test_paper_plan(path: Path) -> None:
         own_test = role == "test" and path.stem in OWN_TEST
         expected = (OWN_TEST[path.stem],) if own_test else tuple(cfg.powers_dbm)
         assert split.powers_dbm == expected
-        assert split.store_spans is not own_test
+        assert split.store_spans is not (own_test or path.stem in LINK)
         if link.signal.n_channels > 1:
             bins = split.symbols * link.signal.channel_spacing_ghz / link.signal.symbol_rate_gbaud
             assert math.isclose(bins, round(bins), abs_tol=1e-9)

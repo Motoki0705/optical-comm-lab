@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import ClassVar
 
 import torch
@@ -38,9 +40,22 @@ class CGANConfig:
     l1_weight: float = 1.0
 
 
-def _network(inputs: int, outputs: int, width: int) -> nn.Sequential:
+@dataclass(frozen=True)
+class ScalarCGANConfig:
+    """Hidden widths of Yang 2021, Fig. 6. Eq. (10) gives the reported counts with them."""
+
+    fdd: bool = False
+    half_window: int = 20
+    latent: int = 10
+    widths: Sequence[int] = (288, 256, 64)
+    discriminator_widths: Sequence[int] = (256, 256, 64)
+    discriminator_lr: float = 0.0005
+    l1_weight: float = 1.0
+
+
+def _network(inputs: int, outputs: int, widths: Sequence[int]) -> nn.Sequential:
     modules: list[nn.Module] = []
-    for _ in range(3):
+    for width in widths:
         modules.extend([nn.Linear(inputs, width), nn.BatchNorm1d(width), nn.LeakyReLU(0.2)])
         inputs = width
     modules.append(nn.Linear(inputs, outputs))
@@ -56,12 +71,18 @@ class CGAN(SpanSurrogate):
     kind: ClassVar[Kind] = "link"
     requires_power = True
 
-    def __init__(self, config: CGANConfig, sps: int) -> None:
+    def __init__(self, config: CGANConfig | ScalarCGANConfig, sps: int) -> None:
         super().__init__(config, sps)
         if config.fdd or config.latent < 1 or config.l1_weight <= 0:
             raise ValueError("CGAN needs direct coordinates, latent noise and L1")
         self.condition_size = self.context().length * self.features + 1
-        self.generator = _network(self.condition_size + config.latent, self.features, config.width)
+        self.generator = _network(
+            self.condition_size + config.latent, self.features, self.hidden_widths()[0]
+        )
+
+    def hidden_widths(self) -> tuple[Sequence[int], Sequence[int]]:
+        """Generator and discriminator."""
+        return (self.config.width,) * 3, (self.config.width,) * 3
 
     def context(self) -> SpanContext:
         m = self.config.half_window
@@ -69,7 +90,7 @@ class CGAN(SpanSurrogate):
 
     def discriminator(self) -> nn.Sequential:
         """Fresh training-only network, with one logit per conditional example."""
-        return _network(self.condition_size + self.features, 1, self.config.width)
+        return _network(self.condition_size + self.features, 1, self.hidden_widths()[1])
 
     def condition(self, x: Tensor) -> Tensor:
         if x.shape[-1] != self.features + 1:
@@ -82,13 +103,24 @@ class CGAN(SpanSurrogate):
         return self.generator(torch.cat((self.condition(x), z), dim=1)).unsqueeze(1)
 
     def op_count(self) -> WindowOps:
-        h = self.config.width
-        dense = h * (self.condition_size + self.config.latent + 2 * h + self.features)
+        hidden = self.hidden_widths()[0]
+        sizes = (self.condition_size + self.config.latent, *hidden, self.features)
+        dense = sum(a * b for a, b in pairwise(sizes))
         # Inference BN is affine (one product), LeakyReLU counts one slope product.
         return WindowOps(
-            dense + 6 * h,
-            3 * h,
+            dense + 2 * sum(hidden),
+            sum(hidden),
             self.n_params(),
             1,
             "Generator only. Affine BN and LeakyReLU each cost one product.",
         )
+
+
+class ScalarCGAN(CGAN):
+    """CGAN of one polarization with the paper's own layer widths."""
+
+    name = "cgan_sp"
+    polarizations: ClassVar[int] = 1
+
+    def hidden_widths(self) -> tuple[Sequence[int], Sequence[int]]:
+        return self.config.widths, self.config.discriminator_widths

@@ -17,7 +17,7 @@ Decisions, BER, Q and SNR use the compensation study's functions
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -156,6 +156,28 @@ def received_errors(fields: Sequence[np.ndarray], split: SpanSplit) -> ErrorSums
 def received_nmse(fields: Sequence[np.ndarray], split: SpanSplit) -> float:
     sums = received_errors(fields, split)
     return sums.error / sums.signal
+
+
+def waveform_errors(
+    fields: Sequence[np.ndarray], references: Sequence[np.ndarray] | np.ndarray
+) -> dict[str, float]:
+    """``sum((f(model) - f(reference))²) / sum(f(reference)²)`` over all frames and samples,
+    for the complex field, its amplitude and its power."""
+    forms: dict[str, Callable[[np.ndarray], np.ndarray]] = {
+        "nmse": lambda e: e,
+        "amplitude_nmse": np.abs,
+        "power_nmse": lambda e: np.abs(e) ** 2,
+    }
+
+    def energy(e: np.ndarray) -> float:
+        return float(np.sum(np.abs(e) ** 2, dtype=np.float64))
+
+    result = {}
+    with np.errstate(over="ignore", invalid="ignore"):  # the caller checks for finite values
+        for name, form in forms.items():
+            pairs = [(form(y), form(x)) for y, x in zip(fields, references, strict=True)]
+            result[name] = sum(energy(y - x) for y, x in pairs) / sum(energy(x) for _, x in pairs)
+    return result
 
 
 def residual_quantiles(

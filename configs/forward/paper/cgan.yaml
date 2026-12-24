@@ -1,0 +1,63 @@
+study: 2
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  # Scalar NLSE, 2 pi n2 / (lambda Aeff) from Table I: n2 2.6e-8 um2/W, Aeff 80 um2, 1550 nm.
+  # fiber.gamma_per_w_km becomes 9/8 of this value (docs/forward/paper.md).
+  single_polarization: {gamma_sp_per_w_km: 1.3174420805}
+  overrides:
+    signal: {symbol_rate_gbaud: 30.0}
+    # beta3 from the slope 0.075 ps/(nm2 km) and D of Table I.
+    fiber: {n_spans: 4, span_length_km: 50.0, dispersion_ps_per_nm_km: 16.75, beta3_ps3_per_km: 0.15716679}
+    amplifier: {ase: true, noise_figure_db: 5.0}
+    ssfm: {max_step_km: 1.0}
+dataset:
+  name: fwd_paper_cgan
+  channel: paper_cgan
+  root_seed: 780002
+  test_root_seed: 780302
+  splits:
+    # 1,048,576 examples over the four powers. The paper has 10^6.
+    # The map covers the whole link, so no span fields are kept.
+    train: {frames: 4, symbols: 65536, powers_dbm: &powers [-2.0, 0.0, 2.0, 4.0], store_spans: false}
+    val:   {frames: 1, symbols: 65536, powers_dbm: *powers, store_spans: false}
+    # Seeds and symbols only. The evaluation launches these frames at the 8 test powers.
+    test:  {frames: 2, symbols: 65536, powers_dbm: [0.0], store_spans: false}
+model:
+  name: cgan
+  model: cgan_sp
+  config:
+    fdd: false
+    latent: 10
+    widths: [288, 256, 64]
+    discriminator_widths: [256, 256, 64]
+    discriminator_lr: 0.0005
+    l1_weight: 1.0
+  windows: [41]
+  changes_from_paper:
+    - "Yang 2021 (arXiv:2002.12648v2). Confirmed there: single-polarization 16QAM, 30 GBd, 4 samples, 50 km spans, Table I fibre, NF 5 dB with ASE, whole link in one pass, five symbols per span on each side, power in mW, latent 10, one symbol out, Fig. 6 layers with BN and leaky ReLU, He initialization, zero biases, Eq. (6) input and output scaling, minimax loss plus L1, labels in [0.7,1.2] and [0,0.3], Adam 0.0005 for both networks, batch 500."
+    - "Teacher steps of at most 0.05 degrees and 1 km. The paper's fixed step is 0.01 km. The step check compares both before the first teacher."
+    - "200 km only, launched at the eight powers of Figs. 14 and 15. The other distances, 10 dBm and the other formats are left out."
+    - "Random windows with replacement instead of epochs. 40,000 updates cover 19 times the training symbols."
+    - "Common gradient-norm limit of 1 for both networks. The paper gives none."
+  assumptions:
+    - "One example is one output symbol with its window, because 20 epochs of 2000 batches of 500 give 10^6 examples per epoch. The 10^6 examples are read as the total of the four powers."
+    - "40,000 updates, which the paper states for (50 km, 10 dBm)."
+    - "Loss as in the text, log(1 - D(G)) plus the summed absolute error of the 8 outputs with weight 1. The weight and the sum are not stated."
+    - "One D then one G update on the same batch. D sees real and generated examples in one batch, G sees D with fixed statistics. Leaky slope 0.2. The sigmoid of D is part of the loss."
+    - "One scale, the root mean launch power over the training powers, for input and output. Eq. (6) uses the RMS of each."
+    - "The checkpoint with the lowest mean log10 of Eq. (7) on validation, checked every 1000 updates. No early stop. The paper names no selection."
+    - "The generator's latent is drawn once per symbol from seed stream 3 in validation and test."
+    - "RRC 0.1, no precompensation, ASE at the full simulation bandwidth, no receiver filter before Eq. (7)."
+    - "Frame counts, length and seeds above. Two test frames at every power, the same symbols and ASE."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [0.6309573444801932, 1.0, 1.5848931924611136, 2.51188643150958]
+    batch_positions: 500
+    learning_rates: [5.0e-4]
+    candidate_updates: 1  # one candidate, nothing to select
+    max_updates: 40000
+    patience: 40
+training_spans: all

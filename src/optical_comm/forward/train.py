@@ -31,6 +31,7 @@ from optical_comm.forward.evaluate import (
     recovered_symbols,
     seed_of,
     symbol_metrics,
+    waveform_errors,
 )
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS, build_model
@@ -42,7 +43,7 @@ from optical_comm.forward.models.base import (
     steps_to_field,
 )
 from optical_comm.forward.models.bilstm import Seq2SeqSpan
-from optical_comm.forward.models.overall import CGAN, DirectBiLSTM
+from optical_comm.forward.models.overall import CGAN, DirectBiLSTM, ScalarCGAN
 from optical_comm.forward.models.pino import PINOSpan
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
@@ -321,9 +322,14 @@ class LinkValidation:
     def score(self, model: SpanSurrogate, batch_positions: int) -> dict[str, Any]:
         factory = LinkMap(model, self.scale, batch_positions)
         values = {}
+        # The paper of the scalar CGAN compares Eq. (7), so its checkpoints are ranked by it.
+        by_power = isinstance(model, ScalarCGAN)
+        by_snr = factory.unpaired and not by_power
         for split, link, reference_snr in self.frames:
             fields = received_fields(factory, split, link)
-            if factory.unpaired:
+            if by_power:
+                value = waveform_errors(fields, split.x_rx)["power_nmse"]
+            elif by_snr:
                 snr = _dbp_snr(fields, split, link)
                 if reference_snr is None:
                     raise ValueError("CGAN needs a validation DBP reference")
@@ -333,10 +339,11 @@ class LinkValidation:
             if not math.isfinite(value):
                 raise FloatingPointError("non-finite link validation")
             values[str(link.launch_power_dbm)] = value
-        if factory.unpaired:
+        if by_snr:
             return {"score": sum(values.values()) / len(values), "abs_delta_snr_db": values}
         logs = [math.log10(max(r, sys.float_info.min)) for r in values.values()]
-        return {"score": sum(logs) / len(logs), "received_nmse": values}
+        name = "received_power_nmse" if by_power else "received_nmse"
+        return {"score": sum(logs) / len(logs), name: values}
 
 
 def _dbp_snr(fields: Sequence[np.ndarray], split: data.SpanSplit, link: ForwardLink) -> float:
@@ -405,7 +412,9 @@ def _link_examples(
             for rows, field in ((inputs, x), (targets, y)):
                 signal = (field[: link.polarizations] / cfg.scale).to(torch.complex64)
                 rows.append(field_to_steps(signal, channel.signal.sps_sim))
-    validation = load_link_validation(dataset_id, cfg, channel, device, root, cgan=cgan)
+    # The scalar CGAN is not ranked by its SNR and needs no DBP reference.
+    dbp = cgan and polarizations(channel) == 2
+    validation = load_link_validation(dataset_id, cfg, channel, device, root, cgan=dbp)
     return Examples(torch.stack(inputs), torch.stack(targets), cfg.powers_dbm), validation
 
 
@@ -641,7 +650,8 @@ class _Trainer:
         stale = 0
         for step in range(1, budget + 1):
             try:
-                lr = schedule.lr_at(step - 1)
+                # Yang 2021 gives one constant rate for both networks.
+                lr = rate if isinstance(model, ScalarCGAN) else schedule.lr_at(step - 1)
                 optimizer.param_groups[0]["lr"] = lr
                 optimizer.zero_grad(set_to_none=True)
                 if isinstance(model, PINOSpan):
@@ -931,9 +941,10 @@ def run_training(
                 val = load_examples(
                     dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
                 )
-            elif spec.model in ("direct_bilstm", "cgan"):
+            elif MODELS[spec.model][0].kind == "link":
+                cgan = spec.model != "direct_bilstm"
                 train, val = _link_examples(
-                    dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
+                    dataset_id, cfg, channel, device, dataset_root, cgan=cgan
                 )
             elif spec.model == "learned_ssfm_link":
                 train, val = (
@@ -976,15 +987,19 @@ def run_training(
                 if paper is not None and not paper.supports_evaluation:
                     summary["evaluation_status"] = "not_implemented"
                     raise NotImplementedError(f"研究{paper.study} の研究固有評価は未実装")
+                factory = (
+                    LinkMap(model, cfg.scale, cfg.batch_positions)
+                    if model.kind == "link"
+                    else surrogate_factory(model, cfg.scale, cfg.batch_positions)
+                )
                 if paper is not None:
                     study = STUDIES[paper.study]
-                    span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
                     # Same as the training powers unless a study keeps its own test split.
                     for power in paper.dataset.splits["test"].powers_dbm:
                         study.evaluate(
                             paper,
                             name,
-                            span_factory,
+                            factory,
                             power,
                             device=device,
                             root=root,
@@ -998,11 +1013,6 @@ def run_training(
                     return summary
                 test_symbols = manifest["config"]["splits"]["test"]["symbols"]
                 count = chain_count(model, test_symbols, model.sps, channel.fiber.n_spans)
-                factory = (
-                    LinkMap(model, cfg.scale, cfg.batch_positions)
-                    if model.kind == "link"
-                    else surrogate_factory(model, cfg.scale, cfg.batch_positions)
-                )
                 for power in cfg.powers_dbm:
                     runner.evaluate_method(
                         name,

@@ -94,12 +94,14 @@ def load_plan(name: str | Path) -> PaperPlan:
     powers = tuple(training.powers_dbm)
     # A study with its own test split checks that split itself.
     paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].own_test]
+    stored = not STUDIES[study].link_teacher
     if (
         set(dataset.splits) != set(data.SPLITS)
-        or any(not s.store_spans or s.powers_dbm != powers for s in paired)
+        or any(s.store_spans is not stored or s.powers_dbm != powers for s in paired)
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
-        raise ValueError("paper plans need span teachers at all training powers in each split")
+        kind = "span teachers" if stored else "received fields without span teachers"
+        raise ValueError(f"paper plans need {kind} at all training powers in each split")
     if STUDIES[study].count_link and any(
         s.symbols & (s.symbols - 1) for s in dataset.splits.values()
     ):

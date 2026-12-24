@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from optical_comm.forward import evaluate, paper_metrics, runner
 from optical_comm.forward.physics import SpanFnFactory
-from optical_comm.forward.surrogate import SpanMap, chain_count
+from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
 from optical_comm.forward.teacher_steps import StepRule, longest_step_km
 
 if TYPE_CHECKING:
@@ -26,6 +26,7 @@ class Study:
     count_link: bool = True
     step_rule: StepRule | None = None  # required before generating a wide-band teacher
     own_test: bool = False  # the test split holds only seeds and symbols for a sweep
+    link_teacher: bool = False  # the model maps the whole link and needs no span fields
 
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model != self.model:
@@ -33,14 +34,19 @@ class Study:
         self.check_plan(plan)
 
     def evaluate(
-        self, plan: PaperPlan, name: str, factory: SpanFnFactory, power: float, **kwargs: Any
+        self,
+        plan: PaperPlan,
+        name: str,
+        factory: SpanFnFactory | LinkMap,
+        power: float,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         # Also protect callers that construct/replace a plan without load_plan.
         self.check(plan)
         # Equal to the training powers unless the study keeps its own test split.
         if power not in plan.dataset.splits["test"].powers_dbm:
             raise ValueError(f"unexpected test power {power} for study {plan.study}")
-        if self.count_link and isinstance(factory, SpanMap):
+        if self.count_link and isinstance(factory, SpanMap | LinkMap):
             symbols = plan.dataset.splits["test"].symbols
             kwargs["count"] = chain_count(
                 factory.model, symbols, factory.model.sps, plan.channel.fiber.n_spans
@@ -117,6 +123,33 @@ def _scalar(plan: PaperPlan, **conditions: Any) -> None:
 def _fno(plan: PaperPlan) -> None:
     _scalar(plan, rate=28, spans=15, powers=paper_metrics.FNO_TRAINING_DBM, gamma_sp=1.3)
     _seed_only_test(plan, 0, 780306)
+
+
+def _cgan(plan: PaperPlan) -> None:
+    if plan.model.name not in paper_metrics.CGAN_LINKS:
+        raise ValueError("study 2 requires a named CGAN plan")
+    link = paper_metrics.CGAN_LINKS[plan.model.name]
+    _scalar(
+        plan,
+        rate=30,
+        spans=link.spans,
+        span_km=50,
+        powers=link.trained,
+        gamma_sp=1.3174420805,
+    )
+    fiber, config = plan.channel.fiber, plan.model.config
+    if (
+        (fiber.dispersion_ps_per_nm_km, fiber.beta3_ps3_per_km) != (16.75, 0.15716679)
+        or tuple(plan.model.windows) != (10 * link.spans + 1,)
+        or config.get("latent") != 10
+        or tuple(config.get("widths", ())) != (288, 256, 64)
+        or tuple(config.get("discriminator_widths", ())) != (256, 256, 64)
+    ):
+        raise ValueError(
+            "study 2 requires D 16.75 with slope 0.075, five symbols per span on each side, "
+            "latent 10 and the layer widths of Fig. 6"
+        )
+    _seed_only_test(plan, 0, 780302)
 
 
 # Each name identifies the training power and length of one teacher fibre.
@@ -253,6 +286,21 @@ def _coded(plan: PaperPlan) -> None:
 
 
 STUDIES = {
+    2: Study(
+        "cgan_sp",
+        _cgan,
+        paper_metrics.evaluate_cgan,
+        "power_nmse_and_snr",
+        step_rule=StepRule(
+            power_dbm=4.5,
+            fine_step_km=0.01,
+            max_nmse=0.0009 / 100,
+            basis="1/100 of the smallest reported normalized MSE 0.0009, against the paper's "
+            "fixed step of 0.01 km",
+        ),
+        own_test=True,
+        link_teacher=True,
+    ),
     3: Study(
         "bilstm",
         lambda p: runner.check_full_band(p.channel),

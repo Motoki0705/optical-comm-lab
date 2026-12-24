@@ -12,11 +12,14 @@ import yaml
 
 from optical_comm.forward import evaluate, link, paper, paper_metrics, physics, runner, train
 from optical_comm.forward.data import power_dir
+from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
 from optical_comm.forward.models.operators import _modes
 from optical_comm.forward.single_polarization import Y_SKIPPED, SinglePolarizationChannel
+from optical_comm.forward.surrogate import LinkMap
 
 FNO = "fno"
+CGAN = {"cgan": 4, "cgan_1000km": 20}  # spans
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -339,3 +342,191 @@ def test_fno_divergence_at_one_power(tiny, monkeypatch):
     for role in ("all", "interpolation"):
         lost = r["largest"][role]["nmse"]
         assert lost["value"] is None and lost["status"] == "diverged" and lost["reason"]
+
+
+# ------------------------------------------------------------------ study 2
+@pytest.mark.parametrize("name", CGAN)
+def test_cgan_plan(name):
+    p = paper.load_plan(name)
+    ch, fit, spans = p.channel, p.training, CGAN[name]
+    conditions = paper_metrics.CGAN_LINKS[name]
+    assert p.study == 2 and ch.link_length == spans * 50_000 and ch.amplifier.ase
+    # Table I: 2 pi n2 / (lambda Aeff), D 16.75 ps/(nm km) and slope 0.075 ps/(nm2 km).
+    wavelength, c = 1550e-9, 299792458.0
+    gamma = 2 * math.pi * 2.6e-20 / (wavelength * 80e-12) * 1e3
+    assert ch.gamma_sp_per_w_km == pytest.approx(gamma, rel=1e-9)
+    slope = 75.0 + 2 * 16.75e-6 / wavelength  # s/m^3
+    beta3 = (wavelength**2 / (2 * math.pi * c)) ** 2 * slope * 1e39
+    assert ch.fiber.beta3_ps3_per_km == pytest.approx(beta3, rel=1e-6)
+    assert (fit.batch_positions, fit.max_updates, fit.learning_rates) == (500, 40000, [0.0005])
+    assert fit.scale**2 == pytest.approx(1e-3 * np.mean([10 ** (x / 10) for x in fit.powers_dbm]))
+    splits = p.dataset.splits
+    assert not any(s.store_spans for s in splits.values())
+    examples = splits["train"].symbols * splits["train"].frames * len(fit.powers_dbm)
+    assert examples == {4: 2**20, 20: 2**22}[spans]
+    assert conditions.tested[0] == min(conditions.trained)
+    for power in conditions.tested:
+        assert 0.0009 <= conditions.reported_error(power) <= 0.00925
+
+    (config,) = p.resolved()["candidates"]
+    model = build_model(p.model.model, config, 4)
+    # 80 reals per span, the current symbol, the power and the latent.
+    inputs = 80 * spans + 8 + 1
+    assert model.condition_size == inputs and model.context().length == 10 * spans + 1
+    # Fig. 6: 288, 256, 64 and 8. The window covers the dispersion of the whole link.
+    dense = (inputs + 10) * 288 + 288 * 256 + 256 * 64 + 64 * 8
+    assert model.n_params() == dense + 3 * (288 + 256 + 64) + 8
+    assert model.op_count().real_mults == dense + 2 * (288 + 256 + 64)
+    d = sum(q.numel() for q in model.discriminator().parameters())
+    assert d == (inputs + 8) * 256 + 256 * 256 + 256 * 64 + 64 + 3 * (256 + 256 + 64) + 1
+    assert ch.cd_memory_symbols() / 2 < model.context().left
+
+
+WRONG_CGAN = [
+    ("cgan", "fiber", {"n_spans": 20}),
+    ("cgan", "fiber", {"dispersion_ps_per_nm_km": 17.0}),
+    ("cgan", "fiber", {"beta3_ps3_per_km": 0.0}),
+    ("cgan", "single_polarization", {"gamma_sp_per_w_km": 1.3}),
+    ("cgan", "config", {"widths": [288, 288, 288]}),
+    ("cgan", "config", {"latent": 8}),
+    ("cgan", "model", {"windows": [81]}),
+    ("cgan", "test", {"powers_dbm": [4.5]}),
+    ("cgan_1000km", "fiber", {"n_spans": 4}),
+    ("cgan_1000km", "model", {"windows": [41]}),
+]
+
+
+@pytest.mark.parametrize(("name", "section", "change"), WRONG_CGAN)
+def test_wrong_cgan_plan_before_test(name, section, change, tmp_path, monkeypatch):
+    rejected(name, 2, section, change, tmp_path, monkeypatch)
+
+
+def test_link_studies_store_no_span_fields(tmp_path):
+    for name, stored in ((FNO, False), ("cgan", True)):
+        values = paper.load_plan(name).source
+        values["dataset"]["splits"]["train"]["store_spans"] = stored
+        path = tmp_path / "plan.yaml"
+        path.write_text(yaml.safe_dump(values))
+        with pytest.raises(ValueError, match="span teachers"):
+            paper.load_plan(path)
+
+
+def test_cgan_count_formulas():
+    """Eqs. (8) and (10) with the layers of Fig. 6 return the four reported counts."""
+    for name, conditions in paper_metrics.CGAN_LINKS.items():
+        p = paper.load_plan(name)
+        (config,) = p.model.candidates()
+        factory = LinkMap(build_model(p.model.model, config, 4), 1.0, 500)
+        test = ForwardLink.build(p.channel, 0.0, 1024, "cpu")
+        count = paper_metrics._published_count(conditions.count_samples, factory, test)
+        reported = {k: row["value"] for k, row in count["reported_values"].items()}
+        assert count["gan"] == pytest.approx(reported["GANの実乗算"], rel=2e-3)
+        assert count["ssfm_paper_step"] == pytest.approx(reported["SSFMの実乗算"], rel=2e-3)
+        assert count["ssfm_this_teacher"] < count["ssfm_paper_step"] / 40
+
+
+def tiny_cgan(tiny, monkeypatch, powers=(-1.0, 0.0, 4.5)):
+    conditions = replace(paper_metrics.CGAN_LINKS["cgan"], tested=powers)
+    monkeypatch.setitem(paper_metrics.CGAN_LINKS, "cgan", conditions)
+    return tiny("cgan")
+
+
+def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
+    rates = []
+    step = torch.optim.Adam.step
+
+    def watch(self, *args, **kwargs):
+        rates.append(self.param_groups[0]["lr"])
+        return step(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.Adam, "step", watch)
+    p = tiny_cgan(tiny, monkeypatch)
+    summary, r = run_once(p, "cgan", monkeypatch)
+    # Both networks keep their own constant rate. tiny() trains the generator at 0.001.
+    assert rates == [0.0005, 0.001] * 3
+    assert summary["evaluation_status"] == "power_nmse_and_snr"
+    best = summary["best"]
+    assert best["model"] == "cgan_sp" and best["config"]["widths"] == [288, 256, 64]
+    assert set(best["validation"]) == {"score", "received_power_nmse"}
+    values = best["validation"]["received_power_nmse"]
+    assert set(values) == {"-2.0", "0.0", "2.0", "4.0"}
+    assert best["validation"]["score"] == pytest.approx(np.mean(np.log10(list(values.values()))))
+    assert r["study_id"] == 2 and r["ase"] and "after the last EDFA" in r["nmse_definition"]
+    assert [q["role"] for q in r["points"]] == ["interpolation", "trained", "extrapolation"]
+    assert [q["reported_nmse"] for q in r["points"]] == [0.00091, 0.000925, 0.0021]
+    for point in r["points"]:
+        assert point["distance_km"] == 200 and "chained" not in point
+        assert min(point[k] for k in ("nmse", "amplitude_nmse", "power_nmse")) > 0
+        assert set(point["receivers"]) == {"cdc", "dbp"}
+    assert r["complexity"]["windows_per_link"] == 4096 and r["timing"]["n_spans"] == 4
+    assert r["reference_complexity"]["total"] > 0
+
+
+class Physics(LinkMap):
+    """The precise link behind the interface of a whole-link map, with one change."""
+
+    def __init__(self, change=lambda y: y, own_ase=True):
+        super().__init__(build_model("cgan_sp", {}, 4), 1.0, 500)
+        object.__setattr__(self, "change", change)
+        object.__setattr__(self, "own_ase", own_ase)
+
+    def draw(self, link, seed):
+        return seed
+
+    def predict(self, link, field, draws):
+        if not self.own_ase:
+            channel = link.channel.with_overrides({"amplifier": {"ase": False}})
+            link = replace(link, channel=channel)
+        return self.change(link.propagate(field, draws))
+
+
+def test_cgan_errors_from_known_changes(tiny, monkeypatch):
+    p = tiny_cgan(tiny, monkeypatch, (0.0, 4.5))
+    errors = ("nmse", "amplitude_nmse", "power_nmse")
+    ref = measure(p, "precise", Physics())
+    for point in ref["points"]:
+        assert [point[k] for k in errors] == [0, 0, 0]
+        assert [q["error_db"]["snr"] for q in point["receivers"].values()] == [0, 0]
+        # Two independent ASE draws differ by twice the energy that one draw adds.
+        floor = point["ase_only"]
+        assert floor["another_draw"]["nmse"] == pytest.approx(2 * floor["no_ase"]["nmse"], rel=0.05)
+        assert floor["no_ase"]["power_nmse"] > 0
+    # The transmitted power grows, the ASE does not.
+    quiet = [point["ase_only"]["no_ase"]["nmse"] for point in ref["points"]]
+    assert quiet[0] / quiet[1] == pytest.approx(10**0.45, rel=0.05)
+
+    # 1% more amplitude: 1e-4 for field and amplitude, (1.01² - 1)² for the power.
+    r = measure(p, "gain", Physics(lambda y: 1.01 * y))
+    for point in r["points"]:
+        assert point["nmse"] == pytest.approx(1e-4) == point["amplitude_nmse"]
+        assert point["power_nmse"] == pytest.approx(0.0201**2)
+    # A constant phase moves the field only. Eq. (7) cannot see it.
+    r = measure(p, "phase", Physics(lambda y: y * complex(math.cos(0.1), math.sin(0.1))))
+    for point in r["points"]:
+        assert point["nmse"] == pytest.approx(2 - 2 * math.cos(0.1))
+        assert max(point["amplitude_nmse"], point["power_nmse"]) < 1e-20
+    # A model without any ASE reaches the recorded limit.
+    r = measure(p, "silent", Physics(own_ase=False))
+    for point in r["points"]:
+        assert {k: point[k] for k in errors} == pytest.approx(point["ase_only"]["no_ase"])
+
+
+def test_cgan_divergence_and_bad_reference(tiny, monkeypatch):
+    p = tiny_cgan(tiny, monkeypatch, (0.0, 4.5))
+    limit = 1e-3 * 10**0.3
+
+    def lost(y):
+        return y * math.inf if float(y.abs().square().sum(0).mean()) > limit else y
+
+    r = measure(p, "diverged", Physics(lost))
+    assert r["status"] == "diverged" and r["first_diverged_point"] == {"power_dbm": 4.5}
+    good, bad = r["points"]
+    assert good["power_nmse"] == 0 and "status" not in good
+    assert bad["power_nmse"] is None and bad["reason"] and bad["ase_only"]["no_ase"]["nmse"] > 0
+    assert bad["receivers"]["dbp"]["error_status"]["snr"] == "diverged"
+
+    monkeypatch.setattr(ForwardLink, "propagate", lambda self, x, *a, **k: x * math.nan)
+    with pytest.raises(ValueError, match="non-finite received reference"):
+        measure(p, "bad", Physics())
+    with pytest.raises(ValueError, match="one map of the whole link"):
+        measure(p, "span", physics.precise)
