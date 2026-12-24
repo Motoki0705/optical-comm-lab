@@ -154,7 +154,17 @@ def _cdc(
         dbp_skipped="Only post-CDC constellation SNR is compared",
         **fields,
         **failure,
-        **_cost(factory, link, split, measure_time, failure),
+        # Only the chained propagation is timed, so a failure elsewhere does not matter.
+        **_cost(factory, link, split, measure_time, _divergence(*fields["chained"])),
+    )
+
+
+def _missing(key: str, **rows: Record) -> str:
+    """Which system lacks one metric, and why. Empty when both have it."""
+    return "; ".join(
+        f"{name}: {row.get('reason') or row.get('snr_skipped')}"
+        for name, row in rows.items()
+        if row[key] is None
     )
 
 
@@ -182,20 +192,22 @@ def _against_coarse(
     improvements = []
     for i, point in enumerate(corrected["transmission"]["cdc"]):
         baseline = coarse["transmission"]["cdc"][i]
-        before, after = baseline["abs_delta_snr_db"], point["abs_delta_snr_db"]
         raw, fitted = (
             next(r for r in rows["chained"] if r["span"] == point["span"])
             for rows in (coarse, corrected)
         )
-        failure = _divergence(baseline, point, raw, fitted)
-        improvements.append(
-            dict(
-                distance_km=point["distance_km"],
-                abs_snr_error_reduction_db=before - after if None not in (before, after) else None,
-                nmse_reduction=None if failure else raw["nmse"] - fitted["nmse"],
-                **failure,
-            )
-        )
+        change: Record = dict(distance_km=point["distance_km"])
+        # Each difference depends on its own two values. A field can be finite
+        # where the receiver behind it fails.
+        for name, skipped, key, before, after in (
+            ("abs_snr_error_reduction_db", "snr_skipped", "abs_delta_snr_db", baseline, point),
+            ("nmse_reduction", "nmse_skipped", "nmse", raw, fitted),
+        ):
+            if reason := _missing(key, coarse_ssfm=before, model=after):
+                change.update({name: None, skipped: reason})
+            else:
+                change[name] = before[key] - after[key]
+        improvements.append({**change, **_divergence(baseline, point, raw, fitted)})
     corrected.update(_divergence(corrected, coarse))
     return dict(coarse_ssfm=coarse, improvement=improvements, **corrected)
 

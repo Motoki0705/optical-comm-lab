@@ -10,7 +10,16 @@ import torch
 import yaml
 
 from optical_comm.data.storage import config_digest
-from optical_comm.forward import complexity, evaluate, link, paper, physics, runner, train
+from optical_comm.forward import (
+    complexity,
+    evaluate,
+    link,
+    paper,
+    paper_metrics,
+    physics,
+    runner,
+    train,
+)
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS, build_model
@@ -365,6 +374,38 @@ def test_reference_known_error_and_divergence(tiny):
     (gain,) = bad["improvement"]
     assert gain["status"] == "diverged"
     assert gain["nmse_reduction"] is gain["abs_snr_error_reduction_db"] is None
+    for reason in (gain["nmse_skipped"], gain["snr_skipped"]):
+        assert reason.startswith("model: non-finite model field") and "coarse" not in reason
+
+
+@pytest.mark.parametrize(("failing", "system"), [(2, "model"), (4, "coarse_ssfm")])
+def test_receiver_failure_keeps_the_field_comparison(tiny, monkeypatch, failing, system):
+    # Reference then model for the learned chain, then the same for the fixed step.
+    recover, calls = evaluate.recovered_symbols, 0
+
+    def receiver(*args):
+        nonlocal calls
+        calls += 1
+        if calls == failing:
+            raise FloatingPointError
+        return recover(*args)
+
+    monkeypatch.setattr(evaluate, "recovered_symbols", receiver)
+    monkeypatch.setattr(paper_metrics.timing, "measure", lambda *args: {"measured": True})
+    r = paper.STUDIES[11].evaluate(
+        tiny, "receiver", physics.coarse_ssfm(2), 0, device="cpu", count={}
+    )
+    assert calls == 4 and r["status"] == "diverged" and "receiver" in r["reason"]
+    lost, kept = (r, r["coarse_ssfm"]) if system == "model" else (r["coarse_ssfm"], r)
+    assert lost["transmission"]["cdc"][0]["abs_delta_snr_db"] is None
+    assert kept["transmission"]["cdc"][0]["abs_delta_snr_db"] is not None
+    # Both chains stayed finite, so their errors, difference and timing remain.
+    before, after = (rows["chained"][-1]["nmse"] for rows in (r["coarse_ssfm"], r))
+    (gain,) = r["improvement"]
+    assert gain["nmse_reduction"] == before - after != 0 and "nmse_skipped" not in gain
+    assert gain["abs_snr_error_reduction_db"] is None and gain["status"] == "diverged"
+    assert gain["snr_skipped"] == f"{system}: non-finite model receiver or CDC output"
+    assert r["timing"] == r["coarse_ssfm"]["timing"] == {"measured": True}
 
 
 MODEL_FILES = (
