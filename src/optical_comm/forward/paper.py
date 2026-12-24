@@ -86,6 +86,10 @@ def load_plan(name: str | Path) -> PaperPlan:
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
         raise ValueError("paper plans need span teachers at all training powers in each split")
+    if STUDIES[study].count_link and any(
+        s.symbols & (s.symbols - 1) for s in dataset.splits.values()
+    ):
+        raise ValueError(f"study {study} counts multiplications and needs power-of-two frames")
     plan = PaperPlan(study, channel, dataset, model, training, spans, values)
     STUDIES[study].check(plan)
     return plan

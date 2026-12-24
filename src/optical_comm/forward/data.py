@@ -72,6 +72,16 @@ CONFIG_KIND = "forward/dataset"
 ARRAYS = ("x", "y", "x_rx", "tx_symbols", "tx_bits")
 
 
+def smooth_length(n: int) -> bool:
+    """Only the prime factors 2, 3, 5 and 7, so that every FFT of a frame stays fast."""
+    if n < 1:
+        return False
+    for prime in (2, 3, 5, 7):
+        while n % prime == 0:
+            n //= prime
+    return n == 1
+
+
 @dataclass(frozen=True)
 class SplitSpec:
     """Frames, frame length and launch powers of one split."""
@@ -85,8 +95,11 @@ class SplitSpec:
         powers = tuple(float(p) + 0.0 for p in self.powers_dbm)
         if not powers or len(set(powers)) != len(powers):
             raise ValueError("powers_dbm must be a non-empty list of distinct values")
-        if self.frames < 1 or self.symbols < 1024 or self.symbols & (self.symbols - 1):
-            raise ValueError("need frames >= 1 and a power-of-two symbols >= 1024")
+        # WDM needs N * spacing / rate to be an integer, which 2^k cannot give for every grid.
+        if self.frames < 1 or self.symbols < 1024 or not smooth_length(self.symbols):
+            raise ValueError(
+                "need frames >= 1 and symbols >= 1024 without prime factors other than 2, 3, 5, 7"
+            )
         object.__setattr__(self, "powers_dbm", powers)
 
 

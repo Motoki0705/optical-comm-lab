@@ -137,6 +137,22 @@ def test_paper_fdd_fft_counting_constraint() -> None:
         linear_operator_mults(length)
 
 
+def test_counted_studies_need_power_of_two_frames(tmp_path: Path) -> None:
+    """Other lengths are valid frames, but the radix-2 rule cannot count them."""
+    path = tmp_path / "plan.yaml"
+    for name, study in (("kno", 13), ("fdd_bilstm", None)):
+        values, _ = load_config_mapping(name, "forward/paper")
+        for split in values["dataset"]["splits"].values():
+            split["symbols"] = 15360  # 25600 bins between the carriers of study 3
+        values["channel"]["overrides"].get("signal", {}).pop("channel_spacing_ghz", None)
+        path.write_text(yaml.safe_dump(values))
+        if study:
+            with pytest.raises(ValueError, match="study 13 counts multiplications"):
+                paper.load_plan(path)
+        else:
+            assert paper.load_plan(path).dataset.splits["test"].symbols == 15360
+
+
 @pytest.fixture
 def tiny_plan(tmp_path, monkeypatch):
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
