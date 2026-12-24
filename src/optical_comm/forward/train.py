@@ -46,6 +46,7 @@ from optical_comm.forward.models.bilstm import Seq2SeqSpan
 from optical_comm.forward.models.overall import CGAN, DirectBiLSTM, ScalarCGAN
 from optical_comm.forward.models.pino import PINOSpan
 from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.models.transformer import ScalarOFDMTransformerSpan
 from optical_comm.forward.paper_studies import STUDIES
 from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.single_polarization import polarizations
@@ -208,6 +209,7 @@ class Examples:
     inputs: Tensor
     targets: Tensor
     powers: Sequence[float]
+    spans: int = 1  # rows of one frame
 
     @property
     def n_symbols(self) -> int:
@@ -221,6 +223,12 @@ class Examples:
         """Nominal launch powers, in the same order as the rows of inputs."""
         powers = launch_powers_mw(self.powers, self.inputs.device)
         return powers.repeat_interleave(len(self.inputs) // len(self.powers))
+
+    def one_span(self, generator: torch.Generator) -> tuple[int, Examples]:
+        """A training span drawn at random, and the rows of all frames at that span."""
+        k = int(torch.randint(self.spans, (1,), device=self.inputs.device, generator=generator))
+        rows = slice(k, None, self.spans)
+        return k, Examples(self.inputs[rows], self.targets[rows], self.powers)
 
     def sample(
         self,
@@ -270,18 +278,20 @@ def load_examples(
     """Store only normalized float32 inputs and targets on the training device."""
     if split not in ("train", "val"):
         raise ValueError("only train and val are available for fitting")
-    spans = channel.fiber.n_spans
-    check_training_spans(training_spans, spans)
-    selected: slice | list[int] = slice(None)
+    check_training_spans(training_spans, channel.fiber.n_spans)
+    wanted = list(range(channel.fiber.n_spans))
     if split == "train" and training_spans != "all":
-        selected = training_spans
-        spans = len(training_spans)
+        wanted = training_spans
+    spans = len(wanted)
     sps, pols = channel.signal.sps_sim, polarizations(channel)
     for i, power in enumerate(cfg.powers_dbm):
-        teacher = data.load_span_split(dataset_id, power, split, root=root, arrays=("x", "y"))
+        teacher = data.load_span_split(
+            dataset_id, power, split, root=root, arrays=("x", "y"), partial_spans=True
+        )
         if teacher.meta["channel_hash"] != channel.config_hash():
             raise ValueError("channel config changed since the dataset was generated")
         frames, stored_spans, _, samples = teacher.x.shape
+        kept = teacher.meta["stored_spans"]
         link = ForwardLink.build(channel, power, samples // sps, device)
         rows = frames * spans
         shape = (len(cfg.powers_dbm) * rows, link.n_symbols, 2 * pols * sps)
@@ -291,9 +301,11 @@ def load_examples(
         if (
             shape != inputs.shape
             or teacher.x.shape != teacher.y.shape
-            or stored_spans != link.n_spans
+            or stored_spans != len(kept)
+            or not set(wanted) <= set(kept)
         ):
             raise ValueError("inconsistent teacher shapes across powers or spans")
+        selected = [kept.index(span) for span in wanted]
         # The shared propagator accepts a single field with both rows. Copy
         # one frame at a time from the read-only arrays, keeping its FFT precision.
         for frame in range(frames):
@@ -305,7 +317,7 @@ def load_examples(
             for k in range(spans):
                 t = to_target(link, y[k], fdd) / cfg.scale
                 targets[start + k] = field_to_steps(t[:pols].to(torch.complex64), sps)
-    return Examples(inputs, targets, cfg.powers_dbm)
+    return Examples(inputs, targets, cfg.powers_dbm, spans)
 
 
 @dataclass(frozen=True)
@@ -611,6 +623,12 @@ class _Trainer:
             else None
         )
         later = None
+        examples = self.train
+        epoch = None
+        if isinstance(model, ScalarOFDMTransformerSpan) and isinstance(examples, Examples):
+            # N. Zhang 2022: every epoch covers the positions of one training span.
+            epoch = max(1, examples.positions // examples.spans // cfg.batch_positions)
+            by_span = [0] * examples.spans
         warmup = 0 if stage == "transfer" else round(budget * cfg.warmup_fraction)
         schedule = WarmupCosine(rate, warmup, budget)
         optimizer = torch.optim.Adam(model.parameters(), lr=rate)
@@ -627,6 +645,8 @@ class _Trainer:
             "budget": budget,
             "updates": 0,
         }
+        if epoch is not None:
+            record["epochs_by_span"] = by_span
         self.summary["candidates" if candidate else "stages"].append(record)
         started = time.perf_counter()
         device = self.train.inputs.device
@@ -668,7 +688,11 @@ class _Trainer:
                     loss.backward()
                 else:
                     assert isinstance(self.train, Examples)
-                    x, target = self.train.sample(
+                    if epoch is not None and (step - 1) % epoch == 0:
+                        k, examples = self.train.one_span(generator)
+                        by_span[k] += 1
+                    assert isinstance(examples, Examples)
+                    x, target = examples.sample(
                         ctx, cfg.batch_positions, generator, power_mw=power_mw
                     )
                     if isinstance(model, CGAN):
@@ -679,7 +703,7 @@ class _Trainer:
                     elif isinstance(model, DirectBiLSTM):
                         loss = _direct_backward(model, x, target)
                     else:
-                        loss = nn.functional.mse_loss(_training_output(model, x, ctx), target)
+                        loss = model.loss(_training_output(model, x, ctx), target)
                         loss.backward()
                 _step(model, optimizer, cfg.grad_clip)
             except Exception:

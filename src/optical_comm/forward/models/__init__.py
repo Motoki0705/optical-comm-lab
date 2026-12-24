@@ -58,6 +58,7 @@ from optical_comm.forward.models.ssfm import (
 from optical_comm.forward.models.transformer import (
     OFDMTransformerConfig,
     OFDMTransformerSpan,
+    ScalarOFDMTransformerSpan,
     TransformerConfig,
     TransformerSpan,
 )
@@ -68,6 +69,7 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "cgan": (CGAN, CGANConfig),
     "cgan_sp": (ScalarCGAN, ScalarCGANConfig),
     "ofdm_transformer": (OFDMTransformerSpan, OFDMTransformerConfig),
+    "ofdm_transformer_sp": (ScalarOFDMTransformerSpan, OFDMTransformerConfig),
     "param_seq2seq": (ParamSeq2SeqSpan, Seq2SeqConfig),
     "coded_seq2seq": (CodedSeq2SeqSpan, CodedSeq2SeqConfig),
     "seno": (SENOSpan, SENOConfig),

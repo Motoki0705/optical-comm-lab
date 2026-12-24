@@ -21,8 +21,9 @@ Notation used throughout ``optical_comm.forward`` (``docs/forward/README.md``):
 
 A span function maps ``(x_k, k) -> y_k``. It must not add noise.
 
-Fields of a :class:`SinglePolarizationChannel` have the same shape with ``Y = 0``. Their
-bits and symbols have one row.
+Fields of a :class:`SinglePolarization` channel have the same shape with ``Y = 0``. Their
+bits and symbols have one row. On an OFDM channel one symbol of the link is one DAC sample,
+and the labels are those of the data subcarriers (``forward.ofdm``).
 """
 
 from __future__ import annotations
@@ -34,14 +35,16 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+from optical_comm.forward import ofdm
 from optical_comm.forward.single_polarization import (
-    SinglePolarizationChannel,
+    SinglePolarization,
     polarizations,
     scalar_launch,
 )
 from optical_comm.simulation.amplifier.edfa import ase_noise, ase_psd_per_polarization
-from optical_comm.simulation.config import ChannelConfig
+from optical_comm.simulation.channels import AnyChannelConfig
 from optical_comm.simulation.fiber.ssfm import FiberSpan, ManakovPropagator, nonlinear_phase_steps
+from optical_comm.simulation.ofdm.config import OfdmChannelConfig
 from optical_comm.simulation.pipeline import STREAM_ASE, stream_seed, transmit
 from optical_comm.simulation.receiver.coherent import coherent_frontend, frontend_cutoff_hz
 
@@ -49,12 +52,12 @@ SpanFn = Callable[[torch.Tensor, int], torch.Tensor]
 SpanHook = Callable[[int, torch.Tensor, torch.Tensor], None]
 
 
-def total_launch_power_w(channel: ChannelConfig, launch_power_dbm: float) -> float:
+def total_launch_power_w(channel: AnyChannelConfig, launch_power_dbm: float) -> float:
     """Mean launch power summed over polarizations and WDM channels [W]."""
     return channel.signal.n_channels * 1e-3 * 10.0 ** (launch_power_dbm / 10.0)
 
 
-def reference_steps(channel: ChannelConfig, launch_power_dbm: float) -> np.ndarray:
+def reference_steps(channel: AnyChannelConfig, launch_power_dbm: float) -> np.ndarray:
     """Step lengths [m] of the reference SSFM (the rule of ``simulate_frame``)."""
     span = FiberSpan.from_channel(channel)
     max_step = None if channel.ssfm.max_step_km is None else channel.ssfm.max_step_km * 1e3
@@ -70,9 +73,9 @@ def reference_steps(channel: ChannelConfig, launch_power_dbm: float) -> np.ndarr
 class ForwardLink:
     """One channel, launch power and frame length on one device."""
 
-    channel: ChannelConfig
+    channel: AnyChannelConfig
     launch_power_dbm: float
-    n_symbols: int
+    n_symbols: int  # DAC samples of an OFDM frame
     propagator: ManakovPropagator
     steps: np.ndarray  # reference step lengths [m] of one span
     gain: float  # EDFA power gain (= span loss)
@@ -81,7 +84,7 @@ class ForwardLink:
     @classmethod
     def build(
         cls,
-        channel: ChannelConfig,
+        channel: AnyChannelConfig,
         launch_power_dbm: float,
         n_symbols: int,
         device: str | torch.device = "cuda",
@@ -90,6 +93,8 @@ class ForwardLink:
             raise ValueError("launch_power_dbm must be finite")
         if n_symbols < 16:
             raise ValueError("n_symbols must be >= 16")
+        if isinstance(channel, OfdmChannelConfig) and polarizations(channel) != 1:
+            raise ValueError("forward OFDM links are implemented for a single polarization only")
         device = torch.device(device)
         if device.type == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA requested but not available; pass device='cpu'")
@@ -135,10 +140,12 @@ class ForwardLink:
     # ------------------------------------------------------------------ chain parts
     def launch(self, seed: np.random.SeedSequence) -> tuple[np.ndarray, np.ndarray, torch.Tensor]:
         """Bits, symbols and the launched field ``x_0`` (same as ``simulate_frame``)."""
-        bits, symbols, field_tx = transmit(
-            self.channel, self.launch_power_dbm, self.n_symbols, seed
-        )
-        if isinstance(self.channel, SinglePolarizationChannel):
+        args = (self.launch_power_dbm, self.n_symbols, seed)
+        if isinstance(self.channel, OfdmChannelConfig):
+            bits, symbols, field_tx = ofdm.transmit(self.channel, *args)
+        else:
+            bits, symbols, field_tx = transmit(self.channel, *args)
+        if isinstance(self.channel, SinglePolarization):
             power = total_launch_power_w(self.channel, self.launch_power_dbm)
             bits, symbols, field_tx = scalar_launch(
                 self.channel, (bits, symbols, field_tx), power, seed

@@ -248,6 +248,7 @@ CHECKED = {
     "cgan": (-2.0, 4.5),
     FNO: (-5.0, 5.0),
     PINO: (-3.0, 3.0),
+    "ofdm_transformer": (4.0,),
     "param_seq2seq": (-2.0, 7.0),
     "seq2seq_fdd": (8.5,),
     **dict.fromkeys(TRANSFORMER_PLANS, (2.5,)),

@@ -17,13 +17,14 @@ import numpy as np
 import torch
 
 from optical_comm.data.storage import array_sha256, repo_root
-from optical_comm.forward import evaluate, physics, runner, timing
+from optical_comm.forward import complexity, evaluate, ofdm, physics, runner, timing
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
 from optical_comm.forward.single_polarization import Y_SKIPPED
 from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
 from optical_comm.simulation.config import ChannelConfig
+from optical_comm.simulation.ofdm.config import OfdmSignalConfig
 from optical_comm.simulation.pipeline import stream_seed
 
 type Record = dict[str, Any]
@@ -91,11 +92,11 @@ def _evaluate(
         f"samples, {POOLED[link.polarizations]} and all frames pooled before division"
     )
     record.update(
-        ase=channel.amplifier.ase,
-        **{
+        {
+            "ase": channel.amplifier.ase,
             "nmse_definition": definition,
             **comparison(factory, split, link, measure_time, **options),
-        },
+        }
     )
     record["runtime_s"] = time.perf_counter() - started
     # Strict preflight confined to these plans, including timing and provenance.
@@ -950,6 +951,174 @@ def _pino(
     )
 
 
+# Study 5: signals of Fig. 5, and the spans after which Fig. 6 compares the SNR.
+OFDM_SUBCARRIERS = (256, 512, 1024, 2048)
+OFDM_DBP_SPANS = (5, 10, 15, 20)
+OFDM_COUNT = {"samples": 200 * 320, "spans": 20}  # of the reported multiplications
+OFDM_COMMON_SAMPLES = 65_536  # nearest frame that the radix-2 counting rule covers
+
+
+def ofdm_test(subcarriers: int, *, ase: bool) -> dict[str, dict[str, Any]]:
+    """From the teachers' channel to a test: whole link, a quarter of the symbol as prefix."""
+    return {
+        "ofdm": {"fft_size": subcarriers, "cyclic_prefix": subcarriers // 4},
+        "fiber": {"n_spans": OFDM_DBP_SPANS[-1]},
+        "amplifier": {"ase": ase},
+    }
+
+
+def ofdm_payload(signal: OfdmSignalConfig, n_samples: int, stored: int) -> int:
+    """Data symbols of a tested signal. Its relaunch is compared with the first of the stored."""
+    where = f"study 5 at {signal.fft_size} subcarriers"
+    try:
+        count = ofdm.data_symbols(signal, n_samples)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from error
+    if count > stored:
+        raise ValueError(
+            f"{where}: {count} data symbols in {n_samples} DAC samples, but only {stored} stored"
+        )
+    return count
+
+
+def _evm(row: Record) -> float | None:
+    return None if row["nmse"] is None else 100 * math.sqrt(row["nmse"])
+
+
+def _ofdm_point(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, subcarriers: int, ase: bool
+) -> Record:
+    """One signal over the whole link: EVM after every span, and with ASE the SNR after DBP."""
+    channel = link.channel.with_overrides(ofdm_test(subcarriers, ase=ase))
+    test = ForwardLink.build(channel, link.launch_power_dbm, split.n_symbols, link.device)
+    signal = channel.ofdm
+    # Fewer data symbols fit next to longer training symbols. They are the first of the stored.
+    count = ofdm_payload(signal, split.n_symbols, split.tx_symbols.shape[-1])
+    split = replace(split, tx_symbols=split.tx_symbols[..., :count])
+    launches = _launch(split, test, 5)
+    receivers = []
+    if ase:
+        errors = evaluate.SpanErrors(range(1, test.n_spans + 1))
+        receivers = evaluate.cdc_by_distance(
+            factory,
+            replace(split, x=launches[:, None]),
+            test,
+            OFDM_DBP_SPANS,
+            errors=errors,
+            receiver="dbp",
+            guard=0,
+        )
+        chained = errors.report()["chained"]
+    else:
+        chained = _chain_fields(factory, split, test, launches)[0]["chained"]
+    for row in chained:
+        row["evm_percent"] = _evm(row)
+    for row in receivers:
+        _pool_snr(row)
+        row["delta_snr_db"] = row["polarizations"]["X"]["delta_snr_db"]
+    return dict(
+        subcarriers=subcarriers,
+        cyclic_prefix=signal.cyclic_prefix,
+        ase=ase,
+        distance_km=channel.link_length / 1000,
+        payload=dict(
+            ofdm_symbols=count // signal.n_data,
+            data_subcarriers=signal.n_data,
+            overhead=f"{signal.training_symbols} training symbols per frame and "
+            f"{signal.pilot_subcarriers} pilot subcarrier of the shared transmitter",
+        ),
+        reference_steps_per_span=len(test.steps),
+        launch_sha256=array_sha256(launches),
+        nmse=chained[-1]["nmse"],
+        evm_percent=chained[-1]["evm_percent"],
+        chained=chained,
+        dbp=receivers,
+        **_divergence(*chained, *receivers),
+    )
+
+
+def _ofdm(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool
+) -> Record:
+    points = [
+        _ofdm_point(factory, split, link, n, ase) for n in OFDM_SUBCARRIERS for ase in (False, True)
+    ]
+    # The anchor of the timing is the signal behind the paper's own times, with ASE.
+    anchor = next(p for p in points if p["ase"])
+    channel = link.channel.with_overrides(ofdm_test(anchor["subcarriers"], ase=True))
+    test = ForwardLink.build(channel, link.launch_power_dbm, split.n_symbols, link.device)
+    reported = {
+        ase: _reported(5, "EVM", condition=f"2048副搬送波 1600 km ASE{label}")["EVM"]
+        for ase, label in ((False, "なし"), (True, "あり"))
+    }
+    return dict(
+        study_id=5,
+        figure_table="図5・6",
+        ase=[False, True],
+        n_spans=test.n_spans,
+        evm=[
+            {
+                **{k: p[k] for k in ("subcarriers", "distance_km", "ase", "evm_percent")},
+                "reported_percent": reported[p["ase"]]["value"],
+                **_divergence(*p["chained"]),
+            }
+            for p in points
+            if p["subcarriers"] == 2048
+        ],
+        reported_values={
+            "evm_no_ase": reported[False],
+            "evm_ase": reported[True],
+            **_reported(5, "SNR差の範囲下端", "SNR差の範囲上端"),
+        },
+        comparison="EVM is 100 sqrt(NMSE) of the field before the last EDFA, in %, without any "
+        "compensation and with the same ASE. Whether the paper takes the field before or after "
+        "that EDFA is not recorded. The reported SNR differences of 0.60 to 1.02 dB have no "
+        "recorded subcarrier count, DBP step or receiver, so every count is measured here.",
+        snr_definition="10 log10(symbol energy / error energy) over the data subcarriers of all "
+        "frames after DBP. delta_snr_db is the model minus the precise SSFM on the same ASE",
+        dbp_definition="As many equal-phase steps per span as the teacher at 4 samples, xi = 1, "
+        "over the distance so far. " + ofdm.RECEIVER,
+        y_skipped=Y_SKIPPED,
+        test_symbols_sha256=array_sha256(split.tx_symbols),
+        test_frames=split.meta["frames"],
+        points=points,
+        speed_ratio_skipped="The reported times are CPU times of an unrecorded processor",
+        left_out="160 and 500 GBd, which need their own trained models, and the BiLSTM comparison",
+        **_ofdm_count(factory, test),
+        **_divergence(*points),
+        **_cost(factory, test, split, measure_time, _divergence(*anchor["chained"])),
+    )
+
+
+def _ofdm_count(factory: Model, test: ForwardLink) -> Record:
+    """The paper's rule on its own signal, and the common rules on the nearest radix-2 frame."""
+    if not isinstance(factory, SpanMap):
+        return dict(complexity_skipped="physics test control without a learned model")
+    model = factory.model
+    per_sample = model.matrix_products()
+    return dict(
+        published_count=dict(
+            per_sample=per_sample,
+            transformer=per_sample * OFDM_COUNT["samples"] * OFDM_COUNT["spans"],
+            **OFDM_COUNT,
+            reported_values=_reported(5, "Transformerの乗算数", "SSFMの乗算数"),
+            definition="Weight matrices only, for 200 OFDM symbols of 320 samples and 20 spans",
+        ),
+        common_rule_count=dict(
+            n_symbols=OFDM_COMMON_SAMPLES,
+            model=chain_count(model, OFDM_COMMON_SAMPLES, model.sps, test.n_spans),
+            reference=complexity.ssfm_link_count(
+                OFDM_COMMON_SAMPLES, model.sps, len(test.steps), test.n_spans, 1
+            ),
+            scope="Per DAC sample, for a frame of 65,536 of them instead of the evaluated "
+            f"{test.n_symbols:,}. No whole number of 320-sample OFDM symbols has that length, "
+            "so this is not a count of an evaluated frame",
+        ),
+        complexity=None,
+        complexity_skipped=NO_FFT_COUNT.format(test.n_samples),
+    )
+
+
 def _training_condition_change(rows: list[Record], anchor: Record) -> None:
     """Within one frozen model only. Eq. (S1) requires a different trained model."""
     for row in rows:
@@ -1176,6 +1345,10 @@ def evaluate_cgan(
 
 def evaluate_pino(*args: Any, **kwargs: Any) -> Record:
     return _evaluate(_pino, *args, arrays=LABELS, **kwargs)
+
+
+def evaluate_ofdm(*args: Any, **kwargs: Any) -> Record:
+    return _evaluate(_ofdm, *args, arrays=("tx_symbols",), **kwargs)
 
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:

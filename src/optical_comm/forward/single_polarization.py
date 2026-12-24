@@ -1,4 +1,4 @@
-"""Single-polarization channels for the scalar NLSE papers (studies 2, 4 and 6).
+"""Single-polarization channels for the scalar NLSE papers (studies 2, 4, 5 and 6).
 
 The shared propagator integrates the Manakov equation, whose Kerr term is
 ``(8/9) gamma (|X|² + |Y|²)``. With ``Y = 0`` and ``gamma = (9/8) gamma_SP`` this is
@@ -19,12 +19,14 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
 from optical_comm.simulation.amplifier.edfa import ase_noise
+from optical_comm.simulation.channels import AnyChannelConfig
 from optical_comm.simulation.config import MANAKOV_FACTOR, SPEED_OF_LIGHT, ChannelConfig
+from optical_comm.simulation.ofdm.config import OfdmChannelConfig
 from optical_comm.simulation.pipeline import stream_seed
 
 SECTION = "single_polarization"
@@ -38,7 +40,10 @@ OSNR_BANDWIDTH_NM = 0.1
 
 
 @dataclass(frozen=True)
-class SinglePolarizationChannel(ChannelConfig):
+class SinglePolarization:
+    """What the scalar NLSE adds to a dual-polarization channel of the class ``base``."""
+
+    base: ClassVar[type[ChannelConfig] | type[OfdmChannelConfig]]
     gamma_sp_per_w_km: float = 0.0
     launch_osnr_db: float | None = None  # signal over X-only noise in 0.1 nm at the transmitter
 
@@ -51,19 +56,28 @@ class SinglePolarizationChannel(ChannelConfig):
             raise ValueError("launch_osnr_db must be finite or null")
 
     @classmethod
-    def wrap(cls, channel: ChannelConfig, values: Mapping[str, Any]) -> SinglePolarizationChannel:
+    def wrap(cls, channel: AnyChannelConfig, values: Mapping[str, Any]) -> SinglePolarization:
         """Convert ``gamma_sp_per_w_km``. The fibre's own gamma is replaced."""
         known = {"gamma_sp_per_w_km", "launch_osnr_db"}
         if set(values) - known or "gamma_sp_per_w_km" not in values:
             raise ValueError(f"{SECTION} needs gamma_sp_per_w_km, and may only add launch_osnr_db")
         gamma, osnr = float(values["gamma_sp_per_w_km"]), values.get("launch_osnr_db")
         osnr = None if osnr is None else float(osnr)
-        parts = _parts(
-            ChannelConfig(**_parts(channel)).with_overrides(
-                {"fiber": {"gamma_per_w_km": gamma / MANAKOV_FACTOR}}
-            )
+        plain = cls._plain(channel).with_overrides(
+            {"fiber": {"gamma_per_w_km": gamma / MANAKOV_FACTOR}}
         )
-        return cls(**parts, gamma_sp_per_w_km=gamma, launch_osnr_db=osnr)
+        return cls(**cls._parts(plain), gamma_sp_per_w_km=gamma, launch_osnr_db=osnr)
+
+    @classmethod
+    def _parts(cls, channel: AnyChannelConfig) -> dict[str, Any]:
+        return {f.name: getattr(channel, f.name) for f in fields(cls.base)}
+
+    @classmethod
+    def _plain(cls, channel: AnyChannelConfig) -> AnyChannelConfig:
+        """The dual-polarization channel. A channel of the other waveform has no such parts."""
+        if not isinstance(channel, cls.base):
+            raise ValueError(f"{cls.__name__} wraps {cls.base.__name__} only")
+        return cls.base(**cls._parts(channel))
 
     def _section(self) -> dict[str, Any]:
         return {
@@ -76,34 +90,42 @@ class SinglePolarizationChannel(ChannelConfig):
 
     def with_overrides(
         self, overrides: dict[str, dict[str, Any]], name: str | None = None
-    ) -> SinglePolarizationChannel:
+    ) -> SinglePolarization:
         if "gamma_per_w_km" in overrides.get("fiber", {}):
             raise ValueError("the fibre gamma of a single-polarization channel is derived")
-        return self.wrap(
-            ChannelConfig(**_parts(self)).with_overrides(overrides, name), self._section()
-        )
+        return self.wrap(self._plain(self).with_overrides(overrides, name), self._section())
 
 
-def _parts(channel: ChannelConfig) -> dict[str, Any]:
-    return {f.name: getattr(channel, f.name) for f in fields(ChannelConfig)}
+@dataclass(frozen=True)
+class SinglePolarizationChannel(SinglePolarization, ChannelConfig):
+    base = ChannelConfig
 
 
-def channel_from_dict(values: Mapping[str, Any]) -> ChannelConfig:
+@dataclass(frozen=True)
+class SinglePolarizationOfdmChannel(SinglePolarization, OfdmChannelConfig):
+    base = OfdmChannelConfig
+
+
+SCALAR = {cls.base: cls for cls in (SinglePolarizationChannel, SinglePolarizationOfdmChannel)}
+
+
+def channel_from_dict(values: Mapping[str, Any]) -> AnyChannelConfig:
     """The channel of a manifest, with or without the single-polarization section."""
     values = dict(values)
     section = values.pop(SECTION, None)
-    channel = ChannelConfig.from_dict(values)
+    base = OfdmChannelConfig if "ofdm" in values else ChannelConfig
+    channel = base.from_dict(values)
     if section is None:
         return channel
     section = {k: v for k, v in section.items() if k != "conversion"}
-    return SinglePolarizationChannel(**_parts(channel), **section)
+    return SCALAR[base](**SCALAR[base]._parts(channel), **section)
 
 
-def polarizations(channel: ChannelConfig) -> int:
-    return 1 if isinstance(channel, SinglePolarizationChannel) else 2
+def polarizations(channel: AnyChannelConfig) -> int:
+    return 1 if isinstance(channel, SinglePolarization) else 2
 
 
-def launch_noise_psd(channel: SinglePolarizationChannel, power_w: float) -> float:
+def launch_noise_psd(channel: SinglePolarization, power_w: float) -> float:
     """Density [W/Hz] of the transmitter noise in X, zero without ``launch_osnr_db``."""
     if channel.launch_osnr_db is None:
         return 0.0
@@ -112,7 +134,7 @@ def launch_noise_psd(channel: SinglePolarizationChannel, power_w: float) -> floa
 
 
 def scalar_launch(
-    channel: SinglePolarizationChannel,
+    channel: SinglePolarization,
     launch: tuple[np.ndarray, np.ndarray, np.ndarray],
     power_w: float,
     seed: np.random.SeedSequence,
