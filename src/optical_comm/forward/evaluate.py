@@ -307,14 +307,22 @@ class SpanErrors:
         model: torch.Tensor | None,
         first: int,
         stop: int,
+        *,
+        outputs: np.ndarray | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """Continue through span stop. One-step comparisons always restart from the teacher."""
+        """Continue through span stop. One-step comparisons always restart from the teacher.
+
+        ``outputs`` are the stored ``y_k`` of this frame, ``[S, 2, n]``. They replace the precise
+        SSFM where it is too expensive to repeat, at the rounding of complex64."""
         if self.checked and first == 0 and not torch.isfinite(ref).all():
             raise ValueError("non-finite launch field")
         linear = linear_span(link) if self.one_step else None
         for k in range(first, stop):
             span = k + 1
-            y = link.reference_span(ref, k)
+            if outputs is None:
+                y = link.reference_span(ref, k)
+            else:
+                y = link.propagator.to_tensor(outputs[k].astype(np.complex128))
             if self.checked and not math.isfinite(_sum_sq(y)):
                 raise ValueError(f"non-finite reference at span {span}")
             if linear is not None and span in self.one_step:

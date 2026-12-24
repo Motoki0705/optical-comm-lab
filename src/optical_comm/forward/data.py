@@ -80,6 +80,18 @@ TEACHER_CHECK = {
     "tests/forward/test_single_polarization.py checks it against an independent scalar split step",
     2: "bit-identical to simulate_frame",
 }
+FRAME_TOLERANCE = 1e-5  # largest difference of the received samples, relative to their RMS
+
+
+def teacher_check(cfg: ForwardDatasetConfig, channel: ChannelConfig) -> str:
+    rows = polarizations(channel)
+    if cfg.check_spans is None or rows == 1:
+        return TEACHER_CHECK[rows]
+    return (
+        f"frame 0 of each file compared with simulate_frame after span {cfg.check_spans} of "
+        f"{channel.fiber.n_spans} only: equal bits, and received samples before the DSP within "
+        f"{FRAME_TOLERANCE:g} of their RMS"
+    )
 
 
 def smooth_length(n: int) -> bool:
@@ -125,6 +137,7 @@ class ForwardDatasetConfig:
     shared_test_frames: bool = False  # identical bits and ASE across powers for generalization
 
     test_root_seed: int | None = None
+    check_spans: int | None = None  # spans of frame 0 to repeat with simulate_frame, None: all
 
     def __post_init__(self) -> None:
         if not self.splits or set(self.splits) - set(SPLITS):
@@ -141,6 +154,13 @@ class ForwardDatasetConfig:
             or "test" not in self.splits
         ):
             raise ValueError("test_root_seed needs a nonnegative integer and a separate test split")
+
+        if self.check_spans is not None and (
+            type(self.check_spans) is not int
+            or self.check_spans < 1
+            or not all(spec.store_spans for spec in self.splits.values())
+        ):
+            raise ValueError("check_spans needs a positive integer and stored span fields")
 
     def seed_root(self, split: str) -> int:
         if split == "test" and self.test_root_seed is not None:
@@ -177,6 +197,7 @@ class ForwardDatasetConfig:
             source,
             shared_test_frames=values.get("shared_test_frames", False),
             test_root_seed=values.get("test_root_seed"),
+            check_spans=values.get("check_spans"),
         )
 
     def content(self) -> dict[str, Any]:
@@ -187,6 +208,7 @@ class ForwardDatasetConfig:
             **({"test_root_seed": self.test_root_seed} if self.test_root_seed is not None else {}),
             # Preserve the content hash of all existing datasets.
             **({"shared_test_frames": True} if self.shared_test_frames else {}),
+            **({"check_spans": self.check_spans} if self.check_spans is not None else {}),
             "splits": {
                 name: {
                     "frames": spec.frames,
@@ -324,7 +346,7 @@ def _simulate_file(
         frames.append({"frame": index, "seed": _seed_record(seed)})
     link = ForwardLink.build(channel, power, spec.symbols, device)
     seed0 = frame_seed(cfg.seed_root(split), split, cfg.seed_power(power, split), 0)
-    check = _check_frame(link, seed0, arrays, f"{split} {power} dBm")
+    check = _check_frame(link, seed0, arrays, f"{split} {power} dBm", cfg.check_spans)
     info = {
         "frames": frames,
         "steps_per_span": int(link.steps.size),
@@ -335,9 +357,16 @@ def _simulate_file(
 
 
 def _check_frame(
-    link: ForwardLink, seed: np.random.SeedSequence, arrays: dict[str, np.ndarray], where: str
+    link: ForwardLink,
+    seed: np.random.SeedSequence,
+    arrays: dict[str, np.ndarray],
+    where: str,
+    spans: int | None = None,
 ) -> dict[str, Any]:
-    """Cross-check frame 0 against the shared frame simulator (same seed, same device)."""
+    """Cross-check frame 0 against the shared frame simulator (same seed, same device).
+
+    With ``spans``, a link of only the first spans is repeated: bits, launch, the split steps,
+    gain and ASE of the same seed. The later spans apply the same map again."""
     if link.polarizations == 1:
         if any(np.any(arrays[k][..., 1, :]) for k in ("x", "y", "x_rx") if k in arrays):
             raise ValueError(f"{where}: Y is not zero in a single-polarization teacher")
@@ -348,8 +377,13 @@ def _check_frame(
             "an independent split step",
         }
     power, n_symbols, device = link.launch_power_dbm, link.n_symbols, str(link.device)
-    reference = simulate_frame(link.channel, power, n_symbols, seed, device=device)
-    rx_predsp = link.receive(arrays["x_rx"][0].astype(np.complex128))
+    channel, received, stored = link.channel, arrays["x_rx"][0], "x_rx"
+    if spans is not None:
+        stored = f"the compared field, x of span {spans + 1},"
+        channel = channel.with_overrides({"fiber": {"n_spans": spans}})
+        received = arrays["x"][0, spans]  # after the gain and ASE of the span before
+    reference = simulate_frame(channel, power, n_symbols, seed, device=device)
+    rx_predsp = link.receive(received.astype(np.complex128))
     bits_equal = bool(np.array_equal(reference.tx_bits, arrays["tx_bits"][0]))
     max_diff = float(np.max(np.abs(reference.rx_predsp - rx_predsp)))
     rms = float(np.sqrt(np.mean(np.abs(reference.rx_predsp) ** 2)))
@@ -358,9 +392,11 @@ def _check_frame(
         "tx_bits_equal": bits_equal,
         "rx_predsp_max_abs_diff": max_diff,
         "rx_predsp_rms": rms,
-        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end",
+        "note": f"{stored} is stored as complex64; simulate_frame keeps complex128 to the "
+        "front-end",
+        **({} if spans is None else {"spans_checked": spans, "n_spans": link.n_spans}),
     }
-    if not bits_equal or max_diff > 1e-5 * rms:
+    if not bits_equal or max_diff > FRAME_TOLERANCE * rms:
         raise ValueError(f"{where} frame 0 does not match simulate_frame: {check}")
     return check
 
@@ -421,6 +457,8 @@ def generate(
         channel = load_channel_config(cfg.channel)
     elif channel.name != cfg.channel:
         raise ValueError("resolved channel does not match dataset.channel")
+    if cfg.check_spans is not None and cfg.check_spans >= channel.fiber.n_spans:
+        raise ValueError("check_spans must be shorter than the link")
     dataset_id = dataset_id_for(cfg, channel)
     dataset_dir = Path(root or default_dataset_root()) / dataset_id
     with generation_lock(dataset_dir):
@@ -442,7 +480,7 @@ def generate(
                 "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); "
                 "split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000",
                 "teacher": "precise SSFM of forward.link.ForwardLink "
-                f"({TEACHER_CHECK[polarizations(channel)]}); "
+                f"({teacher_check(cfg, channel)}); "
                 "y_k is the span output before its EDFA, without new ASE",
                 "regenerate": regenerate
                 or "python -m optical_comm.forward.data --config " + _relative(cfg.source),
@@ -554,8 +592,9 @@ def load_span_split(
         raise ValueError(f"{key}: file attributes do not match {dataset_id}/{split}")
     if float(attrs.get("power_dbm", "nan")) != float(power_dbm):
         raise ValueError(f"{key}: power attribute {attrs.get('power_dbm')} != {power_dbm}")
+    recorded = manifest["files"][key]["arrays"]
     if verify:
-        verify_arrays(data, manifest["files"][key]["arrays"], str(dataset_dir / key))
+        verify_arrays(data, recorded, str(dataset_dir / key))
     for value in data.values():
         value.setflags(write=False)
     empty = np.empty(0, dtype=np.complex64)
@@ -572,6 +611,8 @@ def load_span_split(
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],
         "n_spans": int(manifest["channel"]["fiber"]["n_spans"]),
+        # Verified above. The dataset id covers the settings only, not the arrays.
+        "sha256": {name: recorded[name]["sha256"] for name in data} if verify else {},
     }
     return SpanSplit(
         x=data.get("x", empty),

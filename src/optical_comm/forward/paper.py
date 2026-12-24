@@ -18,6 +18,7 @@ from optical_comm.data.storage import (
     default_dataset_root,
     load_config_mapping,
     read_manifest,
+    repo_root,
 )
 from optical_comm.experiments.runner import gpu_lock
 from optical_comm.forward import data, runner, train
@@ -77,15 +78,37 @@ class PaperPlan:
         }
 
 
-def load_plan(name: str | Path) -> PaperPlan:
+def read_plan(name: str | Path) -> tuple[dict[str, Any], Path]:
+    """A plan with ``base`` takes every section that it leaves out from that plan.
+
+    The base is the name of a repository plan. It also names the channel and the dataset directory,
+    so a path is refused like in a run name."""
     values, path = load_config_mapping(name, "forward/paper")
+    if "base" in values:
+        base = values["base"]
+        runner.check_run_path("paper", base)
+        path_of_base = repo_root() / "configs/forward/paper" / f"{base}.yaml"
+        shared, _ = load_config_mapping(path_of_base, "forward/paper")
+        if "base" in shared or values.get("study", shared["study"]) != shared["study"]:
+            raise ValueError(f"base {base!r} must be a plan of the same study without a base")
+        values = {**shared, **values}
+    return values, path
+
+
+def load_plan(name: str | Path) -> PaperPlan:
+    values, path = read_plan(name)
     study = values["study"]
     model = train.ModelSpec(**values["model"])
-    if values["track"] != "paper" or study not in STUDIES or STUDIES[study].model != model.model:
+    if (
+        values["track"] != "paper"
+        or study not in STUDIES
+        or model.model not in STUDIES[study].models
+    ):
         raise ValueError("unsupported paper track, study or model")
     runner.check_run_path("paper", model.name)
     dataset = data.ForwardDatasetConfig.from_mapping(values["dataset"], source=str(path))
-    if dataset.channel != f"paper_{model.name}" or dataset.name != f"fwd_{dataset.channel}":
+    owner = values.get("base", model.name)  # a baseline shares the teachers of its base plan
+    if dataset.channel != f"paper_{owner}" or dataset.name != f"fwd_{dataset.channel}":
         raise ValueError("expected paper_<name> channel and fwd_paper_<name> dataset")
     ch, fit = values["channel"], values["training"]
     channel = load_channel_config(ch["base"]).with_overrides(ch["overrides"], dataset.channel)

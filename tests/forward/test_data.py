@@ -3,11 +3,13 @@
 import json
 import math
 import shutil
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from optical_comm.data.generation import frame_seed
+from optical_comm.forward import data
 from optical_comm.forward.data import (
     SplitSpec,
     generate,
@@ -69,11 +71,19 @@ def test_shapes_and_span_relation(tiny):
 def test_splits_are_independent(tiny):
     root, dataset_id = tiny
     manifest = json.loads((root / dataset_id / "manifest.json").read_text())
-    # The description in the manifests of all published dual-polarization teachers.
+    # The descriptions in the manifests of all published dual-polarization teachers.
     assert manifest["teacher"] == (
         "precise SSFM of forward.link.ForwardLink (bit-identical to simulate_frame); "
         "y_k is the span output before its EDFA, without new ASE"
     )
+    for file in manifest["files"].values():
+        check = file["simulate_frame_check"]
+        assert list(check) == [
+            *("frame", "tx_bits_equal", "rx_predsp_max_abs_diff", "rx_predsp_rms", "note")
+        ]
+        assert check["note"] == (
+            "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+        )
     keys = [tuple(f["seed"]["spawn_key"]) for v in manifest["files"].values() for f in v["frames"]]
     assert len(keys) == len(set(keys))
     symbols = {}
@@ -109,6 +119,47 @@ def test_rerun_verifies_and_missing_file_reproduces_hashes(tiny, key):
     assert (
         check["tx_bits_equal"] and check["rx_predsp_max_abs_diff"] < 1e-5 * check["rx_predsp_rms"]
     )
+
+
+def test_cross_check_of_the_first_span_only(tmp_path, monkeypatch):
+    short = replace(CFG, splits={"train": SplitSpec(1, 1024, (4.0,))})
+    cfg = replace(short, check_spans=1)
+    assert "check_spans" not in short.content() and cfg.content()["check_spans"] == 1
+    assert data.dataset_id_for(short, CHANNEL) != data.dataset_id_for(cfg, CHANNEL)
+    simulate, spans = data.simulate_frame, []
+
+    def spy(channel, *args, **kwargs):
+        spans.append(channel.fiber.n_spans)
+        return simulate(channel, *args, **kwargs)
+
+    monkeypatch.setattr(data, "simulate_frame", spy)
+    dataset_id = generate(cfg, root=tmp_path, device="cpu", log=lambda _: None)
+    manifest = json.loads((tmp_path / dataset_id / "manifest.json").read_text())
+    check = manifest["files"]["p+4.0dBm/train.h5"]["simulate_frame_check"]
+    assert spans == [1] and (check["spans_checked"], check["n_spans"]) == (1, 3)
+    assert check["rx_predsp_max_abs_diff"] < 1e-6 * check["rx_predsp_rms"]
+    # The manifest claims this comparison and no more.
+    assert manifest["teacher"] == (
+        "precise SSFM of forward.link.ForwardLink (frame 0 of each file compared with "
+        "simulate_frame after span 1 of 3 only: equal bits, and received samples before the DSP "
+        "within 1e-05 of their RMS); y_k is the span output before its EDFA, without new ASE"
+    )
+    assert check["note"].startswith("the compared field, x of span 2, is stored as complex64")
+    # The stored config carries the choice, so reading the file finds the same id.
+    split = load_span_split(dataset_id, 4.0, "train", root=tmp_path)
+
+    link = ForwardLink.build(CHANNEL, 4.0, 1024, device="cpu")
+    arrays = {k: getattr(split, k).copy() for k in ("x", "x_rx", "tx_bits")}
+    seed = frame_seed(CFG.root_seed, "train", 4.0, 0)
+    arrays["x"][0, 1] *= 1.001
+    with pytest.raises(ValueError, match="does not match simulate_frame"):
+        data._check_frame(link, seed, arrays, "train", 1)
+    data._check_frame(link, seed, arrays, "train")  # the whole link compares x_rx
+    for wrong in (3, 0, 1.0):
+        with pytest.raises(ValueError, match="check_spans"):
+            generate(replace(cfg, check_spans=wrong), root=tmp_path, device="cpu")
+    with pytest.raises(ValueError, match="stored span fields"):
+        replace(CFG, check_spans=1)  # its test split keeps no spans
 
 
 def test_tampered_file_is_rejected(tiny, tmp_path):

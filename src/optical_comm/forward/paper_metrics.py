@@ -280,18 +280,22 @@ def _deeponet(
 NO_FFT_COUNT = "The radix-2 counting rule requires a power-of-two FFT length (this run: {})"
 
 
+def _full_band(link: ForwardLink, final: Record) -> Record:
+    """The error after the last span, as the value next to a reported full-band NMSE."""
+    return dict(
+        distance_km=link.channel.link_length / 1000, nmse=final["nmse"], **_divergence(final)
+    )
+
+
 def _seq2seq(
     factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool
 ) -> Record:
     result = _cdc(factory, split, link, measure_time, (link.n_spans,), None, per_span=True)
-    final = result["chained"][-1]
     return dict(
         study_id=10,
         figure_table="式(1)・図3–5",
         reported_values=_reported(10, "NMSE"),
-        full_band_nmse=dict(
-            distance_km=link.channel.link_length / 1000, nmse=final["nmse"], **_divergence(final)
-        ),
+        full_band_nmse=_full_band(link, result["chained"][-1]),
         comparison="Reported 0.0037 at 1200 km is the full-band field error energy over the SSFM "
         "energy, as here. Original ASE treatment, frame length, stage-2 margins, sampled spans "
         "and test block unconfirmed. Post-CDC SNR of the centre channel is for information.",
@@ -388,21 +392,33 @@ type Received = tuple[Record, list[torch.Tensor], list[torch.Tensor] | None]
 
 
 def _chain_fields(
-    factory: SpanFnFactory, split: SpanSplit, test: ForwardLink, launches: np.ndarray
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    test: ForwardLink,
+    launches: np.ndarray,
+    *,
+    stored: bool = False,
 ) -> Received:
-    """Errors of every span, then the received fields of the precise SSFM and the model."""
+    """Errors of every span, then the received fields of the precise SSFM and the model.
+
+    ``stored`` reads the reference from the span teachers of the test split instead of
+    propagating it again, and adds the one-step errors of every span."""
     span_fn = factory(test)
-    errors = evaluate.SpanErrors(range(1, test.n_spans + 1))
+    errors = evaluate.SpanErrors(range(1, test.n_spans + 1), one_step=stored)
     received = []
     with torch.no_grad():
-        for x, seed in zip(launches, split.frame_seeds(), strict=True):
+        for i, (x, seed) in enumerate(zip(launches, split.frame_seeds(), strict=True)):
             field = test.propagator.to_tensor(x)
-            received.append(errors.advance(test, span_fn, seed, field, field, 0, test.n_spans))
-    chained = errors.report()["chained"]
+            outputs = split.y[i] if stored else None
+            received.append(
+                errors.advance(test, span_fn, seed, field, field, 0, test.n_spans, outputs=outputs)
+            )
+    rows = errors.report()
+    chained = rows["chained"]
     failure = _divergence(*chained)
     model = None if failure else [y for _, y in received if y is not None]
     return (
-        dict(nmse=chained[-1]["nmse"], chained=chained, **failure),
+        dict(nmse=chained[-1]["nmse"], **rows, **failure),
         [y for y, _ in received],
         model,
     )
@@ -541,6 +557,103 @@ def _coded(
         complexity_skipped=NO_FFT_COUNT.format(link.n_samples),
         speed_ratio_skipped="Reported times use other sequence lengths, steps and hardware",
         **sweep,
+    )
+
+
+def _transformer(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool
+) -> Record:
+    """Study 8's Transformer or one of its baselines, on the stored test teachers."""
+    launches = _launch(split, link, 8)  # exact, where the stored inputs are complex64
+    errors, reference, model = _chain_fields(factory, split, link, launches, stored=True)
+    receivers = {
+        name: _receiver_errors(name, reference, model, _divergence(errors), split, link)
+        for name in CODED_RECEIVERS
+    }
+    network = factory.model.name if isinstance(factory, SpanMap) else None
+    # Every span applies the same map, so one span is enough and bounds the precise SSFM.
+    span = replace(link, channel=link.channel.with_overrides({"fiber": {"n_spans": 1}}))
+    cost = _cost(factory, span, split, measure_time, _divergence(errors))
+    if "timing" in cost and network == "transformer":
+        seed = split.frame_seeds()[0]
+        cost["reference_timing"] = timing.measure(physics.precise, span, seed, warmup=0, repeats=1)
+    return dict(
+        study_id=8,
+        figure_table="総説 §3.3.3・表1",
+        network=network,
+        reported_values=_reported(8, *TRANSFORMER_REPORTED),
+        comparison="The reported values compare two trained models. ``transformer_improvement`` "
+        "takes the record of the Transformer and one of a baseline.",
+        full_band_nmse=_full_band(link, errors["chained"][-1]),
+        receivers=receivers,
+        reference="Stored span teachers of the test split (complex64), same ASE in both systems",
+        reference_sha256=split.meta["sha256"]["y"],
+        test_symbols_sha256=array_sha256(split.tx_symbols),
+        launch_sha256=array_sha256(launches),
+        test_frames=split.meta["frames"],
+        min_bit_errors=MIN_BIT_ERRORS,
+        guard_symbols=evaluate.GUARD_SYMBOLS,
+        dbp_definition="Centre channel only, 3 or 10 equal-phase steps per span at "
+        f"{link.channel.signal.sps_sim} sps, xi = 1",
+        fft_length=link.n_samples,
+        complexity=None,
+        complexity_skipped=NO_FFT_COUNT.format(link.n_samples),
+        speed_ratio_skipped="Step rule, frame length and hardware of the reported ratios are "
+        "unconfirmed",
+        chained=errors["chained"],
+        one_step=errors["one_step"],
+        **_divergence(*errors["chained"], *errors["one_step"], *receivers.values()),
+        **cost,
+    )
+
+
+TRANSFORMER_REPORTED = ("NMSE改善率", "Q誤差の改善量")
+
+
+def transformer_improvement(transformer: Record, baseline: Record) -> Record:
+    """Study 8: the Transformer against one baseline, from their records of the same test."""
+    shared = ["study_id", "split", "dataset_id", "power_dbm", "n_spans", "test_frames"]
+    shared += ["test_symbols_sha256", "launch_sha256", "reference_sha256"]
+    records = (transformer, baseline)
+    if missing := [key for key in shared if any(r.get(key) in (None, "", []) for r in records)]:
+        raise ValueError(f"a record does not identify its {missing}")
+    if unequal := [key for key in shared if transformer[key] != baseline[key]]:
+        raise ValueError(f"the two records differ in {unequal}")
+    if (transformer["network"], baseline["network"]) != ("transformer", "bilstm"):
+        raise ValueError("expected the record of the Transformer, then one of FDD-BiLSTM")
+    rows = {"transformer": transformer["full_band_nmse"], "baseline": baseline["full_band_nmse"]}
+    ours, theirs = rows["transformer"]["nmse"], rows["baseline"]["nmse"]
+    field: Record = dict(nmse_improvement=None)
+    if reason := _missing("nmse", **rows) or ("" if theirs else "baseline: zero NMSE"):
+        field["nmse_skipped"] = reason
+    else:
+        field["nmse_improvement"] = 1 - ours / theirs
+
+    def reduction(receiver: str, metric: str) -> Record:
+        rows = {
+            name: record["receivers"][receiver]
+            for name, record in (("transformer", transformer), ("baseline", baseline))
+        }
+        status = {name: row["error_status"][metric] for name, row in rows.items()}
+        if left_out := {name: s for name, s in status.items() if s not in USABLE}:
+            return dict(value_db=None, skipped=left_out)
+        ours, theirs = (abs(row["error_db"][metric]) for row in rows.values())
+        return dict(value_db=theirs - ours)
+
+    return dict(
+        study_id=8,
+        baseline=baseline["method"],
+        distance_km=rows["baseline"]["distance_km"],
+        **field,
+        q_error_reduction={
+            name: {metric: reduction(name, metric) for metric in ("q", "q_noise_loaded")}
+            for name in CODED_RECEIVERS
+        },
+        definition="1 - NMSE_transformer / NMSE_baseline of the full band after the last span, and "
+        "|Q error of the baseline| - |Q error of the Transformer| of the centre channel in dB",
+        reported_values=_reported(8, *TRANSFORMER_REPORTED),
+        comparison="The review gives 34 % and 1.44 dB without a definition, a distance, a receiver "
+        "or the training spans of its baseline. They are not confirmed to be these quantities.",
     )
 
 
@@ -1042,6 +1155,11 @@ def evaluate_coded(
     if isinstance(factory, SpanMap) and not np.allclose(factory.model.config.fixed_codes, codes):
         raise ValueError("study 14 model and channel disagree on the fixed codes")
     return _evaluate(_coded, name, factory, dataset_id, power_dbm, arrays=LABELS, **kwargs)
+
+
+def evaluate_transformer(*args: Any, **kwargs: Any) -> Record:
+    # The launch comes from the seeds, every other span input from the stored outputs.
+    return _evaluate(_transformer, *args, arrays=("y", *LABELS), **kwargs)
 
 
 def evaluate_fno(*args: Any, **kwargs: Any) -> Record:

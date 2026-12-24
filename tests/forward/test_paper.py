@@ -18,6 +18,7 @@ from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.forward.models import MODELS
+from optical_comm.forward.paper_studies import TRANSFORMER_PLANS
 from optical_comm.forward.single_polarization import SECTION, SinglePolarizationChannel
 from optical_comm.forward.train import ModelSpec, load_training_config
 from optical_comm.simulation.config import load_channel_config
@@ -33,19 +34,22 @@ OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR, 0.0)
 
 def test_paper_inventory() -> None:
     assert {"co_lstm", "kno", "fdd_bilstm"} <= {file.stem for file in PLANS}
-    plans = [load_config_mapping(file, "forward/paper")[0] for file in PLANS]
-    several = {2: LINK, 15: {"seno", "seno_p10", "seno_d120"}}
+    plans = [paper.read_plan(file)[0] for file in PLANS]
+    several = {2: LINK, 8: set(TRANSFORMER_PLANS), 15: {"seno", "seno_p10", "seno_d120"}}
     other = [plan["study"] for plan in plans if plan["study"] not in several]
     assert len(set(other)) == len(other)
     for study, names in several.items():
         assert {plan["model"]["name"] for plan in plans if plan["study"] == study} == names
-    assert len({plan["dataset"]["root_seed"] for plan in plans}) == len(plans)
+    # Only a plan with a base shares teachers, those of its base.
+    shared = {plan["model"]["name"]: plan["base"] for plan in plans if "base" in plan}
+    assert shared == dict.fromkeys(set(TRANSFORMER_PLANS) - {"fdd_transformer"}, "fdd_transformer")
+    assert len({plan["dataset"]["root_seed"] for plan in plans}) == len(plans) - len(shared)
 
 
 @pytest.mark.parametrize("path", PLANS, ids=[file.stem for file in PLANS])
 def test_paper_plan(path: Path) -> None:
-    plan, _ = load_config_mapping(path, "forward/paper")
-    assert set(plan) == {
+    plan, _ = paper.read_plan(path)
+    assert set(plan) - {"base"} == {
         "study",
         "track",
         "channel",
@@ -55,7 +59,7 @@ def test_paper_plan(path: Path) -> None:
         "training_spans",
     }
     assert plan["track"] == "paper" and 1 <= plan["study"] <= 15
-    name = f"paper_{path.stem}"
+    name = f"paper_{plan.get('base', path.stem)}"
     channel = plan["channel"]
     training = plan["training"]
     scalar = path.stem in SCALAR
@@ -144,6 +148,19 @@ def test_paper_study_contract(
     assert list(cfg.scale_powers_mw) == scales_mw
     assert cfg.scale == pytest.approx(math.sqrt(1e-3 * sum(scales_mw) / (2 * len(scales_mw))))
     assert plan["training_spans"] == ([0] if study == 3 else "all")
+
+
+def test_a_plan_without_a_model_belongs_to_no_study(tmp_path: Path) -> None:
+    """Also where the study has no baseline, whose name is then None as well."""
+    path = tmp_path / "plan.yaml"
+    for name, study in (("kno", 13), ("fdd_transformer", 8)):
+        plan = paper.load_plan(name)
+        with pytest.raises(ValueError, match=f"study {study} requires"):
+            paper.STUDIES[study].check(replace(plan, model=replace(plan.model, model=None)))
+        plan.source["model"]["model"] = None
+        path.write_text(yaml.safe_dump(plan.source))
+        with pytest.raises(ValueError, match="unsupported paper track, study or model"):
+            paper.load_plan(path)
 
 
 def test_paper_fdd_fft_counting_constraint() -> None:
