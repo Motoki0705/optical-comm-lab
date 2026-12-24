@@ -884,6 +884,35 @@ def test_invocation_must_match_host_log(common, issue):
         assert "invocation" in rows[1]["exclusion_reason"]
 
 
+def test_index_physics_requires_host_ids_and_preserves_archive(common):
+    channel = load_channel_config("sc_dp16qam_32gbd_20x80km")
+    table = common / "physics_summary.csv"
+    table.unlink()
+    log = common / "run_log.md"
+    lines = []
+    for method in summary.PHYSICS:
+        for p in summary.POWERS:
+            path = common / "physics/precise" / power_dir(p) / "metrics.json"
+            record = json.loads(path.read_text())
+            link = ForwardLink.build(channel, p, 65536, "cpu")
+            record.update(method=method, complexity=runner.physics_count(method, link))
+            write(common / "physics" / method / power_dir(p) / "metrics.json", record)
+            lines.append(f"| `fwd78-physics-{method}-p{p}` | `{len(lines) + 1:032x}` |")
+    log.write_text("\n".join(lines[:-1]))
+    with pytest.raises(ValueError, match="invocation"):
+        summary.main(["--index-physics"])
+    assert not table.exists()
+    log.write_text("\n".join(lines))
+    summary.main(["--index-physics"])
+    rows = [r for r in summary.collect(common) if r["family"] == "physics"]
+    assert len(rows) == 18 and all(not r["exclusion_reason"] for r in rows)
+    assert [r["invocation"] for r in rows] == [f"{n:032x}" for n in range(1, 19)]
+    original = table.read_bytes()
+    with pytest.raises(FileExistsError):
+        summary.main(["--index-physics"])
+    assert table.read_bytes() == original
+
+
 def test_manifest_identity(common, tmp_path, monkeypatch):
     name = summary.WAVE
     manifest = json.loads((summary.DATASETS / name / "manifest.json").read_text())

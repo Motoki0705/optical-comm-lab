@@ -181,6 +181,7 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 - **結論の範囲**　共通条件は学習 seed 0 のみ。収束を確認できない方式があり、PINO の非収束の原因も不明。論文条件は 15 研究中 3 件の部分再現に限る。汎化の評価は各条件 4 フレームに限る。初期値や標本を変えた場合の順位は未確認。
 - **雑音の対比較**　原則として同じ送信系列と同じ ASE を使う。例外は CGAN（W）。独立な潜在乱数から雑音込みの受信場を生成するため非対比較となる。受信場 NMSE は参考値。線形伝搬からの残差分布は `metrics.json` の `linear_residual_quantiles` にある。[潜在乱数](../../src/optical_comm/forward/surrogate.py)のストリーム番号 3 は直接記述され、[共通の乱数定数](../../src/optical_comm/simulation/pipeline.py)に今後加える番号との重複に注意を要する。
 - **計時**　[固定 SSFM](../../src/optical_comm/simulation/fiber/ssfm.py)は直前の長さの線形伝達関数だけを保存し、長さが変わるたびに計時中に作り直す。[Learned SSFM](../../src/optical_comm/forward/models/ssfm.py)は[計時前](../../src/optical_comm/forward/timing.py)に生成する。実測の差にはこの実装差も含まれる。
+- **物理基準の実行 ID**　[runner](../../src/optical_comm/forward/runner.py) の `metrics.json` だけからはホストの Invocation ID を復元できない。§9 の手順で実行時に記録する。実行表か物理基準 CSV が欠けると、精密 SSFM を参照する学習型も含めて全 69 行が除外される。
 - **再生成時の由来**　[教師生成](../../src/optical_comm/forward/data.py)は HDF5 が欠けた場合、再生成して配列ハッシュを照合した後、manifest の該当ファイルの生成日時と生成環境を更新する。既存ファイルの照合だけなら更新しない。[基準受信シンボルのキャッシュ](../../src/optical_comm/forward/runner.py)の鍵はデータセット ID・電力・受信器。コード版を含まないため、受信処理を変更する際は旧版の再利用に注意が要る。
 - **PINO の学習時間**　学習版 `616e925` は #94（F8d）の異常終了時の部分計時修正を含まない。修正後の[学習器](../../src/optical_comm/forward/train.py)も例外処理中に CUDA イベントの同期や経過時間取得が失敗すると、元の例外をそのまま再送出できない可能性がある。これはコード上の懸念で、今回の実行は早期停止で完了した。
 
@@ -197,16 +198,60 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 
 **生成・学習・評価の記録**は main チェックアウトの `outputs/forward/` 以下にある。共通の物理基準は `d4ded33`、学習型は `616e925`、論文条件は `26ea59a`。データは [datasets](../../datasets/) の `<dataset_id>/manifest.json` で seed、配列ハッシュ、生成条件を追える。共通の受信評価には `q_dataset_id` も使う。
 
-- **共通**　[手順 §3・§5](../../docs/forward/README.md)の `forward.data` と `forward.train --config <方式> --dataset <ID> --track common --evaluate --q-dataset <Q用ID>` を使う。物理基準は [forward.runner](../../src/optical_comm/forward/runner.py) の `--dataset <ID> --q-dataset <Q用ID> --methods precise linear ssfm1 ssfm2 ssfm4 ssfm8`。[設定](../../configs/forward/model/)と `common/<run ID>/` は[英字別一覧](common/README.md)を参照。物理基準の実行 ID は `invocation` から `common/run_log.md` に引ける。
+- **共通**　[方式別の run ID](common/README.md) と [設定](../../configs/forward/model/) を参照。物理基準は `invocation` から `common/run_log.md` の単位名を引ける。新規実行の手順を下に示す。
 - **論文**　[実行手順](../../docs/forward/paper.md)の `forward.paper --plan <run_id>` に `generate`、`train` を順に指定する。`train` は独立評価まで含む。[設定](../../configs/forward/paper/)と `paper/<run_id>/config.json` を照合する。
 - **汎化**　`generalization/<方式>/<条件>/metrics.json` に記録した。実行コマンドは下記に示す。以上のモジュール名には `python -m optical_comm.` を付ける。
 - **点の確認**　共通・論文の電力別記録は各 run の `p*dBm/metrics.json`。波形、非線形残差、ASE 有無別の連結誤差、受信器別 BER・Q・SNR、計時のうち各方式に該当する指標を保存した。基準のフレーム数の決定は `common/q_frames.json` に残る。
 
 **照合結果（`c278d7d`）**　保存記録から再集計し、共通 CSV の 69 行は改行コードをそろえて一致し、論文 CSV の 74 行は収録版と完全に一致した。共通図は日時・描画 ID・行末空白を正規化して一致し、論文図と論文 README も一致した。§3 の全方式の計算量・差・秒数・停止理由、§4 の NMSE と停止時点、§5 の比較点を CSV と学習記録に照合した。`CUDA_VISIBLE_DEVICES="" python -m pytest -m "not gpu"` は 806 件合格、5 件選択外。
 
+### 共通条件を空の出力先から実行する場合
+
+掲載時はリードが systemd の 18 個の Invocation ID を `common/run_log.md` に記録した。同ログの「物理基準 18 組の完了」と「集計表と再生成」によると、当時は Git 管理外の `common/tmp/summarize_physics.py` でこの表と `q_frames.json`、各組の `metrics.json` を照合し、`physics_summary.csv` を作った。
+
+以下は新規実行の手順。main で [手順 §3](../../docs/forward/README.md) の環境設定と教師・Q 用データの生成を先に済ませる。Q は本報告で決定済みの 64 フレームを使う。物理基準は 1 方式・1 電力ずつ実行する。systemd のユーザーサービス内で実際の ID を読み、成功時に単位名と対にして記録する。既存の結果がある場合は上の再集計手順を使う。
+
+```bash
+(
+set -eu
+wave=fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978
+q=fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0
+root="$NLC_OUTPUTS_ROOT/forward/common"
+mkdir -p "$root"
+test ! -e "$root/run_log.md" && test ! -e "$root/physics_summary.csv" || exit 1
+printf '| 単位名 | Invocation ID |\n|---|---|\n' > "$root/run_log.md"
+for method in precise linear ssfm1 ssfm2 ssfm4 ssfm8; do
+    for p in 0 3 6; do
+        unit="fwd78-physics-$method-p$p"
+        systemd-run --user --wait --pipe --collect --unit="$unit" --working-directory="$M" \
+            /bin/bash -seu -- "$unit" "$method" "$p" "$wave" "$q" \
+            >> "$NLC_OUTPUTS_ROOT/logs/$unit.log" 2>&1 <<'JOB'
+export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$PWD/datasets"
+[[ $INVOCATION_ID =~ ^[0-9a-f]{32}$ ]]
+"$PWD/.venv-nlc/bin/python" -m optical_comm.forward.runner --dataset "$4" \
+    --methods "$2" --powers "$3" --track common/physics --q-dataset "$5" --device cuda
+printf '| `%s` | `%s` |\n' "$1" "$INVOCATION_ID" >> "$NLC_OUTPUTS_ROOT/forward/common/run_log.md"
+JOB
+    done
+done
+CUDA_VISIBLE_DEVICES="" "$python" -m optical_comm.forward.summary --index-physics
+for spec in configs/forward/model/*.yaml; do
+    method=$(basename "$spec" .yaml)
+    "$python" -m optical_comm.forward.train --config "$method" --dataset "$wave" \
+        --track common --device cuda --evaluate --q-dataset "$q" \
+        >> "$NLC_OUTPUTS_ROOT/logs/fwd78-train-$method.log" 2>&1
+done
+out=$(mktemp -d)
+CUDA_VISIBLE_DEVICES="" "$python" -m optical_comm.forward.summary --out "$out"
+echo "$out"
+)
+```
+
+[`--index-physics`](../../src/optical_comm/forward/summary.py) は 18 組の ID の過不足・重複と、評価記録の伝送条件・乗算数・受信指標・計時を検査し、`physics_summary.csv` を新規作成する。最後の集計で CSV・実行 ID・評価記録を再照合する。`$out/summary.csv` の 69 行すべてで `exclusion_reason` が空であることを確認する。新規実行では ID、計時や時間上限までの更新数が変わり得る。
+
 ### 汎化の実行記録
 
-実行版は `3314732`。20 スパンは `fwd_generalization_20x80km-64c3d4c02869`、30 スパンは `fwd_generalization_30x80km-b80025f9e328`。各 `manifest.json` は main の `datasets/<ID>/` にある。`outputs/logs/fwd78-generalization.json` の `command_seconds` は生成 333 秒、評価 7,683 秒。ともに終了コード 0。評価はホストメモリ確保のため 1 回再試行し、待ち時間は 121 秒だった。伝搬単体の計時とは区別する。
+実行版は `3314732`。20 スパンの [`fwd_generalization_20x80km-64c3d4c02869`](../../datasets/fwd_generalization_20x80km-64c3d4c02869/manifest.json) と 30 スパンの [`fwd_generalization_30x80km-b80025f9e328`](../../datasets/fwd_generalization_30x80km-b80025f9e328/manifest.json) の各 manifest に配列別の SHA-256 を収録した。評価時は HDF5 の配列を検証し、集計時は収録版と実行側の manifest を照合する。`outputs/logs/fwd78-generalization.json` の `command_seconds` は生成 333 秒、評価 7,683 秒。ともに終了コード 0。評価はホストメモリ確保のため 1 回再試行し、待ち時間は 121 秒だった。伝搬単体の計時とは区別する。
 
 以下は main での GPU 実行時のコマンド。`lead memory` の指定はホストメモリ（生成 4 GiB、評価 5 GiB）。GPU の排他は各 CLI が共有の `outputs/.gpu.lock` で行う。評価は記録の版が混在すると停止する。保存済みの結果を読む場合は最後の CPU 集計だけを使う。
 
@@ -219,7 +264,7 @@ lead memory --gib 4 -- "$py" -m optical_comm.forward.generalization generate --d
 lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --device cuda
 ```
 
-[CPU 集計と図の再生成](generalization/README.md)は、作業ツリーのルートで環境を設定し、`CUDA_VISIBLE_DEVICES="" "$py" -m optical_comm.forward.generalization summarize --out "$out"` で CSV・SVG・PNG を新しい一時ディレクトリに出す。
+[CPU 集計と図の再生成](generalization/README.md)は、作業ツリーのルートで環境を設定し、`CUDA_VISIBLE_DEVICES="" "$py" -m optical_comm.forward.generalization summarize --out "$out"` で CSV・SVG・PNG を新しい一時ディレクトリに出す。`--methods` で一部だけを集計する場合は、掲載先と異なる `--out` を必ず指定する。
 
 **汎化の照合結果（`5efae81`）**　集計器の重み・検証値・実行版・受信基準・誤差エネルギーの検査を通過した。条件別 176 行（完了 174、対象外 2）とスパン別 3,400 行を実行記録と照合した。§7 の順位・内挿と外挿の比較・段ごとの増加は丸め前の値で確認した。CPU テストは 806 件合格、GPU 対象 5 件は選択外。
 

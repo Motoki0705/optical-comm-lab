@@ -14,9 +14,46 @@ from matplotlib import rc_context
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
+from optical_comm.data.storage import default_dataset_root, read_manifest
+from optical_comm.forward import data, summary
 from optical_comm.forward import generalization as gen
-from optical_comm.forward import summary
 from optical_comm.forward.generalization import Record
+
+
+def _check_teachers(plan: gen.Plan) -> None:
+    """Dataset IDs cover configuration only. Check the per-array hashes too."""
+    tracked = read_manifest(summary.DATASETS / plan.dataset_id)
+    actual = read_manifest(default_dataset_root() / plan.dataset_id)
+    cfg = plan.dataset
+    files = {f"{data.power_dir(p)}/test.h5": p for p in plan.test.powers_dbm}
+    for manifest in (tracked, actual):
+        if (
+            manifest["dataset_id"] != plan.dataset_id
+            or manifest["config"] != cfg.content()
+            or manifest["channel"] != plan.channel.to_dict()
+            or manifest["channel_hash"] != plan.channel.config_hash()
+            or manifest["files"].keys() != files.keys()
+        ):
+            raise ValueError(f"{plan.dataset_id}: teacher manifest identity/files")
+        for key, power in files.items():
+            record = manifest["files"][key]
+            arrays = record["arrays"]
+            if (
+                record["split"] != "test"
+                or record["power_dbm"] != power
+                or arrays.keys() != set(data.ARRAYS)
+                or not all(re.fullmatch("[0-9a-f]{64}", a["sha256"]) for a in arrays.values())
+                or arrays != tracked["files"][key]["arrays"]
+            ):
+                raise ValueError(f"{plan.dataset_id}: teacher manifest arrays {key}")
+            data.checked_frame_seeds(
+                record["frames"],
+                cfg.root_seed,
+                "test",
+                power,
+                plan.test.frames,
+                seed_power_dbm=cfg.seed_power(power),
+            )
 
 
 def collect(methods: Sequence[str]) -> tuple[list[Record], list[Record]]:
@@ -27,6 +64,7 @@ def collect(methods: Sequence[str]) -> tuple[list[Record], list[Record]]:
     if commit is None:
         raise FileNotFoundError("no generalization records")
     for plan in gen.plans():
+        _check_teachers(plan)
         for power in plan.test.powers_dbm:
             reference = {}
             for method, source in sources.items():

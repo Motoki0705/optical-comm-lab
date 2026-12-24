@@ -1,0 +1,182 @@
+{
+  "dataset_id": "fwd_generalization_30x80km-b80025f9e328",
+  "schema_version": 1,
+  "kind": "forward_span_teacher",
+  "config": {
+    "name": "fwd_generalization_30x80km",
+    "channel": "sc_dp16qam_32gbd_30x80km",
+    "root_seed": 20261222,
+    "shared_test_frames": true,
+    "splits": {
+      "test": {
+        "frames": 4,
+        "symbols": 65536,
+        "powers_dbm": [
+          3.0
+        ],
+        "store_spans": true
+      }
+    }
+  },
+  "channel": {
+    "name": "sc_dp16qam_32gbd_30x80km",
+    "description": "Distance generalization of the common single-channel link.",
+    "signal": {
+      "modulation_order": 16,
+      "symbol_rate_gbaud": 32.0,
+      "rolloff": 0.1,
+      "rrc_span_symbols": null,
+      "wavelength_nm": 1550.0,
+      "sps_sim": 4,
+      "sps_store": 2,
+      "precompensation_fraction": 0.0,
+      "n_channels": 1,
+      "channel_spacing_ghz": 50.0
+    },
+    "fiber": {
+      "n_spans": 30,
+      "span_length_km": 80.0,
+      "alpha_db_per_km": 0.2,
+      "dispersion_ps_per_nm_km": 17.0,
+      "beta3_ps3_per_km": 0.0,
+      "gamma_per_w_km": 1.3
+    },
+    "amplifier": {
+      "noise_figure_db": 5.0,
+      "ase": true
+    },
+    "ssfm": {
+      "max_nonlinear_phase_deg": 0.05,
+      "max_step_km": 1.0,
+      "precision": "complex128"
+    }
+  },
+  "channel_hash": "9552f92f494759af46c409fe2e7c438a4dd2a501b4d4abb0b41bc8829462e771",
+  "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000; P=0 for all test powers (shared bits and ASE)",
+  "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to simulate_frame); y_k is the span output before its EDFA, without new ASE",
+  "regenerate": "python -m optical_comm.forward.generalization generate --device cuda",
+  "files": {
+    "p+3.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 3.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "0767d101675035066b562336f5b8ba001f111e6de4f7d40b4eff89b2612b96eb",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            30,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "a0fb9ea0d23221004e451cca3710968de6be319ade49e9f42c94bff8e9a0d0bd",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "6040a2a34fe349933c19123fbfd3477b63e74e3b09df71077e735c6b35603146",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            30,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 95,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 8.33000246558413e-09,
+        "rx_predsp_rms": 0.03183780983090401,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 30.725628170883283,
+      "generated_at": "2026-12-23T13:30:53+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    }
+  }
+}

@@ -1,0 +1,920 @@
+{
+  "dataset_id": "fwd_generalization_20x80km-64c3d4c02869",
+  "schema_version": 1,
+  "kind": "forward_span_teacher",
+  "config": {
+    "name": "fwd_generalization_20x80km",
+    "channel": "sc_dp16qam_32gbd_20x80km",
+    "root_seed": 20261222,
+    "shared_test_frames": true,
+    "splits": {
+      "test": {
+        "frames": 4,
+        "symbols": 65536,
+        "powers_dbm": [
+          -3.0,
+          0.0,
+          1.5,
+          3.0,
+          4.5,
+          6.0,
+          7.5
+        ],
+        "store_spans": true
+      }
+    }
+  },
+  "channel": {
+    "name": "sc_dp16qam_32gbd_20x80km",
+    "description": "Single-channel DP-16QAM, 32 GBd, RRC roll-off 0.1, 20 x 80 km SSMF with EDFAs (NF 5 dB), no pre-compensation; Manakov SSFM with a 0.05 deg nonlinear-phase step rule.",
+    "signal": {
+      "modulation_order": 16,
+      "symbol_rate_gbaud": 32.0,
+      "rolloff": 0.1,
+      "rrc_span_symbols": null,
+      "wavelength_nm": 1550.0,
+      "sps_sim": 4,
+      "sps_store": 2,
+      "precompensation_fraction": 0.0,
+      "n_channels": 1,
+      "channel_spacing_ghz": 50.0
+    },
+    "fiber": {
+      "n_spans": 20,
+      "span_length_km": 80.0,
+      "alpha_db_per_km": 0.2,
+      "dispersion_ps_per_nm_km": 17.0,
+      "beta3_ps3_per_km": 0.0,
+      "gamma_per_w_km": 1.3
+    },
+    "amplifier": {
+      "noise_figure_db": 5.0,
+      "ase": true
+    },
+    "ssfm": {
+      "max_nonlinear_phase_deg": 0.05,
+      "max_step_km": 1.0,
+      "precision": "complex128"
+    }
+  },
+  "channel_hash": "fccb27b8aa4b11167a58cabb079e0bb82902d4f55ad11ce4dae169f5c60d3d97",
+  "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000; P=0 for all test powers (shared bits and ASE)",
+  "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to simulate_frame); y_k is the span output before its EDFA, without new ASE",
+  "regenerate": "python -m optical_comm.forward.generalization generate --device cuda",
+  "files": {
+    "p-3.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": -3.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "066333a52819dc018a58f7f9df501a360db424afc72d9cf4d2979cd71ff9f709",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "f0aa9f320a0fd2395ed0eaa5d96a2107dc34afbe0edd79d70d5be5325aedafa2",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "523fba9e998430694b39d40f41f6647ead309820cb434aa94f33cc9bf4cd1866",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 80,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 4.165001232792065e-09,
+        "rx_predsp_rms": 0.01615360751748085,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 20.774136293912306,
+      "generated_at": "2026-12-23T13:27:37+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+0.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 0.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "7d971eea7879e9d0483161df38322162a8828b8ddb8fa62b4a42490f491008db",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "54da0021129ba78a9016a1c55dc5a776814d5a2e026cc813bdb468856cfd3a7d",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "43bec9762d73e2ab21206b4eea91bcb2d6962f0f80d030583454b1fbfae6b357",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 81,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 8.33000246558413e-09,
+        "rx_predsp_rms": 0.022593025118112564,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 20.388857346959412,
+      "generated_at": "2026-12-23T13:28:02+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+1.5dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 1.5,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "20b70c5d6fb4a1f55851303990c490993da870f8f176e303a30c24d0344a2e49",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "7466d390b375c7f4982655aa2240559b87679a5a1202a9b35b2fa8d075364236",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "3be898f6f879c8ad1f3c712c20a2cfe39efe58b72eeeabab03663db2c545091c",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 86,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 8.33000246558413e-09,
+        "rx_predsp_rms": 0.02677278034389019,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 24.088204541010782,
+      "generated_at": "2026-12-23T13:28:30+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+3.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 3.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "2bfd6fbae69e6c31907c573f0231256ff541d5654af86b2c83901581b07998af",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "b4fef7eb6c35b56186f62c3b98b5bb901bd1932fa1073fba9615c5cf3970d116",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "93bba015801499fd36cbcfcae511d8cef7ef5c54385690792431da92e67463cb",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 95,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 1.053671194739536e-08,
+        "rx_predsp_rms": 0.03175225853919983,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 20.958061618963256,
+      "generated_at": "2026-12-23T13:28:58+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+4.5dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 4.5,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "67b0995e93c878eef97ae93a7b09777bac0787a62237d813d4db06f59a6f58c6",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "c649a7317b00f37ae91bef051880ca04d5d49ff6fbb8e755bcdadf57ce2526df",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "ef88a1cae48547185e85423c5d1d899cec6989f501d29bb6c9f768558de7fc57",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 111,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 1.053671194739536e-08,
+        "rx_predsp_rms": 0.037679776549339294,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 22.357342028059065,
+      "generated_at": "2026-12-23T13:29:23+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+6.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 6.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "dacf6861e7adf1a624026aacdc93c353f9cc1d0bb2f4c1c491c1193928904a86",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "cfb795de481baa1700dda0c5cfec262c7b171fd4261ff85cd2e52c3dbe2d7804",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "be7988447471ecc305d24c70310d468f1a472cd526b1940e6b287f976c16a077",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 137,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 1.5359765015432458e-08,
+        "rx_predsp_rms": 0.04473187029361725,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 21.959890698082745,
+      "generated_at": "2026-12-23T13:29:48+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+7.5dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 7.5,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "02165e87ee005ff0ef2765b3223c777cdfdeaeee002b27f5698eacfa592058ab",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            2,
+            65536,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "cfa9088c080ab638e1b68fd7d9dedd955c20e142d2c0313fbf7789bab47cf488",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            2,
+            65536
+          ]
+        },
+        "x": {
+          "sha256": "780287ea4252f56ab1d7702fa01beba42ee87900c3630060f5e5a011bf21d854",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        },
+        "x_rx": {
+          "sha256": "9557cb26019f6415e35e193eec96b027cc7a4aacf3e5536bd80214b93f29ee39",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            262144
+          ]
+        },
+        "y": {
+          "sha256": "e382fdd1ead4de1a9f26bdde64bb9146d223d714a883a1f8e1a3ff9d175c0358",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            20,
+            2,
+            262144
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "20261222",
+            "spawn_key": [
+              2,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 177,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 1.666000493116826e-08,
+        "rx_predsp_rms": 0.053120341151952744,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 28.046985483029857,
+      "generated_at": "2026-12-23T13:30:19+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3314732cfc026a27bcb5880c19e9a948e31920f7",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    }
+  }
+}

@@ -37,6 +37,7 @@ from optical_comm.forward.evaluate import (
     fixed_dbp,
     paired_difference,
 )
+from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
@@ -366,6 +367,55 @@ def _invocations(path: Path) -> list[tuple[str, str, str]]:
         path.read_text(encoding="utf-8"),
         re.MULTILINE,
     )
+
+
+def _index_physics(root: Path) -> None:
+    """Archive all physics jobs once, using host IDs observed independently of the metrics."""
+    runs = _invocations(root / "run_log.md")
+    ids = {(m, p): i for m, p, i in runs}
+    expected = {(m, str(p)) for m in PHYSICS for p in POWERS}
+    _check(
+        ids.keys() == expected and len(runs) == len(set(ids.values())) == len(expected),
+        "missing or duplicate physics invocation in run_log.md",
+    )
+    conditions = _conditions()
+    refs = {}
+    rows = []
+    for method in PHYSICS:
+        for p in POWERS:
+            record = _read(root / "physics" / method / power_dir(p) / "metrics.json")
+            if method == "precise":
+                _check(
+                    record["fixed_dbp"] == fixed_dbp(conditions.channel, p).to_dict(), "fixed_dbp"
+                )
+                refs[p] = record
+            link = ForwardLink.build(conditions.channel, p, conditions.wave.symbols, "cpu")
+            _check(record["complexity"] == runner.physics_count(method, link), "physics complexity")
+            row = dict(method=method, power_dbm=p, family="physics", comparison="paired")
+            values = _metrics(record, row, None, refs[p], conditions)
+            rows.append(dict(**row, **values, invocation=ids[method, str(p)]))
+    fields = [
+        "method",
+        "power_dbm",
+        COST,
+        *(f"{rx}_{key}" for rx in runner.RECEIVERS for key in RX_FIELDS),
+        "one_step_nmse",
+        "chained_nmse_20",
+        "propagation_s",
+        "chain_s",
+        "propagation_speedup",
+        "peak_extra_memory_bytes",
+        "invocation",
+    ]
+    with TemporaryDirectory(dir=root) as directory:
+        staged = Path(directory) / "physics_summary.csv"
+        with staged.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fields, lineterminator="\n")
+            writer.writeheader()
+            for row in rows:
+                row[COST] = int(row[COST])
+                writer.writerow({key: row[key] for key in fields})
+        (root / staged.name).hardlink_to(staged)
 
 
 def _physics_row(
@@ -917,9 +967,19 @@ def _publish(out: Path, staged: Path) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--track", choices=["common"], default="common")
-    parser.add_argument("--out", type=Path, default=Path("reports/forward/common"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--out", type=Path, default=Path("reports/forward/common"))
+    mode.add_argument(
+        "--index-physics",
+        action="store_true",
+        help="create physics_summary.csv once from metrics and run_log.md, then exit",
+    )
     args = parser.parse_args(argv)
-    rows = collect(runner.outputs_root() / args.track)
+    root = runner.outputs_root() / args.track
+    if args.index_physics:
+        _index_physics(root)
+        return
+    rows = collect(root)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     for row in rows:
