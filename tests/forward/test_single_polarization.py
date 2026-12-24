@@ -396,6 +396,13 @@ def test_partial_ofdm_teachers_keep_the_named_spans(tmp_path):
     quiet = dict(root=tmp_path, device="cpu", channel=channel, log=lambda _: 0)
     ids = [data.generate(cfg, **quiet) for cfg in configs]
     assert ids[0] != ids[1] and ids[1] == data.generate(configs[1], **quiet)  # verified, reused
+    manifest = data.read_manifest(tmp_path / ids[1])
+    # The manifest names the scalar split step above, not the dual-polarization simulate_frame.
+    assert "bit-identical" not in manifest["teacher"]
+    assert f"({data.teacher_check(configs[1], channel)})" in manifest["teacher"]
+    assert "independent scalar split step" in manifest["teacher"]
+    checks = [entry["simulate_frame_check"] for entry in manifest["files"].values()]
+    assert checks and all("both polarizations" in check["skipped"] for check in checks)
     full, partial = (data.load_span_split(i, 4.0, "train", root=tmp_path) for i in ids)
     assert partial.meta["stored_spans"] == (1, 3) and full.meta["stored_spans"] == (0, 1, 2, 3)
     assert partial.x.shape == partial.y.shape == (2, 2, 2, 5120)

@@ -33,8 +33,12 @@ class Study:
     baseline: str | None = None  # model of the plans that the study's own model is compared with
     ofdm: bool = False  # every other study is a single-carrier one
 
+    @property
+    def models(self) -> tuple[str, ...]:
+        return (self.model,) if self.baseline is None else (self.model, self.baseline)
+
     def check(self, plan: PaperPlan) -> None:
-        if plan.model.model not in (self.model, self.baseline):
+        if plan.model.model not in self.models:
             raise ValueError(f"study {plan.study} requires {self.model}")
         self.check_plan(plan)
 
