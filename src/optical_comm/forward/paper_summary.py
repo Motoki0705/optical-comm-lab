@@ -8,7 +8,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +20,7 @@ from matplotlib import rc_context
 from matplotlib.figure import Figure
 
 from optical_comm.data.storage import canonical_json, default_dataset_root, repo_root
-from optical_comm.forward import data, evaluate, paper, runner, summary, train
+from optical_comm.forward import data, evaluate, paper, paper_metrics, runner, summary, train
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper import PaperPlan
@@ -39,6 +39,27 @@ KNO = tuple(f"{p:g} dBm" for p in DBM)
 CDC = tuple(f"{km} km {pol}" for km in KM for pol in "XY")
 QUIET = tuple(f"{km} km ASEなし" for km in KM)
 WDM = tuple(f"{p:g} mW/ch" for p in MW)
+COARSE = " 粗1段のみ"
+Q_METRICS = {"q": "直接Q", "q_noise_loaded": "雑音負荷Q"}
+ROLES = {"trained": "学習電力", "interpolation": "内挿", "extrapolation": "外挿"}
+BASELINES = {
+    "fdd_transformer_bilstm": "全15段で学習",
+    "fdd_transformer_bilstm_span1": "第1段だけで学習",
+}
+
+
+def _times(measured: float, reported: float) -> float:
+    return abs(measured) / reported
+
+
+def _power(measured: float, reported: float) -> float:
+    """Both in dB, for an NMSE or a ratio of two."""
+    return float(10 ** ((measured - reported) / 10))
+
+
+# Largest relative difference of a reference energy that the evaluator propagated again from
+# the shared seeds. The stored fields are complex64, and studies 12 and 7 differ by 3e-10.
+REPEATED = 1e-6
 
 
 class Rule(NamedTuple):
@@ -46,13 +67,20 @@ class Rule(NamedTuple):
 
     points: tuple[str, ...]  # empty excludes the comparison explicitly
     caveat: str
+    series: str = ""  # name of these points in the figure and in the README
+    scale: Callable[[float, float], float] | None = None  # measured / reported. None: table only
     plans: tuple[str, ...] = ()  # runs behind the points, by default the study's first plan
 
 
 # (study, source, figure, condition, metric, unit) -> rules. Values and relations stay in the CSV.
 RULES: dict[tuple[int | str, ...], tuple[Rule, ...]] = {
     (13, "原報", "抄録", "PDM-16QAM 1600 km −3〜6 dBm", "正規化MSE", "1"): (
-        Rule(KNO, "同一ASEで20段の電界を比較。原報の分母・観測点・ASE処理は未確認"),
+        Rule(
+            KNO,
+            "同一ASEで20段の電界を比較。原報の分母・観測点・ASE処理は未確認",
+            "1600 km 累積NMSE",
+            _times,
+        ),
     ),
     (13, "原報", "表V", "h=32 1600 km 6 dBm", "MSE", "1"): (
         Rule((), "MSEの正規化が未確認。抄録の正規化MSEと区別"),
@@ -77,14 +105,24 @@ RULES: dict[tuple[int | str, ...], tuple[Rule, ...]] = {
         for metric in ("KNO時間", "SSFM時間")
     },
     (9, "R", "§5.1.2", "QPSK・16QAM・64QAM 各距離", "SNR差", "dB"): (
-        Rule(CDC, "総説の複数変調に対し16QAMのみ。0 dBm、同一ASE、CDC後の差の絶対値で照合"),
+        Rule(
+            CDC,
+            "総説の複数変調に対し16QAMのみ。0 dBm、同一ASE、CDC後の差の絶対値で照合",
+            "CDC後のSNR差",
+            _times,
+        ),
     ),
     (9, "R", "§5.1.2", "長距離 ASEあり・なし 名称に揺れあり", "nMSE", "1"): (
         Rule((), "総説はASE条件混在。原報図4の無ASE電界NMSEとは別"),
     ),
     **{
         (3, "原報", "図3(b)", f"5波 400 km ASEなし {point}", "正規化MSE", "1"): (
-            Rule((point,), "全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更"),
+            Rule(
+                (point,),
+                "全帯域の終端電界。波長間隔を近似しPMDを省略、損失・学習量を変更",
+                "400 km 全帯域NMSE",
+                _times,
+            ),
         )
         for point in WDM
     },
@@ -94,6 +132,280 @@ RULES: dict[tuple[int | str, ...], tuple[Rule, ...]] = {
         )
         for metric in ("推論時間", "C-SSFM時間", "NP-SSFM時間")
     },
+    (12, "原報", "抄録", "単波 最長2400 km", "SNR誤差", "dB"): (
+        Rule(
+            ("800 km", "1600 km", "2400 km"),
+            "SNRの定義が原報未確認。DP-16QAM・0 dBmを仮定し、CDC後の両偏波合算で精密SSFMと比較",
+            "SNR誤差（FNO補正後）",
+            _times,
+        ),
+        Rule(
+            tuple(f"{km} km{COARSE}" for km in (800, 1600, 2400)),
+            "補正しない粗い1段。原報値は補正後の誤差で、補正後の行との差がFNOの効果",
+            "同（粗1段のみ）",
+            _times,
+        ),
+    ),
+    **{
+        (12, "原報", "抄録", condition, metric, "%"): (
+            Rule((), "原報の機器と計時範囲が未確認で、時間比を並べない"),
+        )
+        for condition, metric in (
+            ("単波 固定0.1 km基準", "C-SSFM比時間"),
+            ("単波 最大0.05°基準", "NP-SSFM比時間"),
+        )
+    },
+    (12, "原報", "抄録", "21波 800 km", "NMSE", "1"): (
+        Rule((), "21波は対象外。単波の電界NMSEとは比べない"),
+    ),
+    (7, "原報", "抄録", "各方式の適用条件", "MSE", "1"): (
+        Rule(
+            tuple(f"{p} dBm" for p in (-3, 0, 3)),
+            "抄録MSEの定義と条件が未確認。800 kmの累積電界NMSE、単波28 GBdを仮定",
+            "800 km 累積NMSE",
+            _times,
+        ),
+        Rule(
+            tuple(f"{p} dBm 80 km" for p in (-3, 0, 3)),
+            "抄録MSEの定義と条件が未確認。最初の1スパンだけの電界NMSE",
+            "80 km NMSE",
+            _times,
+        ),
+    ),
+    **{
+        (7, "R", "§3.7.2", "単波 800 km 0 dBm 論文版との対応未確認", f"{name} SNR", "dB"): (
+            Rule((f"0 dBm {name}",), "総説の値で論文版との対応が未確認。送受信条件の違いを含む"),
+        )
+        for name in ("DeepONet", "SSFM")
+    },
+    (8, "C", "§3.3.3・表1", "FDD-BiLSTM比", "NMSE改善率", "%"): tuple(
+        Rule(
+            (f"BiLSTM（{label}）比",),
+            "総説は定義・距離・比較相手の学習スパンを示さない。1200 km全帯域の 1−NMSE比",
+            f"NMSE改善率（BiLSTM {label}）",
+            plans=("fdd_transformer", name),
+        )
+        for name, label in BASELINES.items()
+    ),
+    (8, "C", "§3.3.3・表1", "FDD-BiLSTM比", "Q誤差の改善量", "dB"): tuple(
+        Rule(
+            tuple(
+                f"{receiver} {metric} BiLSTM（{label}）比"
+                for receiver in paper_metrics.CODED_RECEIVERS.values()
+                for metric in Q_METRICS.values()
+            ),
+            "総説は定義・距離・受信方法を示さない。1200 kmの中央波で、正なら改善",
+            f"Q誤差の改善量（BiLSTM {label}）",
+            plans=("fdd_transformer", name),
+        )
+        for name, label in BASELINES.items()
+    ),
+    **{
+        (8, "C", "§3.3.3・表1", "WDM", metric, "%"): (
+            Rule((), "原報の刻み・系列長・機器が未確認で、時間比を並べない"),
+        )
+        for metric in ("C-SSFM比時間", "NP-SSFM比時間")
+    },
+    (15, "原報", "抄録", "未学習距離", "最悪NMSE", "dB"): (
+        Rule(
+            ("100・120 kmの最大",),
+            "原報の変調・速度・ASEが未確認。5 dBmの単一ファイバを20 km刻みで評価",
+            "80 km超の最悪NMSE",
+            _power,
+        ),
+    ),
+    (15, "原報", "補足図S1(c–d)", "距離汎化 5 dBm 80 km学習→80 km未満評価", "汎化NMSE", "dB"): (
+        Rule(
+            ("20 km", "40 km", "60 km"),
+            "原報の変調・速度・ASEが未確認。5・10 kmは評価していない",
+            "80 km未満のNMSE",
+            _power,
+        ),
+    ),
+    (
+        *(15, "原報", "補足図S1(a–b)", "電力汎化 400 km 5 dBm学習→0〜10 dBm評価"),
+        *("汎化NMSEの最悪値", "dB"),
+    ): (
+        Rule(
+            ("0〜10 dBmの最大",),
+            "原報の400 kmはASEを含む可能性があり、ASEなしの測定とは条件が違いうる",
+            "400 kmの最悪NMSE",
+            _power,
+        ),
+    ),
+    (
+        *(15, "原報", "補足図S1(c–d)", "距離汎化 5 dBm 80 km学習→100/120 km評価"),
+        *("最大相対劣化", "dB"),
+    ): (
+        Rule(
+            ("120 km",),
+            "式(S1)。基準を別に学習したのは120 kmだけで、100 kmの劣化は未測定",
+            "相対劣化 120 km",
+            _power,
+            ("seno", "seno_d120"),
+        ),
+    ),
+    (
+        *(15, "原報", "補足図S1(a–b)", "電力汎化 400 km 5 dBm学習→10 dBm評価"),
+        *("相対劣化", "dB"),
+    ): (
+        Rule(
+            ("10 dBm",),
+            "式(S1)。基準は10 dBmの80 km教師で学習。原報のASEの扱いが未確認",
+            "相対劣化 10 dBm",
+            _power,
+            ("seno", "seno_p10"),
+        ),
+    ),
+    **{
+        (15, "原報", f"補足図S1({panel})", f"{condition}評価", metric, "dB"): (
+            Rule((), "この条件で基準を学習していないため、式(S1)の相対劣化を計算できない"),
+        )
+        for panel, condition, metric in (
+            ("a–b", "電力汎化 400 km 5 dBm学習→9 dBm", "相対劣化"),
+            ("a–b", "電力汎化 400 km 5 dBm学習→8 dBm", "相対劣化"),
+            ("a–b", "電力汎化 400 km 5 dBm学習→0〜7 dBm", "最大相対劣化"),
+            ("c–d", "距離汎化 5 dBm 80 km学習→80 km未満", "最大相対劣化"),
+        )
+    },
+    **{
+        (15, "原報", "表1・補足表S2", "400 km RTX 3060 Ti 131072 samples", metric, "s"): (
+            Rule((), "系列長と計時機器が異なる"),
+        )
+        for metric in ("SENO推論時間", "SSFM時間", "Full-link時間", "Span-wise時間")
+    },
+    (11, "原報", "Introduction・図2–3周辺", "単波・7波", "星座SNR差", "dB"): (
+        Rule(
+            ("800 km",),
+            "原報の変調・速度・電力・SNR定義が未確認。単波DP-16QAM・32 GBd・0 dBmを仮定",
+            "SNR差（学習後）",
+            _times,
+        ),
+        Rule(
+            (f"800 km{COARSE}",),
+            "学習しない固定1刻みSSFM。原報値は学習後の差で、学習後の行との差が学習の効果",
+            "同（粗1段のみ）",
+            _times,
+        ),
+    ),
+    (
+        *(11, "原報", "Introduction・図2–3周辺", "単波 640 km超 C-SSFM・NP-SSFM比"),
+        *("高速化", "倍"),
+    ): (Rule((), "原報の計時機器が未確認で、SSFMの刻みも異なる"),),
+    (10, "原報", "式(1)・図3–5", "5波 各250000 symbols 1200 km", "NMSE", "1"): (
+        Rule(
+            ("1200 km",),
+            "1フレーム16,800シンボル。原報のASEの扱い・余白・学習スパンが未確認",
+            "1200 km 全帯域NMSE",
+            _times,
+        ),
+    ),
+    **{
+        (10, "原報", "表1", "5波 各1000000 symbols 80 km RTX 3090", metric, "s"): (
+            Rule((), "系列長・刻み・計時機器が異なる"),
+        )
+        for metric in ("推論時間", "vanilla-FDD時間", "簡略Co-LSTM時間", "NP-SSFM時間")
+    },
+    (10, "原報", "抄録", "40波 140 GBd", "可変SSFM比時間", "%"): (Rule((), "40波は対象外"),),
+    **{
+        (14, "原報", "図8–10", condition, "平均Q誤差", "dB"): tuple(
+            Rule(
+                (f"{condition} {label}",),
+                "原報のQの求め方と平均の取り方が未確認。変調を仮定し、19電力の絶対値を平均",
+                f"平均{label}誤差",
+                _times,
+            )
+            for label in Q_METRICS.values()
+        )
+        for condition in paper_metrics.CODED_RECEIVERS.values()
+    },
+    **{
+        (14, "原報", "表4", f"800 km RTX 3090{power}", metric, "s"): (
+            Rule((), "系列長・刻み・計時機器が異なる"),
+        )
+        for power, metric in (
+            ("", "推論時間"),
+            (" −1.5 dBm", "NP-SSFM時間"),
+            (" 6 dBm", "NP-SSFM時間"),
+            ("", "固定SSFM時間"),
+        )
+    },
+    (6, "原報", "抄録", "シミュレーション 28 GBd 1200 km", "MSE", "1"): (
+        Rule(
+            tuple(f"{role}の最大NMSE" for role in ROLES.values()),
+            "原報の正規化とASEの有無が未確認。16QAM、ASEあり、1200 kmの累積電界NMSE",
+            "1200 km 累積NMSE",
+            _times,
+        ),
+    ),
+    (6, "原報", "抄録", "シミュレーション −5〜5 dBm", "実効SNR差", "dB"): tuple(
+        Rule(
+            tuple(f"{role}の最大 {label}" for role in ROLES.values()),
+            "原報の実効SNRを測る受信処理が未確認。16QAM、1200 kmの差の絶対値",
+            f"SNR差（{label}）",
+            _times,
+        )
+        for label in ("CDC後", "10段DBP後")
+    ),
+    **{
+        (2, "原報", f"§IV-{'AB'[i % 2]}", f"200 km {p} dBm", "式(7)の正規化MSE", "1"): tuple(
+            Rule(
+                (f"200 km {p} dBm {label}",),
+                "式(7)は電力とも振幅とも読める。モデルと基準のASEは別の実現値",
+                f"200 km 正規化MSE（{label}）",
+                _times,
+            )
+            for label in ("電力", "振幅")
+        )
+        for i, p in enumerate(("−2", "−1", "0", "1", "2", "3", "4", "4.5"))
+    },
+    (2, "原報", "図11", "1000 km 0 dBm 20回平均", "振幅の正規化MSE", "1"): tuple(
+        Rule(
+            (f"1000 km 0 dBm {label}",),
+            "図の説明は振幅、縦軸と本文は電力。モデルと基準のASEは別の実現値、2フレーム",
+            f"1000 km 正規化MSE（{label}）",
+            _times,
+            ("cgan_1000km",),
+        )
+        for label in ("電力", "振幅")
+    ),
+    **{
+        (2, "原報", f"図17({panel})", f"{km} km {samples} samples", "GANの実乗算", "回"): (
+            Rule(
+                (f"{km} km 式(10)",),
+                "図6の層幅を原報の式(10)に入れた計数。測定ではない",
+                plans=(plan,),
+            ),
+        )
+        for panel, km, samples, plan in (
+            ("b", 200, 500, "cgan"),
+            ("a", 1000, 40000, "cgan_1000km"),
+        )
+    },
+    **{
+        (2, "原報", f"図17({panel})", condition, "SSFMの実乗算", "回"): (
+            Rule(
+                (),
+                "式(8)のkは本文になく、k＝10は原報値に合う値として選んだため照合にならない",
+                plans=(plan,),
+            ),
+        )
+        for panel, condition, plan in (
+            ("b", "200 km 500 samples", "cgan"),
+            ("a", "1000 km 40000 samples", "cgan_1000km"),
+        )
+    },
+    (4, "原報", "図2(b)", "80 km −3/0/3 dBm", "シンボルMSEが0.0005未満の割合", "%"): tuple(
+        Rule(
+            tuple(f"{p:g} dBm {label}" for p in paper_metrics.PINO_DBM),
+            "送信電力で正規化。原報はスパン損失を戻すかを示さず、増幅後が近い読み方",
+            f"5×10⁻⁴未満の割合（{label}）",
+        )
+        for label in ("増幅後", "増幅前")
+    ),
+    (4, "原報", "図5", "320 km 131072 symbols", "SSFM比高速化", "倍"): (
+        Rule((), "原報の計時機器とSSFMの刻みが未確認"),
+    ),
 }
 
 # Rows without a ledger row of their own, directly after the named one.
@@ -110,6 +422,15 @@ EXTRA: dict[tuple[int | str, ...], tuple[Record, Rule]] = {
             value="",
         ),
         Rule(QUIET, "図4に対応する原報値CSVの数値行なし"),
+    ),
+    (7, "R", "§3.7.2", "単波 800 km 0 dBm 論文版との対応未確認", "SSFM SNR", "dB"): (
+        dict(metric="SNR差（SSFM − DeepONet）", value="0.2", extraction="26.1と25.9の差"),
+        Rule(
+            ("0 dBmの差",),
+            "総説の2値の差で、論文版との対応が未確認。CDC後の両偏波合算SNR",
+            "800 km SNR差",
+            _times,
+        ),
     ),
 }
 
@@ -294,12 +615,53 @@ def _energies(row: Record) -> tuple[float, float]:
     return error, signal
 
 
+DIVERGED = "モデルが発散"
+
+
+def _lost(row: Record) -> str:
+    """Why the model has no number here. Empty unless it diverged."""
+    if row.get("status") != "diverged":
+        return ""
+    if "first_diverged_span" not in row:  # a mean over powers names no span
+        return f"{DIVERGED}（{row['skipped']}）"
+    _check(bool(row["reason"]) and row["first_diverged_span"] > 0, "divergence")
+    return f"{DIVERGED}（第{row['first_diverged_span']}段、{row['reason']}）"
+
+
+def _value(row: Record, key: str, note: str = "") -> tuple[float | None, str]:
+    """A recorded number with its note, or no number and the recorded reason."""
+    value = row[key]
+    if value is None:
+        note = _lost(row) or row.get("skipped") or row.get("snr_skipped", "")
+        _check(bool(note), f"{key} without a reason")
+    else:
+        _check(type(value) in (int, float) and math.isfinite(value), key)
+    return value, note
+
+
 def _nmse(rows: list[Record], spans: Sequence[int]) -> list[float]:
     _check([r["span"] for r in rows] == list(spans), "NMSE spans")
     for row in rows:
+        if _lost(row):
+            _check(row["nmse"] is None and 0 < row["sum_sq_signal"] < math.inf, "NMSE")
+            continue
         error, signal = _energies(row)
         _check(math.isfinite(row["nmse"]) and row["nmse"] == error / signal, "NMSE")
     return [r["nmse"] for r in rows]
+
+
+def _stored_energy(r: Record, plan: PaperPlan, tolerance: float, *series: list[Record]) -> None:
+    """Bind the reference energies to the hash-verified test fields. Otherwise a replaced
+    row could change the power without changing its ratio."""
+    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("y",))
+    for k in range(plan.channel.fiber.n_spans):
+        y = split.y[:, k].astype(np.complex128)
+        expected = float(np.sum(np.abs(y) ** 2))
+        for row in (row for rows in series for row in rows if row["span"] == k + 1):
+            _check(
+                math.isclose(row["sum_sq_signal"], expected, rel_tol=tolerance),
+                f"study {plan.study} reference energy span {k + 1}",
+            )
 
 
 def _quiet_nmse(r: Record, plan: PaperPlan, spans: Sequence[int]) -> list[float]:
@@ -318,39 +680,55 @@ def _quiet_nmse(r: Record, plan: PaperPlan, spans: Sequence[int]) -> list[float]
     return values
 
 
-def _kno_nmse(r: Record, plan: PaperPlan) -> float:
-    spans = range(1, 21)
-    _nmse(r["one_step"], spans)
-    values = _nmse(r["chained"], spans)
-    # Both metrics use the very same stored pre-EDFA field. Also bind them to
-    # the hash-verified test data so replacing both rows cannot change the power.
-    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("y",))
-    for i, (one, chain) in enumerate(zip(r["one_step"], r["chained"], strict=True)):
-        y = split.y[:, i].astype(np.complex128)
-        expected = float(np.sum(np.abs(y) ** 2))
-        _check(
-            one["sum_sq_signal"] == chain["sum_sq_signal"]
-            and math.isclose(chain["sum_sq_signal"], expected, rel_tol=1e-12),
-            f"KNO reference energy span {i + 1}",
-        )
-    return values[-1]
+def _check_snr(row: Record) -> None:
+    error, signal = _energies(row)
+    _check(
+        math.isclose(row["snr_db"], 10 * math.log10(signal / error), abs_tol=1e-12)
+        if error
+        else row["snr_db"] is None,
+        "SNR",
+    )
 
 
 def _delta(pol: Record) -> float | None:
-    for side in ("reference", "model"):
-        r = pol[side]
-        error, signal = _energies(r)
-        _check(
-            math.isclose(r["snr_db"], 10 * math.log10(signal / error), abs_tol=1e-12)
-            if error
-            else r["snr_db"] is None,
-            "SNR",
-        )
     ref, model = pol["reference"], pol["model"]
+    _check_snr(ref)
+    _check_snr(model)
     _check(ref["sum_sq_signal"] == model["sum_sq_signal"], "CDC signal")
     delta = summary._difference(model["snr_db"], ref["snr_db"])
     _check(pol["delta_snr_db"] == delta, "delta_snr_db")
     return delta
+
+
+def _cdc(point: Record, span: int, plan: PaperPlan) -> tuple[float | None, str]:
+    """|model - precise SSFM| after CDC in dB, both polarizations pooled before the logarithm."""
+    lost, pols = _lost(point), point["polarizations"]
+    _check(
+        point["span"] == span
+        and point["distance_km"] == span * plan.channel.fiber.span_length_km
+        and point["guard_symbols"] == evaluate.GUARD_SYMBOLS
+        and pols.keys() == {"X", "Y"},
+        "CDC distance/guard",
+    )
+    for pol in pols.values():
+        if lost:
+            _check_snr(pol["reference"])
+            _check(set(pol["model"].values()) == {None}, "SNR of a diverged model")
+        else:
+            _delta(pol)
+    for system in ("reference",) if lost else ("reference", "model"):
+        rows = [pol[system] for pol in pols.values()]
+        error, signal = (sum(r[k] for r in rows) for k in ("sum_sq_error", "sum_sq_signal"))
+        pooled = 10 * math.log10(signal / error) if error else None
+        found = point[f"{system}_snr_db"]
+        _check(
+            found is pooled if pooled is None else math.isclose(found, pooled, abs_tol=1e-9),
+            "pooled SNR",
+        )
+    if point["abs_delta_snr_db"] is not None:
+        delta = abs(point["model_snr_db"] - point["reference_snr_db"])
+        _check(point["abs_delta_snr_db"] == delta, "abs_delta_snr_db")
+    return _value(point, "abs_delta_snr_db")
 
 
 def _records(path: Path, plan: PaperPlan, s: Record) -> list[Record]:
@@ -457,12 +835,298 @@ def _kno(run: Run) -> Values:
             ),
             "transmission_frames",
         )
-        values[point] = _kno_nmse(r, plan), ""
+        # Both metrics use the very same stored pre-EDFA field.
+        series = r["one_step"], r["chained"]
+        *_, last = (_nmse(rows, range(1, spans + 1)) for rows in series)
+        _stored_energy(r, plan, 1e-12, *series)
+        values[point] = last[-1], ""
         count = r["complexity"]
         summary._complexity(count, "span", test.symbols, spans)
         for key, v in (("共有モデル", count["window"]["params"]), ("全20段", count["total"])):
             _check(0 < v < math.inf and values.setdefault(key, (v, ""))[0] == v, "KNO complexity")
     return values
+
+
+def _spanwise(r: Record, plan: PaperPlan, spans: Sequence[int]) -> list[tuple[float | None, str]]:
+    """Check the field errors of one record, and return its SNR differences after CDC."""
+    series = [r[key] for key in ("chained", "one_step") if key in r]
+    # Study 12 records its field errors at the compared distances only.
+    recorded = spans if plan.study == 12 else range(1, plan.channel.fiber.n_spans + 1)
+    for rows in series:
+        _nmse(rows, recorded)
+    _stored_energy(r, plan, REPEATED, *series)
+    return [_cdc(p, s, plan) for p, s in zip(r["transmission"]["cdc"], spans, strict=True)]
+
+
+def _against_coarse(run: Run) -> Values:
+    """Studies 12 and 11: the model and one coarse step alone, on the same frames and ASE."""
+    (r,), plan = run.records, run.plan
+    spans = {12: (10, 20, 30), 11: (10,)}[plan.study]
+    systems = {"": r, COARSE: r["coarse_ssfm"]}
+    snrs = [[p["reference_snr_db"] for p in s["transmission"]["cdc"]] for s in systems.values()]
+    _check(all(map(math.isclose, *snrs)), "different references of the model and one step")
+    return {
+        f"{span * plan.channel.fiber.span_length_km:g} km{suffix}": value
+        for suffix, system in systems.items()
+        for span, value in zip(
+            spans, _spanwise({**system, "power_dbm": r["power_dbm"]}, plan, spans), strict=True
+        )
+    }
+
+
+def _deeponet(run: Run) -> Values:
+    values: Values = {}
+    for r in run.records:
+        power = f"{r['power_dbm']:g} dBm"
+        (difference,) = _spanwise(r, run.plan, [run.plan.channel.fiber.n_spans])
+        values[power] = _value(r["chained"][-1], "nmse")
+        values[f"{power} 80 km"] = _value(r["chained"][0], "nmse")
+        (point,) = r["transmission"]["cdc"]
+        values[f"{power} DeepONet"] = _value(point, "model_snr_db")
+        values[f"{power} SSFM"] = _value(point, "reference_snr_db")
+        values[f"{power}の差"] = difference
+    return values
+
+
+def _full_band(r: Record, plan: PaperPlan) -> tuple[float | None, str]:
+    """The accumulated error of all carriers after the last span."""
+    last, full = r["chained"][-1], r["full_band_nmse"]
+    _check(
+        full["distance_km"] == plan.channel.link_length / 1000
+        and full["nmse"] == last["nmse"]
+        and _lost(full) == _lost(last),
+        "full_band_nmse",
+    )
+    return _value(full, "nmse")
+
+
+def _seq2seq(run: Run) -> Values:
+    (r,), plan = run.records, run.plan
+    _spanwise(r, plan, [plan.channel.fiber.n_spans])
+    return {"1200 km": _full_band(r, plan)}
+
+
+def _test_file(plan: PaperPlan) -> Record:
+    """The committed manifest's entry of the only test file."""
+    (power,) = plan.dataset.splits["test"].powers_dbm
+    manifest = _read(summary.DATASETS / plan.dataset_id / "manifest.json")
+    return manifest["files"][f"{power_dir(power)}/test.h5"]
+
+
+def _receivers(row: Record, names: Iterable[str]) -> None:
+    """Differences and states of each receiver against the counts and SNRs behind them."""
+    _check(list(row["receivers"]) == list(names), "receivers")
+    for r in row["receivers"].values():
+        error, status = r["error_db"], r["error_status"]
+        if _lost(r):
+            _check(r["model"] is None and set(error.values()) == {None}, "diverged receiver")
+            continue
+        paired = evaluate.paired_difference(r["model"], r["reference"])
+        errors = [r[s]["ber"]["errors"] for s in ("reference", "model")]
+        few = status["q"] == "too_few_errors"
+        _check(
+            error["snr"] == paired["delta_snr_db"]
+            and error["q"] == paired["delta_q_db"]
+            and (few or status["q"] == paired["delta_q_status"])
+            and (
+                few == (min(errors) < paper_metrics.MIN_BIT_ERRORS)
+                if error["q"] is not None
+                else not few
+            )
+            and status["q_noise_loaded"] == r["noise_loaded"]["status"]
+            and error["q_noise_loaded"] == r["noise_loaded"]["delta_q_db"]
+            and r["reference"]["guard_symbols"] == evaluate.GUARD_SYMBOLS,
+            "receiver differences",
+        )
+
+
+def _sweep(run: Run, receivers: Iterable[str]) -> list[Record]:
+    """Points of one test file launched at every test power."""
+    (r,), plan = run.records, run.plan
+    points, stored = r["points"], _test_file(plan)
+    trained = list(plan.training.powers_dbm)
+    powers = [p["power_dbm"] for p in points]
+    _check(
+        powers == list(paper.STUDIES[plan.study].test_sweep(plan))
+        and r["training_powers_dbm"] == trained
+        and [p["role"] for p in points] == [paper_metrics.power_role(p, trained) for p in powers]
+        and {p["distance_km"] for p in points} == {plan.channel.link_length / 1000}
+        and r["test_symbols_sha256"] == stored["arrays"]["tx_symbols"]["sha256"]
+        and r["test_frames"] == stored["frames"]
+        and len({p["launch_sha256"] for p in points}) == len(points),
+        "test sweep",
+    )
+    for p in points:
+        _receivers(p, receivers)
+        if "chained" in p:
+            _check(p["nmse"] == _nmse(p["chained"], range(1, r["n_spans"] + 1))[-1], "final NMSE")
+    if "chained" in points[0]:
+        # The first fibre only attenuates the energy of the launch, which has the same
+        # seeds at every power. A point under another power would break the proportion.
+        launch = [p["chained"][0]["sum_sq_signal"] / 10 ** (p["power_dbm"] / 10) for p in points]
+        _check(all(math.isclose(e, launch[0], rel_tol=REPEATED) for e in launch), "launch energy")
+    return points
+
+
+def _coded(run: Run) -> Values:
+    points = _sweep(run, paper_metrics.CODED_RECEIVERS)
+    means, values = run.records[0]["mean_error"], {}
+    for receiver, condition in paper_metrics.CODED_RECEIVERS.items():
+        for metric, label in Q_METRICS.items():
+            mean = means[receiver][metric]["all"]
+            _check(mean == paper_metrics._mean_error(points, receiver, metric), "mean Q error")
+            used = f"{mean['n_used']}/{mean['n_points']}電力の平均"
+            left_out = [row["status"] for row in mean["left_out"]]
+            for status in dict.fromkeys(left_out):
+                used += f"、{status} {left_out.count(status)}点を除外"
+            value, note = _value(mean, "mean_abs_db", used)
+            values[f"{condition} {label}"] = value, note if value is not None else f"{note}、{used}"
+    return values
+
+
+def _fno(run: Run) -> Values:
+    points = _sweep(run, paper_metrics.SCALAR_RECEIVERS)
+    largest, values = run.records[0]["largest"], {}
+    measures = {"NMSE": ("nmse", lambda p: p["nmse"])} | {
+        label: (f"abs_delta_snr_db_{name}", paper_metrics._abs_snr(name))
+        for name, label in (("cdc", " CDC後"), ("dbp10", " 10段DBP後"))
+    }
+    for role, rows in paper_metrics._by_role(points).items():
+        for label, (key, value) in measures.items():
+            row = largest[role][key]
+            _check(row == paper_metrics._largest(rows, value), "largest error")
+            at = f"{row['power_dbm']:g} dBmで最大" if "power_dbm" in row else ""
+            if role in ROLES:
+                values[f"{ROLES[role]}の最大{label}"] = _value(row, "value", at)
+    return values
+
+
+def _cgan(run: Run) -> Values:
+    (r,), values = run.records, {}
+    km = f"{run.plan.channel.link_length / 1000:g} km"
+    for p in _sweep(run, ("cdc", "dbp")):
+        power = f"{p['power_dbm']:g} dBm".replace("-", "−")
+        for label, key in (("電力", "power_nmse"), ("振幅", "amplitude_nmse")):
+            noise = [p["ase_only"][k][key] for k in ("another_draw", "no_ase")]
+            _check(all(0 < v < math.inf for v in noise), "NMSE of ASE alone")
+            note = "精密SSFMどうしでも、ASEの引き直しで{:.3g}、ASEを除くと{:.3g}".format(*noise)
+            values[f"{km} {power} {label}"] = _value(p, key, note)
+    samples = paper_metrics.CGAN_LINKS[run.plan.model.name].count_samples
+    _check(r["published_count"]["data_samples"] == samples, "data length of the count")
+    values[f"{km} 式(10)"] = _value(r["published_count"], "gan")
+    return values
+
+
+def _pino(run: Run) -> Values:
+    values: Values = {}
+    for p in _sweep(run, paper_metrics.SCALAR_RECEIVERS):
+        for label, key in (("増幅後", "after_gain"), ("増幅前", "before_gain")):
+            point = f"{p['power_dbm']:g} dBm {label}"
+            if (symbols := p["symbol_mse_80_km"]) is None:
+                _check(bool(_lost(p)), "symbol error without a reason")
+                values[point] = None, _lost(p)
+                continue
+            _check(0 <= symbols[key]["share_below"] <= 1, "share of symbols")
+            values[point] = 100 * symbols[key]["share_below"], ""
+    return values
+
+
+def _transformer(*runs: Run) -> Values:
+    """Study 8's Transformer and one baseline on the same stored test teachers."""
+    records = []
+    for run in runs:
+        (r,), plan, stored = run.records, run.plan, _test_file(run.plan)
+        for rows in (r["chained"], r["one_step"]):
+            _nmse(rows, range(1, r["n_spans"] + 1))
+        _stored_energy(r, plan, 1e-12, r["chained"], r["one_step"])
+        _receivers(r, paper_metrics.CODED_RECEIVERS)
+        _full_band(r, plan)
+        _check(
+            r["reference_sha256"] == stored["arrays"]["y"]["sha256"]
+            and r["test_symbols_sha256"] == stored["arrays"]["tx_symbols"]["sha256"]
+            and r["test_frames"] == stored["frames"],
+            "test frames",
+        )
+        records.append(r)
+    if len(records) == 1:  # the rows without a comparison still need a sound record
+        return {}
+    change = paper_metrics.transformer_improvement(*records)
+    against = f"BiLSTM（{BASELINES[change['baseline']]}）比"
+    ratio = change["nmse_improvement"]
+    lost = [_lost(r["full_band_nmse"]) for r in records]
+    values: Values = {
+        against: (None, max(lost) or change["nmse_skipped"]) if ratio is None else (100 * ratio, "")
+    }
+    for name, receiver in paper_metrics.CODED_RECEIVERS.items():
+        for metric, label in Q_METRICS.items():
+            row = change["q_error_reduction"][name][metric]
+            states = "、".join(f"{k}: {v}" for k, v in row.get("skipped", {}).items())
+            if "diverged" in row.get("skipped", {}).values():
+                states = f"{DIVERGED}（{states}）"
+            values[f"{receiver} {label} {against}"] = row["value_db"], states
+    return values
+
+
+def _seno_point(row: Record, plan: PaperPlan, power: float, km: float, spans: int) -> Record:
+    """One noiseless condition of study 15, launched from the shared test seeds."""
+    split = data.load_span_split(
+        plan.dataset_id, plan.training.powers_dbm[0], "test", arrays=("x",)
+    )
+    stored = float(np.sum(np.abs(split.x[:, 0].astype(np.complex128)) ** 2))
+    loss_db = plan.channel.fiber.alpha_db_per_km * km + plan.training.powers_dbm[0] - power
+    _nmse([row], [spans])
+    _check(
+        (row["power_dbm"], row["span_length_km"], row["distance_km"]) == (power, km, km * spans)
+        and math.isclose(row["sum_sq_signal"], stored * 10 ** (-loss_db / 10), rel_tol=REPEATED)
+        and row["nmse_db"] == (10 * math.log10(row["nmse"]) if row["nmse"] else None),
+        f"study 15 point {power:g} dBm {km * spans:g} km",
+    )
+    return row
+
+
+def _seno(general: Run, base: Run | None = None) -> Values:
+    """The fixed weights over power and distance. With ``base``, Eq. (S1) at its condition."""
+    (r,), plan = general.records, general.plan
+    _check(r["plan"] == "seno" and r["role"] == "generalization", "study 15 role")
+    by_power, by_length = r["power"]["points"], r["distance"]["points"]
+    for power, row in zip(range(11), by_power, strict=True):
+        _seno_point(row, plan, power, 80, 5)
+    for km, row in zip(range(20, 121, 20), by_length, strict=True):
+        _seno_point(row, plan, 5, km, 1)
+
+    def worst(rows: list[Record]) -> tuple[float | None, str]:
+        if lost := [row for row in rows if row["nmse_db"] is None]:
+            return None, max(map(_lost, lost)) or "NMSEがゼロの点を含む"
+        row = max(rows, key=lambda row: row["nmse_db"])
+        at = row["power_dbm"], row["distance_km"]
+        return row["nmse_db"], "{:g} dBm・{:g} kmで最大".format(*at)
+
+    if base is None:
+        _check(r["distance"]["worst_beyond_80_km_nmse_db"] == worst(by_length[4:])[0], "worst NMSE")
+        return {
+            **{f"{row['distance_km']:g} km": worst([row]) for row in by_length[:3]},
+            "100・120 kmの最大": worst(by_length[4:]),
+            "0〜10 dBmの最大": worst(by_power),
+        }
+    (own,), name = base.records, base.plan.model.name
+    power, km, spans = {"seno_p10": (10, 80, 5), "seno_d120": (5, 120, 1)}[name]
+    fixed, trained = by_power[10] if spans == 5 else by_length[5], own["point"]
+    _check(own["plan"] == name and own["role"] == "baseline", "study 15 role")
+    _seno_point(trained, base.plan, power, km, spans)
+    # The penalty compares two models on one test, so its frames and reference must agree.
+    same = ("launch_sha256", "reference_steps_per_span")
+    _check(
+        r["test_symbols_sha256"] == own["test_symbols_sha256"]
+        and r["test_frames"] == own["test_frames"]
+        and all(fixed[key] == trained[key] for key in same)
+        and math.isclose(fixed["sum_sq_signal"], trained["sum_sq_signal"], rel_tol=REPEATED),
+        "test frames of both SENO runs",
+    )
+    point = f"{power} dBm" if spans == 5 else f"{km} km"
+    for row in (fixed, trained):
+        if row["nmse_db"] is None:
+            return {point: (None, _lost(row) or "NMSEがゼロ")}
+    return {point: (fixed["nmse_db"] - trained["nmse_db"], "")}
 
 
 def _jobs(root: Path, plan: PaperPlan) -> list[Record]:
@@ -549,32 +1213,113 @@ def _run(root: Path, plan: PaperPlan) -> Run:
 class Study(NamedTuple):
     plans: tuple[str, ...]
     measure: Callable[..., Values]  # all points of the run or runs that a rule names
+    main: tuple[str, ...]  # series in the README
+    caveat: str  # the most important one, for the README
 
 
-# A new study needs its line here, its measure and one rule for each of its ledger rows.
+# A new study needs its entry here, its measure and one rule for each of its ledger rows.
 STUDIES = {
-    13: Study((PLANS[13],), _kno),
-    9: Study((PLANS[9],), _co_lstm),
-    3: Study((PLANS[3],), _bilstm),
+    2: Study(
+        ("cgan", "cgan_1000km"),
+        _cgan,
+        ("200 km 正規化MSE（電力）", "1000 km 正規化MSE（電力）"),
+        "式(7)が電力か振幅かは未確定。モデルと基準のASEは別の実現値",
+    ),
+    3: Study(
+        (PLANS[3],),
+        _bilstm,
+        ("400 km 全帯域NMSE",),
+        "ASEなし。波長間隔を近似、PMDを省略、損失と学習量を変更",
+    ),
+    4: Study(
+        ("pino",),
+        _pino,
+        ("5×10⁻⁴未満の割合（増幅後）",),
+        "シンボル誤差の正規化とスパン損失の扱いが未確認",
+    ),
+    6: Study(
+        ("fno",),
+        _fno,
+        ("1200 km 累積NMSE", "SNR差（CDC後）"),
+        "正規化と受信処理が未確認。16QAMだけを評価",
+    ),
+    7: Study(
+        ("deeponet",),
+        _deeponet,
+        ("800 km 累積NMSE", "800 km SNR差"),
+        "MSEの定義が未確認。SNRは総説の値",
+    ),
+    8: Study(
+        ("fdd_transformer", *BASELINES),
+        _transformer,
+        tuple(f"NMSE改善率（BiLSTM {label}）" for label in BASELINES.values()),
+        "総説は定義・距離・比較相手の学習スパンを示さない",
+    ),
+    9: Study(
+        (PLANS[9],),
+        _co_lstm,
+        ("CDC後のSNR差",),
+        "総説の複数変調の目安に対し、16QAMだけを評価",
+    ),
+    10: Study(
+        ("seq2seq_fdd",),
+        _seq2seq,
+        ("1200 km 全帯域NMSE",),
+        "ASEの扱い・余白・学習スパンが未確認",
+    ),
+    11: Study(
+        ("learned_ssfm",),
+        _against_coarse,
+        ("SNR差（学習後）", "同（粗1段のみ）"),
+        "伝送条件とSNRの定義が未確認。7波は対象外",
+    ),
+    12: Study(
+        ("ssfm_fno",),
+        _against_coarse,
+        ("SNR誤差（FNO補正後）", "同（粗1段のみ）"),
+        "変調・電力・SNRの定義が未確認。21波は対象外",
+    ),
+    13: Study(
+        (PLANS[13],),
+        _kno,
+        ("1600 km 累積NMSE",),
+        "MSEの分母・観測点・ASEの扱いが未確認",
+    ),
+    14: Study(
+        ("param_seq2seq",),
+        _coded,
+        tuple(f"平均{label}誤差" for label in Q_METRICS.values()),
+        "Qの求め方と平均の取り方が未確認",
+    ),
+    15: Study(
+        ("seno", "seno_p10", "seno_d120"),
+        _seno,
+        ("80 km超の最悪NMSE", "400 kmの最悪NMSE"),
+        "変調・速度・ASEの扱いが未確認",
+    ),
 }
+
+
+# Reason for a study that is not in STUDIES, by whether it has a plan already.
+UNSUPPORTED = {False: "論文条件の計画と評価が未実装", True: "計画はあるが、この集計が未対応"}
 
 
 def _measure(measure: Callable[..., Values], runs: Sequence[Run]) -> tuple[Record, Values]:
     """The values behind one comparison, or none with the reason of the first obstacle."""
     infos = [run.info for run in runs]
-    done = [i for i in infos if i["status"] == "完了"]
-    info = {k: " + ".join(dict.fromkeys(str(i[k]) for i in infos)) for k in infos[0]}
-    if len(infos) == 1:
-        info = dict(infos[0])
-    if len(done) == len(infos):
+    info = dict(infos[0])
+    if len(infos) > 1:
+        info = {k: " + ".join(dict.fromkeys(str(i[k]) for i in infos)) for k in info}
+    failed = [i for i in infos if i["status"] != "完了"]
+    if not failed:
         try:
             return info, measure(*runs)
         except INVALID as exc:
             info.update(status="除外", run_reason=f"記録不整合 {exc}")
     elif len(infos) > 1:
-        failed = [i for i in infos if i["status"] != "完了"]
         info["status"] = failed[0]["status"]
-        info["run_reason"] = "、".join(f"{i['run_id']}: {i['run_reason']}" for i in failed)
+        if len(failed) < len(infos) or " + " in info["run_reason"]:
+            info["run_reason"] = "、".join(f"{i['run_id']}: {i['run_reason']}" for i in failed)
     info.update(dict.fromkeys(("git_commit", "updates", "stop_reason", "possibly_unconverged"), ""))
     return info, {}
 
@@ -595,14 +1340,16 @@ def _rows(ref: Record, rule: Rule, info: Record, values: Values) -> list[Record]
     """One ledger row, or a row without a number, at every test point of a rule."""
     rows = []
     for point in rule.points or ("",):
-        measured, note = values[point] if point and values else (None, "")
-        judgment, numeric = info["status"], ""
+        measured, note = values[point] if point and info["status"] == "完了" else (None, "")
+        judgment, numeric, ratio = info["status"], "", None
         if measured is not None and ref["value"]:
             compared = abs(measured) if ref["metric"] == "SNR差" else measured
             numeric = _range(ref["relation"], compared, float(ref["value"]))
             judgment = "参考" if rule.caveat else numeric
-        elif values:
-            judgment = "比較不可"
+            if rule.scale:
+                ratio = rule.scale(measured, float(ref["value"]))
+        elif info["status"] == "完了":
+            judgment = "発散" if note.startswith(DIVERGED) else "比較不可"
         rows.append(
             dict(
                 ref,
@@ -612,6 +1359,8 @@ def _rows(ref: Record, rule: Rule, info: Record, values: Values) -> list[Record]
                 numeric_range=numeric,
                 judgment=judgment,
                 reason="。".join(filter(None, (rule.caveat, note))),
+                series=rule.series,
+                ratio=ratio,
             )
         )
     return rows
@@ -634,8 +1383,9 @@ def collect(root: Path) -> list[Record]:
                     measured="",
                     numeric_range="",
                     judgment="未実施",
-                    reason="先行3研究の対象外",
+                    reason=UNSUPPORTED[number in paper.STUDIES],
                     status="未実施",
+                    run_reason=UNSUPPORTED[number in paper.STUDIES],
                 )
             )
             continue
@@ -656,129 +1406,179 @@ def collect(root: Path) -> list[Record]:
     return rows
 
 
+def _series(rows: list[Record]) -> list[tuple[str, dict[str, list[Record]]]]:
+    """The rows of every study by the name of their comparison, in the order of the ledger IDs."""
+    studies: dict[int, dict[str, list[Record]]] = {}
+    for r in rows:
+        studies.setdefault(int(r["study_id"]), {}).setdefault(r.get("series", ""), []).append(r)
+    return [(next(iter(g.values()))[0]["study"], g) for _, g in sorted(studies.items())]
+
+
+def _number(value: float) -> str:
+    text = f"{value:,.0f}" if abs(value) >= 1000 else f"{value:#.3g}".rstrip(".")
+    return text.replace("-", "−")
+
+
+def _unit(group: list[Record]) -> str:
+    return "" if group[0]["unit"] == "1" else f" {group[0]['unit']}"
+
+
+def _reported(group: list[Record]) -> str:
+    """The value as published, or the smallest and the largest of several."""
+    values = sorted((r["value"] for r in group), key=float)
+    ends = "〜".join(dict.fromkeys((values[0], values[-1]))).replace("-", "−")
+    return f"{group[0]['relation'].replace('=', '')}{ends}{_unit(group)}"
+
+
+def _measured(group: list[Record]) -> str:
+    """The smallest and the largest number. Points without one are counted, not dropped."""
+    found = [r["measured"] for r in group if r["measured"] is not None]
+    lost = [r["judgment"] for r in group if r["measured"] is None]
+    ends = "〜".join(dict.fromkeys(_number(v) for v in (min(found), max(found)))) if found else ""
+    text = [f"{ends}{_unit(group)}"] if found else []
+    return "、".join(text + [f"{n} {lost.count(n)}点" for n in dict.fromkeys(lost)])
+
+
+def _lines(rows: list[Record]) -> list[tuple[str, str, list[Record]]]:
+    """Study, comparison and points of every line of the figure. A line without points
+    says in words why the study, or a part of it, has no place on the axis."""
+    lines: list[tuple[str, str, list[Record]]] = []
+    for name, series in _series(rows):
+        title = f"{next(iter(series.values()))[0]['study_id']}  {name}"
+        placed = [(s, group) for s, group in series.items() if any(r.get("ratio") for r in group)]
+        others = [r for s, group in series.items() if (s, group) not in placed for r in group]
+        states = [r["status"] for r in others if r["status"] != "完了"]
+        states += ["発散" for r in others if r["judgment"] == "発散"]
+        state = "・".join(dict.fromkeys(states))
+        if placed:
+            state = state and f"他の比較は{state}"
+        else:
+            state = state or "比で示せる値なし（表とCSV）"
+        for comparison, group in placed + ([(state, [])] if state else []):
+            lines.append((title, comparison, group))
+            title = ""
+    return lines
+
+
 def _figure(rows: list[Record]) -> Figure:
-    fig = Figure(figsize=(11.6, 3.9), layout="constrained")
-    fig.get_layout_engine().set(w_pad=0.09)
-    panels = (
-        (13, KNO, "KNO  ·  1600 km", "電力 [dBm]", "累積電界 NMSE", "抄録の上限"),
-        (9, CDC, "Co-LSTM  ·  0 dBm", "距離 [km] ／ 偏波", "|ΔSNR| [dB]", "総説の上限"),
-        (3, WDM, "FDD-BiLSTM  ·  400 km", "電力 [mW/ch]", "無 ASE 全帯域 NMSE", "図3(b)"),
+    """Measured divided by reported value, for every comparison that has both, on one axis."""
+    ink, muted, blue, rule = "#1d2a33", "#5d6b76", "#00617a", "#dfe4e7"
+    lines = _lines(rows)
+    ratios = [r["ratio"] for *_, group in lines for r in group if r["ratio"]]
+    height = 1.75 + 0.31 * len(lines)
+    fig = Figure(figsize=(11.6, height))
+    # Names on the left and numbers on the right share the lines of the axis between them.
+    ax = fig.add_axes((0.37, 0.65 / height, 0.36, 1 - 1.7 / height))
+    ax.set(
+        xscale="log",
+        xlim=(min([0.1, *ratios]) / 2, max([10, *ratios]) * 2),
+        ylim=(len(lines) - 0.4, -0.6),
+        yticks=[],
     )
-    fig.suptitle("論文条件の部分再現　｜　条件差を含む参考比較", fontsize=14)
-    for ax, (study, points, name, x, y, label) in zip(fig.subplots(1, 3), panels, strict=True):
-        group = {r["point"]: r for r in rows if r["study_id"] == str(study)}
-        data = [group[p] for p in points]
-        ref = [float(r["value"]) for r in data]
-        measured = [abs(r["measured"]) if r["measured"] is not None else None for r in data]
-        ax.set_title(f"{study}   {name}", fontsize=11, loc="left")
-        ax.set_xticks(
-            range(len(points)),
-            [p.replace(" km", "") if study == 9 else p.split()[0] for p in points],
-        )
-        ax.set(xlabel=x, ylabel=y, xlim=(-0.4, len(points) - 0.6))
-        ax.grid(axis="y", alpha=0.22)
-        if study == 3:
-            ax.plot(ref, "s--", color="#bb5218", mfc="white", label=label)
-        else:
-            ax.axhline(ref[0], color="#bb5218", ls="--", label=f"{label} < {ref[0]}")
-        if any(v is not None for v in measured):
-            ax.plot(measured, "o", color="#00617a", label="測定")
-        else:
-            status = data[0]["status"]
-            ax.text(
-                0.5,
-                0.74,
-                "SNR差未定義" if status == "完了" else status,
-                transform=ax.transAxes,
-                ha="center",
-                color="#42515d",
-                bbox=dict(facecolor="white", edgecolor="none"),
+    ax.set_xlabel("測定値 ÷ 原報・総説の値（対数軸）。1より左なら原報以下", fontsize=10, color=ink)
+    ax.minorticks_off()
+    ax.tick_params(axis="x", colors=muted, labelsize=9)
+    ax.spines[:].set_visible(False)
+    ax.grid(axis="x", color=rule, lw=0.8)
+    ax.set_axisbelow(True)
+    ax.axvline(1, color=muted, lw=1.5, ls=(0, (4, 3)), zorder=2)
+    beside = ax.get_yaxis_transform()
+    text = dict(transform=beside, va="center", fontsize=9.5, color=ink)
+    left, right, measured, reported = -1.0, 1.72, 1.05, 1.43
+    ax.text(measured, -1, "測定値", **text | dict(color=muted))
+    ax.text(reported, -1, "原報・総説の値", **text | dict(color=muted))
+    ax.text(1, -1, "原報・総説の値 ＝ 1", fontsize=9.5, color=muted, ha="center", va="center")
+    for y, (title, comparison, group) in enumerate(lines):
+        if title:
+            ax.plot(
+                *((left, right), (y - 0.5, y - 0.5)),
+                **dict(transform=beside, color=rule, lw=0.8, clip_on=False),
             )
-        if study != 9 and 0 not in measured:
-            ax.set_yscale("log")
-        else:
-            ax.set_ylim(bottom=0)
-        ax.legend(
-            loc="upper center", bbox_to_anchor=(0.5, -0.22), ncols=2, fontsize=9, frameon=False
-        )
+        ax.text(left, y, title, **text)
+        ax.text(-0.03, y, comparison, ha="right", **text | ({} if group else dict(color=muted)))
+        if group:
+            x = [r["ratio"] for r in group if r["ratio"]]
+            ax.plot(x, [y] * len(x), "-", color=blue, lw=2, alpha=0.3, zorder=3)
+            ax.plot(x, [y] * len(x), "o", color=blue, ms=8, mec="white", mew=1.2, zorder=4)
+            ax.text(measured, y, _measured(group), **text)
+            ax.text(reported, y, _reported(group), **text)
+    title = "論文条件の部分再現　｜　条件差を含む参考比較"
+    fig.text(0.01, 1 - 0.2 / height, title, fontsize=14, color=ink, va="top")
     return fig
 
 
 def _readme(rows: list[Record]) -> str:
     lines = []
-    for study, name in PLANS.items():
-        group = [r for r in rows if r["study_id"] == str(study)]
-        first = group[0]
-        if first["status"] != "完了":
-            result = first["run_reason"]
-        else:
-            scored = [r for r in group if r["numeric_range"]]
-            result = (
-                "、".join(
-                    f"{r['point']} {r['measured']:.5g}"
-                    for r in scored
-                    if r["point"] in KNO + CDC + WDM
-                )
-                or "SNR差未定義"
-            )
-            bounds = [r for r in scored if r["relation"] == "<"]
-            if bounds:
-                n = sum(r["numeric_range"] == "範囲内" for r in bounds)
-                metric = "ΔSNR の絶対値が " if study == 9 else ""
-                result += f"（{metric}{bounds[0]['value']} 未満 {n}/{len(bounds)} 点）"
-            if first["possibly_unconverged"]:
-                result += "。上限停止、収束未確認"
-        lines.append(f"| {study} {name} | {first['status']} | {result} |")
+    for name, series in _series(rows):
+        everything = [r for group in series.values() for r in group]
+        number = int(everything[0]["study_id"])
+        study = STUDIES.get(number)
+        # A comparison of two runs has a state of its own, so a study can have several.
+        found = dict.fromkeys(
+            (r.get("run_id", ""), r["status"], r["run_reason"]) for r in everything
+        )
+        states: dict[str, list[str]] = {}
+        for plans, status, reason in found:
+            states.setdefault(status + (f"（{reason}）" if reason else ""), []).append(plans)
+        state = "<br>".join(
+            f"{'、'.join(plans)}: {s}" if len(states) > 1 else s for s, plans in states.items()
+        )
+        if any("True" in str(r.get("possibly_unconverged")) for r in everything):
+            state += "。学習は収束未確認"
+        main = []
+        for comparison in study.main if study else ():
+            group = series[comparison]
+            ratios = [r["ratio"] for r in group if r["ratio"] is not None]
+            within = f"（比が1以下 {sum(v <= 1 for v in ratios)}/{len(group)}点）" if ratios else ""
+            measured = _measured(group) if group[0]["status"] == "完了" else "―"
+            main.append(f"{comparison} {measured} ／ {_reported(group)}{within}")
+        cells = (
+            f"{number} {name}",
+            "、".join(f"`{plan}`" for plan in study.plans) if study else "―",
+            state,
+            "<br>".join(main) or "―",
+            study.caveat if study else "―",
+        )
+        lines.append(f"| {' | '.join(cells)} |")
     table = "\n".join(lines)
     return f"""# 論文条件での順方向伝搬（部分再現）
 
-| 研究・run ID | 状態 | 終端電界 NMSE（研究9は CDC 後の ΔSNR、dB） |
-| --- | --- | --- |
+| 研究 | run ID | 状態 | 主な測定値 ／ 原報・総説の値 | 主な制約 |
+| --- | --- | --- | --- | --- |
 {table}
 
-![原報・総説の値と独立 test での測定値](comparison.svg)
+![測定値と原報・総説の値の比](comparison.svg)
 
-青丸が測定値、橙は原報・総説の上限または図3(b)の値。NMSE は無次元で、
-全フレーム・両偏波の誤差エネルギーの和を精密 SSFM の電界エネルギーの和で割った。
-左右は対数軸（ゼロを含む場合は線形）、中央は差の絶対値で、表と
-[CSV](summary.csv) には符号付きのモデル − 精密 SSFM を残した。
+点は1つの test 条件での測定値を、対応する原報・総説の値または上限で割った比。
+破線（1）より左なら誤差は原報の値以下。dB の NMSE と相対劣化は電力比に直した。
+割合・計算量・改善率は図に載せず、[CSV](summary.csv) に残した。研究9の SNR 差は
+図では絶対値、表と CSV では符号付きのモデル − 精密 SSFM。
+NMSE は全フレーム・両偏波の誤差エネルギーの和を精密 SSFM の電界エネルギーの和で割った値。
 
 ## 比較の限界
 
-[再現計画](../../../docs/forward/paper.md)に沿って伝送・教師・構成・学習・評価が
-すべて一致した場合だけを条件一致と呼ぶ。今回は一部を復元して差を明記した部分再現。
-全件で共通の Adam と正規化 MSE、学習 seed 0 を使用。validation の1段誤差で選んだ
-重みで各電力2フレームの独立 test を評価する。ばらつきや差の原因は特定できない。
-共通条件での順位付けには使わない。
-
-- **13 KNO** は 28 GBd・16QAM、80 km × 20。単波・4 sps・全段共有を仮定し、
-  分散傾斜を省略。共通の核・損失・学習率探索を用いた。抄録の正規化 MSE < 0.0035 に
-  同一 ASE での累積電界 NMSE を併記。表Vの MSE 0.0033 は分母不明で比較不可。
-  表IVの全段実乗算と表Vのパラメータ数は計数範囲・構成に差があり参考。
-- **9 Co-LSTM** は 32 GBd・16QAM、0 dBm。系列長を 13000 から 16384 に変更。
-  幅80、窓5または13、512出力ごとの状態リセットと共通 ASE 注入を仮定した。
-  各距離で両端各1024シンボルを除外。総説 R §5.1.2 の SNR 差 < 0.5 dB は複数変調の目安。
-  図4の無 ASE 累積 NMSE は原報の数値がなく、総説の nMSE < 0.02 と分けた。
-- **3 FDD-BiLSTM** は図3(b)の5波・400 km・無 ASE、波長当たり5電力で全帯域を評価。
-  第1段だけで学習。間隔を 49.998779296875 GHz に近似し PMD を省略。
-  10 sps、幅80、γ=1.3 W⁻¹ km⁻¹ を仮定し、Smooth L1・300 epoch から共通の学習条件に変更。
+伝送・教師・構成・学習・評価がすべて原報と一致した研究はない。仮定と変更は
+[再現計画](../../../docs/forward/paper.md)に記した。測定値のある比較はすべて参考で、
+範囲内でも原報の再現とは言わない。学習 seed は0だけなので、ばらつきは不明。
+研究ごとに条件が違うため、この図や表で方式の順位を付けない。
+研究12と7が原報に届かなかった点の診断は[結果と診断](../../../docs/forward/paper.md#研究12と7の結果と診断)にある。
 
 ## CSV と再生成
 
 [原報値](../../../docs/forward/reported_values.csv)の全行を保持し、
 対応点ごとに point と measured を追記。numeric_range は数値だけの照合で、
 「<」は厳密な未満、「=」は記載値との一致、「≈」は許容幅不明として判定を保留する。
-条件差や未確認事項があれば judgment は「参考」。機器差などは reason を参照。
-対象外や記録なしは未実施、生成中・実行中・失敗・記録欠落は未完了、不整合は除外。
-run_reason に理由を残し、全電力の検査を通るまで測定値を空欄にする。
+条件差や未確認事項があれば judgment は「参考」、発散したモデルは数値なしの「発散」、
+対応する測定がなければ「比較不可」。理由は reason にある。ratio は図の値。
+計画やキュー記録がなければ未実施、生成中・実行中・失敗・記録欠落は未完了、不整合は除外。
+run_reason に理由を残し、run の全検査を通るまで測定値を空欄にする。
 run_id と dataset_id は計画上の識別子、git_commit は採用した実行の版。
 
 リポジトリ直下で実行する。日本語フォント（Noto Sans CJK JP 等）が必要。
-集計は全候補・全検証時点の電力別 NMSE から選択スコアを再計算する。
-[追跡した manifest](../../../datasets/) と実行側の全分割・全電力の配列ハッシュを照合し、
-test の HDF5 から分母の確認に使う配列だけを読み、ハッシュを検証する。
-研究13は各段の教師出力 y と1段・累積の両記録、研究3・9は送信場 x と
-スパン損失から求めた無 ASE の基準エネルギーを照合する。重みの読込や推論は行わない。
+集計は全候補・全検証時点の指標から選択スコアを再計算し、
+[追跡した manifest](../../../datasets/) と実行側の全分割・全電力の配列ハッシュを照合する。
+基準エネルギーは、test の HDF5 を持つ研究では保存した電界から、送信電力を掃引する研究では
+電力比から確認する。重みの読込や推論は行わない。
 別ディレクトリに出し、キューの進行や版の違いを確認する。
 
 ```bash
@@ -789,6 +1589,9 @@ export NLC_OUTPUTS_ROOT="$main/outputs" NLC_DATASET_ROOT="$main/datasets"
 "$main/.venv-nlc/bin/python" -m optical_comm.forward.paper_summary --out "$out"
 diff -ru reports/forward/paper "$out"
 ```
+
+完了した教師の manifest を追跡していない研究は、理由を付けて未完了とする。
+`$main/datasets/<dataset_id>/manifest.json` を `datasets/<dataset_id>/` へ写してから集計する。
 """
 
 

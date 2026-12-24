@@ -4,6 +4,7 @@ import csv
 import json
 import math
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,16 @@ import torch
 import yaml
 
 from optical_comm.data.storage import default_dataset_root, repo_root
-from optical_comm.forward import link, paper, paper_summary, runner, train
+from optical_comm.forward import (
+    evaluate,
+    link,
+    paper,
+    paper_metrics,
+    paper_studies,
+    paper_summary,
+    runner,
+    train,
+)
 from optical_comm.forward.data import power_dir
 from optical_comm.simulation import pipeline
 
@@ -22,67 +32,170 @@ QUEUE = "fwd78-paper-queue.json"
 
 # Frame length, model settings and training batch of every plan. One rate and two updates suffice.
 LSTM = dict(hidden=4, layers=1)
-TINY = {
-    "kno": (1024, dict(width=4, layers=1, block=64, pad=8), 128),
+FNO = dict(width=4, layers=1, block=64, pad=8)
+SENO = dict(width=4, layers=1, heads=1, ffn=8, head_width=4)
+OLD = {
+    "kno": (1024, FNO, 128),
     "co_lstm": (4096, LSTM, 128),
     "fdd_bilstm": (1024, LSTM, 128),
 }
+NEW = {
+    "ssfm_fno": (1024, FNO, 512),
+    "deeponet": (1024, dict(trunk_width=4, layers=1), 512),
+    "seno": (1024, SENO, 512),
+    "seno_p10": (1024, SENO, 512),
+    "seno_d120": (1024, SENO, 512),
+    "learned_ssfm": (1024, dict(block=1024), 1024),
+    "seq2seq_fdd": (4200, LSTM, 600),
+    "param_seq2seq": (3000, LSTM, 300),
+    "fno": (1024, FNO, 128),
+    "cgan": (1024, {}, 500),
+    "cgan_1000km": (1024, {}, 500),
+    "pino": (1024, dict(width=8, layers=1, basis=4, points=4), 64),
+    "fdd_transformer": (1050, dict(width=4, ffn=4, heads=1, layers=1), 210),
+    "fdd_transformer_bilstm": (1050, LSTM, 210),
+    "fdd_transformer_bilstm_span1": (1050, LSTM, 210),
+}
+WINDOWS = {"deeponet": [3], **dict.fromkeys(paper_studies.TRANSFORMER_PLANS, [3, 5])}
 
 
 def shrink(name):
-    symbols, model, batch = TINY[name]
+    symbols, model, batch = {**OLD, **NEW}[name]
     cfg, _ = paper.read_plan(name)
     cfg["model"]["config"].update(model)
+    if name in WINDOWS:
+        cfg["model"]["windows"] = WINDOWS[name]
     if name == "fdd_bilstm":
         cfg["channel"]["overrides"]["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
     for spec in cfg["dataset"]["splits"].values():
         spec.update(symbols=symbols, frames=1)
     cfg["training"]["overrides"].update(
         batch_positions=batch,
-        learning_rates=[0.001, 0.003],
+        learning_rates=[0.001, 0.003] if name in OLD else [0.001],
         max_updates=2,
         candidate_updates=1,
         validation_interval=1,
     )
+    if name == "pino":
+        cfg["training"]["overrides"]["transfer_fraction"] = 1.0
     return cfg
 
 
-@pytest.fixture(scope="module")
-def runs(tmp_path_factory):
-    root = tmp_path_factory.mktemp("paper")
+def loosen(patch):
+    """Limits that short frames with one or two teacher steps per span can meet."""
+    patch.setattr(evaluate, "GUARD_SYMBOLS", 128)
+    patch.setattr(paper_metrics, "CODED_TEST_DBM", (1.5, 3.5))
+    patch.setattr(paper_metrics, "FNO_TEST_DBM", (-5.0, 0.0, 1.0))
+    patch.setattr(paper_studies, "TRANSFORMER_WINDOWS", (3, 5))
+    for number, study in list(paper.STUDIES.items()):
+        if study.step_rule:
+            # Uncorrelated fields of equal power have NMSE 2.
+            limits = dict(max_nmse=2.1, max_snr_db=study.step_rule.max_snr_db and 40.0)
+            rule = replace(study.step_rule, **limits)
+            patch.setitem(paper.STUDIES, number, replace(study, step_rule=rule))
+
+
+# These plans are also evaluated with a link that diverges, at this power of their test file.
+DIVERGED = {"ssfm_fno": 0, "deeponet": 0, "seno": 5, "fno": 0, "param_seq2seq": 3.5}
+
+
+def broken_link(test):
+    """The precise SSFM, except for infinity after one span of some conditions."""
+    km, dbm, spans = test.channel.fiber.span_length_km, test.launch_power_dbm, test.n_spans
+    at = {30: 12, 15: 3, 10: 3, 5: 1, 1: 0}[spans]
+    lost = {15: dbm == 1, 5: dbm == 10, 1: km == 120}.get(spans, True)
+
+    def span(x, k):
+        y = test.reference_span(x, k)
+        return y * math.inf if lost and k == at else y
+
+    return span
+
+
+def train_all(root, names, patch):
+    """Teachers, training and evaluation of short frames, with the real checks of a run."""
     plans, cap = {}, {}
 
-    def grid(span, power_w, max_phase_rad, max_step):  # one teacher step per span
-        return np.full(round(cap["m"] / max_step), span.length * max_step / cap["m"])
+    def grid(span, power_w, max_phase_rad, max_step):
+        n = round(cap["m"] / max_step)
+        return np.full(n, span.length / n)
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("NLC_OUTPUTS_ROOT", str(root / "outputs"))
-        patch.setenv("NLC_DATASET_ROOT", str(root / "datasets"))
-        patch.setattr(runner, "_git", lambda: dict(git_commit=COMMIT, git_dirty_src=False))
-        patch.setattr(link, "nonlinear_phase_steps", grid)
-        patch.setattr(pipeline, "nonlinear_phase_steps", grid)
-        threads = torch.get_num_threads()
-        torch.set_num_threads(1)
-        try:
-            for name in TINY:
-                path = root / f"{name}.yaml"
-                path.write_text(yaml.safe_dump(shrink(name)))
-                plan = plans[name] = paper.load_plan(path)
-                cap["m"] = 1000 * plan.channel.ssfm.max_step_km
-                paper.generate(plan, "cpu")
-                train.run_training(
-                    plan.model,
-                    plan.training,
-                    plan.dataset_id,
-                    device="cpu",
-                    track="paper",
-                    paper=plan,
-                    evaluate=True,
-                    measure_time=False,
+    equalize, read_plan = evaluate.dbp_equalize, paper.read_plan
+
+    def one_step(rx, tx, channel, config, device):
+        return equalize(rx, tx, channel, replace(config, steps_per_span=1), device)
+
+    def windowed(path):
+        cfg, source = read_plan(path)
+        if cfg["study"] == 8:  # a baseline is compared with the settings of its base
+            cfg["model"]["windows"] = WINDOWS["fdd_transformer"]
+        return cfg, source
+
+    patch.setenv("NLC_OUTPUTS_ROOT", str(root / "outputs"))
+    patch.setenv("NLC_DATASET_ROOT", str(root / "datasets"))
+    patch.setattr(runner, "_git", lambda: dict(git_commit=COMMIT, git_dirty_src=False))
+    patch.setattr(link, "nonlinear_phase_steps", grid)
+    patch.setattr(pipeline, "nonlinear_phase_steps", grid)
+    patch.setattr(evaluate, "dbp_equalize", one_step)
+    patch.setattr(paper, "read_plan", windowed)
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        for name in names:
+            path = root / f"{name}.yaml"
+            path.write_text(yaml.safe_dump(shrink(name)))
+            plan = paper.load_plan(path)
+            if name == "param_seq2seq":  # its second stage takes at least 500 updates
+                plan = replace(plan, training=replace(plan.training, transfer_min_updates=1))
+            plans[name] = plan
+            # One teacher step per span, or two where the model itself takes one.
+            cap["m"] = 1000 * plan.channel.ssfm.max_step_km * (1 + (plan.study in (11, 12)))
+            paper.generate(plan, "cpu")
+            train.run_training(
+                plan.model,
+                plan.training,
+                plan.dataset_id,
+                device="cpu",
+                track="paper",
+                paper=plan,
+                evaluate=True,
+                measure_time=False,
+            )
+            if name in DIVERGED:
+                patch.setenv("NLC_OUTPUTS_ROOT", str(root / "broken"))
+                options = dict(device="cpu", measure_time=False)
+                if plan.study in (7, 12):
+                    options["count"] = {}
+                paper.STUDIES[plan.study].evaluate(
+                    plan, name, broken_link, DIVERGED[name], **options
                 )
-        finally:
-            torch.set_num_threads(threads)
-        yield plans, root / "outputs/forward/paper"
+                patch.setenv("NLC_OUTPUTS_ROOT", str(root / "outputs"))
+    finally:
+        torch.set_num_threads(threads)
+    return plans
+
+
+@pytest.fixture(scope="module")
+def unrun():
+    """The committed plans, for the studies that a test leaves out."""
+    return {n: paper.load_plan(n) for s in paper_summary.STUDIES.values() for n in s.plans}
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory, unrun):
+    root = tmp_path_factory.mktemp("paper")
+    with pytest.MonkeyPatch.context() as patch:
+        plans = train_all(root, OLD, patch)
+        yield unrun | plans, root / "outputs/forward/paper"
+
+
+@pytest.fixture(scope="module")
+def new_runs(tmp_path_factory, unrun):
+    root = tmp_path_factory.mktemp("paper-new")
+    with pytest.MonkeyPatch.context() as patch:
+        loosen(patch)
+        plans = train_all(root, NEW, patch)
+    return unrun | plans, root / "outputs/forward/paper"
 
 
 def row(plan, action, status="complete", minute=0, **changes):
@@ -109,27 +222,34 @@ def write_queue(rows, name=QUEUE):
     path.write_text(json.dumps(rows))
 
 
-@pytest.fixture
-def records(runs, tmp_path, monkeypatch):
-    plans, root = runs
+def published(plans, root, names, tmp_path, monkeypatch):
+    """Copies of finished runs, their queue rows and their tracked manifests."""
     monkeypatch.setattr(paper, "load_plan", plans.__getitem__)
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
     datasets = root.parents[2] / "datasets"
     monkeypatch.setenv("NLC_DATASET_ROOT", str(datasets))
     tracked = tmp_path / "tracked"
     monkeypatch.setattr(paper_summary.summary, "DATASETS", tracked)
-    for plan in plans.values():
-        (tracked / plan.dataset_id).mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(
-            datasets / plan.dataset_id / "manifest.json",
-            tracked / plan.dataset_id / "manifest.json",
-        )
-    # Deliberately leave behind all checkpoints.
-    copied = shutil.copytree(
-        root, runner.outputs_root() / "paper", ignore=shutil.ignore_patterns("*.pt")
-    )
-    write_queue([row(p, action) for p in plans.values() for action in ("generate", "train")])
-    return copied
+    out = runner.outputs_root() / "paper"
+    for name in names:
+        dataset = plans[name].dataset_id
+        (tracked / dataset).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(datasets / dataset / "manifest.json", tracked / dataset / "manifest.json")
+        # Deliberately leave behind all checkpoints.
+        shutil.copytree(root / name, out / name, ignore=shutil.ignore_patterns("*.pt"))
+    write_queue([row(plans[n], action) for n in names for action in ("generate", "train")])
+    return out
+
+
+@pytest.fixture
+def records(runs, tmp_path, monkeypatch):
+    return published(*runs, OLD, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def new_records(new_runs, tmp_path, monkeypatch):
+    loosen(monkeypatch)
+    return lambda *names: published(*new_runs, names or NEW, tmp_path, monkeypatch)
 
 
 def read(path: Path):
@@ -145,7 +265,7 @@ def test_comparison(records, tmp_path, monkeypatch):
     assert before == {p: p.read_bytes() for p in records.rglob("*") if p.is_file()}
     assert (out / "comparison.svg").is_file()
     report = (out / "README.md").read_text()
-    assert "部分再現" in report and "ΔSNR の絶対値が 0.5 未満" in report
+    assert "部分再現" in report and "CDC後のSNR差" in report
     assert b"\r" not in (out / "summary.csv").read_bytes()
     with (out / "summary.csv").open() as stream:
         rows = list(csv.DictReader(stream))
@@ -183,7 +303,13 @@ def test_comparison(records, tmp_path, monkeypatch):
         rec = read(records / "fdd_bilstm" / power_dir(10 * math.log10(mw)) / "metrics.json")
         assert float(row["measured"]) == rec["chained_without_ase"][0]["nmse"]
     for row in rows:
-        if row["run_id"] and row["metric"] in ("nMSE", "MSE", "FNO MSE", "KNO時間", "C-SSFM時間"):
+        if row["run_id"] in OLD and row["metric"] in (
+            "nMSE",
+            "MSE",
+            "FNO MSE",
+            "KNO時間",
+            "C-SSFM時間",
+        ):
             assert not row["measured"] and row["judgment"] == "比較不可"
 
 
@@ -402,7 +528,7 @@ def test_kno_reference_energy(records, source):
         if source == "both series":
             rec["one_step"][-1] = other["one_step"][-1]
     path.write_text(json.dumps(rec))
-    assert_rejected(records, "kno", "KNO reference energy span 20")
+    assert_rejected(records, "kno", "study 13 reference energy span 20")
 
 
 @pytest.mark.parametrize("run", ["fdd_bilstm", "co_lstm"])
@@ -438,3 +564,279 @@ def test_missing_tracked_manifest(records):
         r["status"] == "未完了" and "manifest.json" in r["run_reason"] and r["measured"] is None
         for r in rows
     )
+
+
+def test_every_study_has_what_the_report_needs():
+    """A new study is one entry, one measure and the rules of its ledger rows."""
+    assert set(paper_summary.PLANS.items()) == {
+        (n, s.plans[0]) for n, s in paper_summary.STUDIES.items() if s.plans[0] in OLD
+    }
+    series = {}
+    extra = {key: (rule,) for key, (_, rule) in paper_summary.EXTRA.items()}
+    for key, rules in [*paper_summary.RULES.items(), *extra.items()]:
+        for rule in rules:
+            assert rule.caveat and set(rule.plans) <= set(paper_summary.STUDIES[key[0]].plans)
+            series.setdefault(key[0], set()).add(rule.series)
+    for number, study in paper_summary.STUDIES.items():
+        assert study.caveat and study.main and set(study.main) <= series[number]
+
+
+def metrics(root, name, power=0.0):
+    return read(root / name / power_dir(power) / "metrics.json")
+
+
+# The record of each study: stored power of the test file and the numbers at some points.
+def recorded(root):
+    yield (
+        "ssfm_fno",
+        (r := metrics(root, "ssfm_fno")),
+        {
+            f"{p['distance_km']:g} km{suffix}": p["abs_delta_snr_db"]
+            for suffix, source in (("", r), (" 粗1段のみ", r["coarse_ssfm"]))
+            for p in source["transmission"]["cdc"]
+        },
+    )
+    r = metrics(root, "learned_ssfm")
+    yield (
+        "learned_ssfm",
+        r,
+        {
+            "800 km": r["transmission"]["cdc"][0]["abs_delta_snr_db"],
+            "800 km 粗1段のみ": r["coarse_ssfm"]["transmission"]["cdc"][0]["abs_delta_snr_db"],
+        },
+    )
+    r = metrics(root, "deeponet")
+    (cdc,) = r["transmission"]["cdc"]
+    yield (
+        "deeponet",
+        r,
+        {
+            "0 dBm": r["chained"][9]["nmse"],
+            "0 dBm 80 km": r["chained"][0]["nmse"],
+            "0 dBm DeepONet": cdc["model_snr_db"],
+            "0 dBm SSFM": cdc["reference_snr_db"],
+            "0 dBmの差": cdc["abs_delta_snr_db"],
+        },
+    )
+    r = metrics(root, "seno", 5)
+    powers, lengths = ([p["nmse_db"] for p in r[k]["points"]] for k in ("power", "distance"))
+    p10, d120 = metrics(root, "seno_p10", 10), metrics(root, "seno_d120", 5)
+    yield (
+        "seno",
+        r,
+        {
+            "0〜10 dBmの最大": max(powers),
+            "100・120 kmの最大": max(lengths[4:]),
+            "40 km": lengths[1],
+            # Eq. (S1) with the model that was trained at the tested condition.
+            "10 dBm": 10 * math.log10(r["power"]["points"][10]["nmse"] / p10["point"]["nmse"]),
+            "120 km": 10 * math.log10(r["distance"]["points"][5]["nmse"] / d120["point"]["nmse"]),
+        },
+    )
+    r = metrics(root, "seq2seq_fdd", 8.5)
+    yield "seq2seq_fdd", r, {"1200 km": r["chained"][14]["nmse"]}
+    r = metrics(root, "param_seq2seq", 3.5)
+    q = [abs(p["receivers"]["dbp3"]["error_db"]["q"]) for p in r["points"]]
+    yield "param_seq2seq", r, {"3段DBP後 直接Q": sum(q) / 2}
+    r = metrics(root, "fno")
+    low, trained, high = r["points"]
+    yield (
+        "fno",
+        r,
+        {
+            "学習電力の最大NMSE": trained["chained"][14]["nmse"],
+            "外挿の最大NMSE": low["chained"][14]["nmse"],
+            "内挿の最大 CDC後": abs(high["receivers"]["cdc"]["error_db"]["snr"]),
+        },
+    )
+    r = metrics(root, "cgan")
+    yield (
+        "cgan",
+        r,
+        {
+            "200 km −2 dBm 電力": r["points"][0]["power_nmse"],
+            "200 km 4.5 dBm 振幅": r["points"][7]["amplitude_nmse"],
+            "200 km 式(10)": r["published_count"]["gan"],
+        },
+    )
+    r = metrics(root, "cgan_1000km")
+    yield "cgan_1000km", r, {"1000 km 0 dBm 電力": r["points"][0]["power_nmse"]}
+    r = metrics(root, "pino")
+    yield (
+        "pino",
+        r,
+        {"3 dBm 増幅前": 100 * r["points"][2]["symbol_mse_80_km"]["before_gain"]["share_below"]},
+    )
+    r = metrics(root, "fdd_transformer", 2.5)
+    points = {}
+    for name, label in paper_summary.BASELINES.items():
+        change = paper_metrics.transformer_improvement(r, metrics(root, name, 2.5))
+        points[f"BiLSTM（{label}）比"] = 100 * change["nmse_improvement"]
+        value = change["q_error_reduction"]["dbp10"]["q"]["value_db"]
+        points[f"10段DBP後 直接Q BiLSTM（{label}）比"] = value
+    yield "fdd_transformer", r, points
+
+
+@pytest.mark.filterwarnings("ignore:Glyph .*:UserWarning")
+def test_new_studies(new_records, tmp_path, monkeypatch):
+    monkeypatch.setattr(paper_summary.summary, "_font", lambda: "DejaVu Sans")
+    root = new_records()
+    paper_summary.main(["--out", str(tmp_path / "report")])
+    rows = paper_summary.collect(root)
+    with (repo_root() / "docs/forward/reported_values.csv").open() as stream:
+        for ref in csv.DictReader(stream):
+            assert any(ref.items() <= r.items() for r in rows)
+    ours = [r for r in rows if set(r.get("run_id", "").split(" + ")) & set(NEW)]
+    assert {r["status"] for r in ours} == {"完了"} and not any(r["run_reason"] for r in ours)
+    found = {(r["run_id"].split(" + ")[0], r["point"], r["metric"]): r for r in ours if r["point"]}
+    for name, record, points in recorded(root):
+        assert record["method"] == name
+        for point, value in points.items():
+            (r,) = (r for (run, at, _), r in found.items() if (run, at) == (name, point))
+            assert r["measured"] == pytest.approx(value, rel=1e-12), (name, point)
+            assert r["judgment"] == "参考" and r["reason"]
+    for r in ours:
+        if r["measured"] is None:
+            assert r["judgment"] == "比較不可" and r["reason"] and r["ratio"] is None
+        elif r["ratio"] is not None:
+            measured, reported = r["measured"], float(r["value"])
+            ratio = abs(measured) / reported
+            if r["study_id"] == "15":  # both in dB
+                ratio = 10 ** (measured / 10) / 10 ** (reported / 10)
+            assert r["ratio"] == pytest.approx(ratio)
+    # Percentages, counts and SNR levels have no place on the axis of error ratios.
+    assert {r["study_id"] for r in ours if r["ratio"] is None} >= {"2", "4", "7", "8"}
+    assert not any(r["ratio"] for r in ours if r["unit"] in ("%", "回", "s"))
+    text = (tmp_path / "report/README.md").read_text()
+    lines = [line for line in text.splitlines() if line.startswith("| ")][1:]
+    assert [line.split()[1] for line in lines[1:]] == [str(n) for n in range(1, 16)]
+
+
+def altered(root, name, power, change):
+    path = root / name / (power_dir(power) if power is not None else "")
+    path /= "metrics.json" if power is not None else "train_summary.json"
+    record = read(path)
+    change(record)
+    path.write_text(json.dumps(record))
+
+
+def assign(*keys, value):
+    def change(record):
+        for key in keys[:-1]:
+            record = record[key]
+        record[keys[-1]] = value(record[keys[-1]]) if callable(value) else value
+
+    return change
+
+
+def scaled(*rows):
+    """Another launch power behind the same ratio."""
+
+    def change(record):
+        for keys in rows:
+            for energy in ("sum_sq_error", "sum_sq_signal"):
+                assign(*keys, energy, value=lambda v: 2 * v)(record)
+
+    return change
+
+
+def bump(value):
+    return value * 1.001
+
+
+CDC_0 = ("transmission", "cdc", 0)
+TAMPERED = [
+    ("ssfm_fno", 0, assign(*CDC_0, "model_snr_db", value=bump), "pooled SNR"),
+    ("ssfm_fno", 0, scaled(("chained", 0)), "study 12 reference energy span 10"),
+    ("ssfm_fno", 0, assign("coarse_ssfm", "chained", 1, "nmse", value=bump), "NMSE"),
+    ("learned_ssfm", 0, assign("coarse_ssfm", *CDC_0, "abs_delta_snr_db", value=0.1), "abs_delta"),
+    ("deeponet", 3, scaled(("chained", 9)), "study 7 reference energy span 10"),
+    ("deeponet", 0, assign("one_step", 4, "nmse", value=bump), "NMSE"),
+    ("seq2seq_fdd", 8.5, assign("full_band_nmse", "nmse", value=bump), "full_band_nmse"),
+    ("param_seq2seq", 3.5, assign("mean_error", "cdc", "q", "all", "mean_abs_db", value=bump), "Q"),
+    (
+        "param_seq2seq",
+        3.5,
+        assign("points", 0, "receivers", "cdc", "error_db", "q", value=0.01),
+        "receiver differences",
+    ),
+    ("fno", 0, assign("largest", "trained", "nmse", "value", value=bump), "largest error"),
+    ("fno", 0, assign("points", 2, "power_dbm", value=2.0), "test sweep"),
+    ("fno", 0, scaled(*(("points", 1, "chained", k) for k in range(15))), "launch energy"),
+    ("cgan", 0, assign("test_symbols_sha256", value="0" * 64), "test sweep"),
+    ("cgan", 0, assign("published_count", "data_samples", value=1), "data length"),
+    ("pino", 0, assign("points", 0, "role", value="interpolation"), "test sweep"),
+    ("fdd_transformer", 2.5, assign("reference_sha256", value="0" * 64), "test frames"),
+    ("seno", 5, scaled(("power", "points", 3)), "study 15 point 3 dBm 400 km"),
+    ("seno", 5, assign("distance", "worst_beyond_80_km_nmse_db", value=-60.0), "worst NMSE"),
+    # Both stages, every span network and each metric that ranks the checkpoints.
+    ("seq2seq_fdd", None, assign("stages", 1, "updates", value=2), "main log"),
+    ("param_seq2seq", None, assign("best", "stage", value="other"), "best validation"),
+    ("cgan", None, assign("reload_check", "validation", "score", value=bump), "validation score"),
+    ("pino", None, assign("spans", 2, "best", "validation", "score", value=bump), "validation"),
+    ("pino", None, assign("spans", 3, "stages", 0, "learning_rate", value=0.1), "main log"),
+    ("pino", None, assign("best", "validation", "nmse_span2", value={}), "assembled link"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "power", "change", "reason"), TAMPERED, ids=lambda v: v if isinstance(v, str) else ""
+)
+def test_reject_altered_new_run(new_records, name, power, change, reason):
+    names = [name] if name != "fdd_transformer" else [name, *paper_summary.BASELINES]
+    root = new_records(*names)
+    assert all(
+        r["status"] == "完了" for r in paper_summary.collect(root) if r.get("run_id") == name
+    )
+    altered(root, name, power, change)
+    assert_rejected(root, name, reason)
+
+
+def test_penalty_needs_both_runs_on_one_test(new_records):
+    root = new_records("seno", "seno_p10", "seno_d120")
+    altered(root, "seno_p10", 10, assign("test_symbols_sha256", value="0" * 64))
+    shutil.rmtree(root / "seno_d120")
+    rows = {r["point"]: r for r in paper_summary.collect(root) if r["study_id"] == "15"}
+    assert (rows["10 dBm"]["status"], rows["10 dBm"]["run_reason"]) == (
+        "除外",
+        "記録不整合 test frames of both SENO runs",
+    )
+    assert rows["120 km"]["status"] == "未完了" and rows["120 km"]["measured"] is None
+    assert rows["120 km"]["run_reason"] == "seno_d120: 記録欠落 run_status.json"
+    # What rests on the general model alone is not affected.
+    assert rows["40 km"]["judgment"] == "参考" and rows["40 km"]["measured"] < 10
+    line = next(x for x in paper_summary._readme(list(rows.values())).splitlines() if "SENO" in x)
+    assert "seno: 完了" in line and "seno + seno_p10: 除外" in line
+
+
+def test_diverged_models_have_a_reason_and_no_number(new_runs, new_records):
+    root = new_records(*DIVERGED)
+    broken_runs = new_runs[1].parents[2] / "broken/forward/paper"
+    for name, power in DIVERGED.items():
+        broken = metrics(broken_runs, name, power)
+        whole = metrics(root, name, power)
+        broken.update(method=name, provenance=whole["provenance"])
+        altered(root, name, power, lambda record, new=broken: (record.clear(), record.update(new)))
+    rows = [r for r in paper_summary.collect(root) if r.get("run_id") in DIVERGED and r["point"]]
+    assert {r["status"] for r in rows} == {"完了"}
+    lost = {(r["run_id"], r["point"]) for r in rows if r["judgment"] == "発散"}
+    assert lost == {
+        *(("ssfm_fno", f"{km} km") for km in (1600, 2400)),
+        *(("deeponet", f"0 dBm{part}") for part in ("", " DeepONet", "の差")),
+        *(("fno", f"内挿の最大{part}") for part in ("NMSE", " CDC後", " 10段DBP後")),
+        *(("seno", point) for point in ("100・120 kmの最大", "0〜10 dBmの最大")),
+        *(
+            ("param_seq2seq", f"{receiver}後 {q}")
+            for receiver in ("CDC", "3段DBP", "10段DBP")
+            for q in ("直接Q", "雑音負荷Q")
+        ),
+    }
+    for r in rows:
+        if r["judgment"] == "発散":
+            assert r["measured"] is None and "モデルが発散（" in r["reason"] and r["ratio"] is None
+    # The precise SSFM in place of a model has zero error, which a logarithmic axis cannot hold.
+    zero = next(r for r in rows if (r["run_id"], r["point"]) == ("fno", "学習電力の最大NMSE"))
+    assert zero["measured"] == 0 and not zero["ratio"] and zero["numeric_range"] == "範囲内"
+    assert "発散 1点" in paper_summary._readme(rows)
+    lines = {title.split()[0]: text for title, text, group in paper_summary._lines(rows) if title}
+    assert lines["14"] == "発散"
