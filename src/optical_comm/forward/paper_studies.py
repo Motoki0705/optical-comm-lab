@@ -56,9 +56,13 @@ def _single(
     powers: tuple[float, ...],
     ase: bool,
     span_km: int = 80,
+    max_step_km: float = 0.1,
+    gamma_sp: float | None = None,  # single polarization when given [1/(W km)]
+    own_test: bool = False,
 ) -> None:
     ch = plan.channel
     signal = ch.signal
+    stored = [s for k, s in plan.dataset.splits.items() if k != "test" or not own_test]
     if (
         signal.n_channels != 1
         or signal.modulation_order != 16
@@ -70,17 +74,49 @@ def _single(
         or ch.fiber.span_length_km != span_km
         or ch.fiber.n_spans != spans
         or ch.ssfm.max_step_km is None
-        or ch.ssfm.max_step_km > 0.1
+        or ch.ssfm.max_step_km > max_step_km
+        or (max_step_km > 0.1 and ch.ssfm.max_nonlinear_phase_deg > 0.05)
+        or getattr(ch, "gamma_sp_per_w_km", None) != gamma_sp
         or tuple(plan.training.powers_dbm) != powers
-        or any(split.powers_dbm != powers for split in plan.dataset.splits.values())
+        or any(split.powers_dbm != powers for split in stored)
         or plan.training_spans != "all"
     ):
+        kind = "DP" if gamma_sp is None else f"single-polarization (gamma_SP {gamma_sp})"
         raise ValueError(
-            f"study {plan.study} requires DP-16QAM, {rate} GBd at 4 sps, no precompensation, "
-            f"{spans} x {span_km} km, ASE={ase}, <=0.1 km steps and all spans at {powers} dBm"
+            f"study {plan.study} requires {kind}-16QAM, {rate} GBd at 4 sps, no precompensation, "
+            f"{spans} x {span_km} km, ASE={ase}, <={max_step_km} km steps and all spans at "
+            f"{powers} dBm"
         )
     if ase and plan.dataset.splits["test"].symbols <= 2 * evaluate.GUARD_SYMBOLS:
         raise ValueError("no CDC symbols remain after guard removal")
+
+
+def _seed_only_test(plan: PaperPlan, power: float, root_seed: int) -> None:
+    test = plan.dataset.splits["test"]
+    if (
+        test.powers_dbm != (power,)
+        or test.store_spans
+        or plan.dataset.test_root_seed != root_seed
+        or plan.dataset.root_seed == plan.dataset.test_root_seed
+    ):
+        raise ValueError(
+            f"study {plan.study} requires a test split of seeds and symbols only, stored at "
+            f"{power} dBm with its own root seed. The evaluation launches it at every test power"
+        )
+
+
+def _scalar(plan: PaperPlan, **conditions: Any) -> None:
+    """Single polarization with ASE, the common step rule and exact mean powers in X."""
+    _single(plan, ase=True, max_step_km=1.0, own_test=True, **conditions)
+    fit = plan.training
+    exact = [10 ** (p / 10) for p in fit.powers_dbm]
+    if not all(map(math.isclose, fit.scale_powers_mw, exact)):
+        raise ValueError(f"study {plan.study} requires the exact mean powers in mW as scale")
+
+
+def _fno(plan: PaperPlan) -> None:
+    _scalar(plan, rate=28, spans=15, powers=paper_metrics.FNO_TRAINING_DBM, gamma_sp=1.3)
+    _seed_only_test(plan, 0, 780306)
 
 
 # Each name identifies the training power and length of one teacher fibre.
@@ -209,21 +245,11 @@ def _coded(plan: PaperPlan) -> None:
     powers = paper_metrics.CODED_TRAINING_DBM
     _wdm(plan, rate=30, spacing=50, rolloff=0.1, spans=10, powers=powers)
     _windows(plan, (40, 1000), (20, 20), (40, 300))
-    test = plan.dataset.splits["test"]
     codes = plan.model.config.get("fixed_codes", ())
     expected = paper_metrics.fixed_link_codes(plan.channel)
     if len(codes) != 3 or not all(map(math.isclose, codes, expected)):
         raise ValueError(f"study 14 requires the fixed codes {expected} of its channel")
-    if (
-        test.powers_dbm != (3.5,)
-        or test.store_spans
-        or plan.dataset.test_root_seed != 780314
-        or plan.dataset.root_seed == plan.dataset.test_root_seed
-    ):
-        raise ValueError(
-            "study 14 requires a test split of seeds and symbols only, stored at 3.5 dBm with "
-            "its own root seed. The evaluation launches it at every test power"
-        )
+    _seed_only_test(plan, 3.5, 780314)
 
 
 STUDIES = {
@@ -233,6 +259,20 @@ STUDIES = {
         runner.evaluate_full_band,
         "full_band_nmse",
         count_link=False,
+    ),
+    6: Study(
+        "fno_sp",
+        _fno,
+        paper_metrics.evaluate_fno,
+        "power_sweep_nmse_and_snr",
+        step_rule=StepRule(
+            power_dbm=5.0,
+            fine_step_km=0.1,
+            max_nmse=0.002 / 100,
+            basis="1/100 of the reported MSE 0.002. The paper's step is unknown, so the "
+            "reference is the 0.1 km of the other single-carrier studies",
+        ),
+        own_test=True,
     ),
     9: Study(
         "co_lstm",

@@ -109,7 +109,7 @@ class ModelSpec:
             ]
         if self.steps:
             raise ValueError("step candidates are only for Learned SSFM and SENO")
-        if self.model in ("fno", "kno", "ssfm_fno"):
+        if self.model in ("fno", "fno_sp", "kno", "ssfm_fno"):
             if self.windows or self.pads:
                 raise ValueError("full-frame operators have a fixed training crop")
             return [dict(self.config)]

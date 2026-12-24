@@ -428,6 +428,9 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     # Study 11 as added after that, computed at b4be8ae.
     plan = paper.load_plan(NAME).resolved()
     assert config_digest([{k: plan[k] for k in keys}]) == "9c56e7b746c6"
+    # Studies 10 and 14 at 5d584ad, before single-polarization channels existed.
+    plans = [paper.load_plan(name).resolved() for name in ("param_seq2seq", "seq2seq_fdd")]
+    assert config_digest([{k: plan[k] for k in keys} for plan in plans]) == "b28822c4365e"
 
     # The common Learned SSFM still learns from single spans, on synthetic pairs.
     spec = train.load_model_spec(NAME)

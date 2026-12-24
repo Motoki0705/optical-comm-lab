@@ -58,8 +58,12 @@ class SinglePolarizationChannel(ChannelConfig):
             raise ValueError(f"{SECTION} needs gamma_sp_per_w_km, and may only add launch_osnr_db")
         gamma, osnr = float(values["gamma_sp_per_w_km"]), values.get("launch_osnr_db")
         osnr = None if osnr is None else float(osnr)
-        converted = channel.with_overrides({"fiber": {"gamma_per_w_km": gamma / MANAKOV_FACTOR}})
-        return cls(**_parts(converted), gamma_sp_per_w_km=gamma, launch_osnr_db=osnr)
+        parts = _parts(
+            ChannelConfig(**_parts(channel)).with_overrides(
+                {"fiber": {"gamma_per_w_km": gamma / MANAKOV_FACTOR}}
+            )
+        )
+        return cls(**parts, gamma_sp_per_w_km=gamma, launch_osnr_db=osnr)
 
     def _section(self) -> dict[str, Any]:
         return {

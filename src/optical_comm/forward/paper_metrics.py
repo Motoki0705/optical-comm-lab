@@ -6,7 +6,7 @@ import csv
 import json
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from copy import copy
 from dataclasses import replace
 from pathlib import Path
@@ -20,6 +20,7 @@ from optical_comm.forward import evaluate, physics, runner, timing
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
+from optical_comm.forward.single_polarization import Y_SKIPPED
 from optical_comm.forward.surrogate import SpanMap, chain_count
 from optical_comm.simulation.config import ChannelConfig
 
@@ -311,10 +312,10 @@ def fixed_link_codes(channel: ChannelConfig) -> tuple[float, float, float]:
     )
 
 
-def power_role(power_dbm: float) -> str:
-    if any(math.isclose(power_dbm, p) for p in CODED_TRAINING_DBM):
+def power_role(power_dbm: float, trained: Sequence[float] = CODED_TRAINING_DBM) -> str:
+    if any(math.isclose(power_dbm, p) for p in trained):
         return "trained"
-    inside = min(CODED_TRAINING_DBM) < power_dbm < max(CODED_TRAINING_DBM)
+    inside = min(trained) < power_dbm < max(trained)
     return "interpolation" if inside else "extrapolation"
 
 
@@ -375,11 +376,17 @@ def _receiver_errors(
     )
 
 
-def _coded_point(
-    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, power: float
+def _sweep_point(
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    power: float,
+    study: int,
+    trained: Sequence[float],
+    receivers_used: Iterable[str],
 ) -> Record:
     test = ForwardLink.build(link.channel, power, split.n_symbols, link.device)
-    launches = _launch(split, test, 14)
+    launches = _launch(split, test, study)
     span_fn = factory(test)
     errors = evaluate.SpanErrors(range(1, test.n_spans + 1))
     received = []
@@ -392,12 +399,12 @@ def _coded_point(
     model = None if failure else [y for _, y in received if y is not None]
     receivers = {
         name: _receiver_errors(name, [y for y, _ in received], model, failure, split, test)
-        for name in CODED_RECEIVERS
+        for name in receivers_used
     }
     return dict(
         power_dbm=power,
         power_mw_per_channel=10 ** (power / 10),
-        role=power_role(power),
+        role=power_role(power, trained),
         distance_km=test.channel.link_length / 1000,
         reference_steps_per_span=len(test.steps),
         launch_sha256=array_sha256(launches),
@@ -406,6 +413,45 @@ def _coded_point(
         receivers=receivers,
         **_divergence(*chained, *receivers.values()),
     )
+
+
+def _sweep(
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    measure_time: bool,
+    *,
+    study: int,
+    trained: Sequence[float],
+    tested: Sequence[float],
+    receivers: Iterable[str],
+) -> Record:
+    """Launch the same test seeds at every power. ``link`` has the power of the stored split."""
+    points = [
+        _sweep_point(factory, split, link, power, study, trained, receivers) for power in tested
+    ]
+    record: Record = dict(
+        training_powers_dbm=list(trained),
+        reference="Precise SSFM repropagated from paired test seeds at each power, same ASE.",
+        min_bit_errors=MIN_BIT_ERRORS,
+        guard_symbols=evaluate.GUARD_SYMBOLS,
+        test_symbols_sha256=array_sha256(split.tx_symbols),
+        test_frames=split.meta["frames"],
+        points=points,
+    )
+    for point in points:
+        if failure := _divergence(point):
+            record.update(failure, first_diverged_point={"power_dbm": point["power_dbm"]})
+            break
+    # Time the chain at the power of the stored test split only.
+    (anchor,) = [p for p in points if p["power_dbm"] == link.launch_power_dbm]
+    record.update(_cost(factory, link, split, measure_time, _divergence(*anchor["chained"])))
+    return record
+
+
+def _by_role(points: list[Record]) -> dict[str, list[Record]]:
+    roles = ("trained", "interpolation", "extrapolation")
+    return {"all": points, **{r: [p for p in points if p["role"] == r] for r in roles}}
 
 
 def _mean_error(points: Sequence[Record], receiver: str, metric: str) -> Record:
@@ -432,15 +478,18 @@ def _mean_error(points: Sequence[Record], receiver: str, metric: str) -> Record:
 def _coded(
     factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool
 ) -> Record:
-    points = [_coded_point(factory, split, link, power) for power in CODED_TEST_DBM]
-    groups = {
-        "all": points,
-        **{
-            role: [p for p in points if p["role"] == role]
-            for role in ("trained", "interpolation", "extrapolation")
-        },
-    }
-    record = dict(
+    sweep = _sweep(
+        factory,
+        split,
+        link,
+        measure_time,
+        study=14,
+        trained=CODED_TRAINING_DBM,
+        tested=CODED_TEST_DBM,
+        receivers=CODED_RECEIVERS,
+    )
+    groups = _by_role(sweep["points"])
+    return dict(
         study_id=14,
         figure_table="図8–10",
         reported_values={
@@ -451,17 +500,10 @@ def _coded(
         "this test only. Noise-loaded Q adds the same noise to both systems at reference BER 4e-2 "
         "(comparison paper) and leaves out powers that miss it. Their use in the original, signs "
         "and averaging are unconfirmed.",
-        training_powers_dbm=list(CODED_TRAINING_DBM),
-        reference="Precise SSFM repropagated from paired test seeds at each power, same ASE.",
         dbp_definition="Centre channel only, 3 or 10 equal-phase steps per span at 20 sps, xi = 1. "
         "Per span is assumed.",
         fixed_codes=list(fixed_link_codes(link.channel)),
         fixed_codes_scope="Constant in training and test. Generalization covers the power only.",
-        min_bit_errors=MIN_BIT_ERRORS,
-        guard_symbols=evaluate.GUARD_SYMBOLS,
-        test_symbols_sha256=array_sha256(split.tx_symbols),
-        test_frames=split.meta["frames"],
-        points=points,
         mean_error={
             receiver: {
                 metric: {role: _mean_error(rows, receiver, metric) for role, rows in groups.items()}
@@ -473,15 +515,77 @@ def _coded(
         complexity=None,
         complexity_skipped=NO_FFT_COUNT.format(link.n_samples),
         speed_ratio_skipped="Reported times use other sequence lengths, steps and hardware",
+        **sweep,
     )
-    for point in points:
-        if failure := _divergence(point):
-            record.update(failure, first_diverged_point={"power_dbm": point["power_dbm"]})
-            break
-    # Time the chain at the power of the stored test split only.
-    (anchor,) = [p for p in points if p["power_dbm"] == link.launch_power_dbm]
-    record.update(_cost(factory, link, split, measure_time, _divergence(*anchor["chained"])))
-    return record
+
+
+# Study 6: the paper's first training set and its test range.
+FNO_TRAINING_DBM = (-3.0, 0.0, 3.0)
+FNO_TEST_DBM = tuple(float(p) for p in range(-5, 6))
+SCALAR_RECEIVERS = ("cdc", "dbp10")
+
+
+def _largest(points: Sequence[Record], value: Callable[[Record], float | None]) -> Record:
+    """Largest value over test powers, for bounds such as "below 0.002"."""
+    if failure := _divergence(*points):
+        return dict(value=None, n_points=len(points), **failure)
+    found = {p["power_dbm"]: value(p) for p in points}
+    missing = [power for power, v in found.items() if v is None]
+    if missing or not found:
+        return dict(value=None, n_points=len(points), skipped=f"no value at {missing} dBm")
+    worst = max(found, key=lambda power: found[power] or 0.0)
+    return dict(value=found[worst], n_points=len(points), power_dbm=worst)
+
+
+def _abs_snr(receiver: str) -> Callable[[Record], float | None]:
+    def value(point: Record) -> float | None:
+        delta = point["receivers"][receiver]["error_db"]["snr"]
+        return None if delta is None else abs(delta)
+
+    return value
+
+
+def _fno(
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    measure_time: bool,
+    count: Record | None = None,
+) -> Record:
+    sweep = _sweep(
+        factory,
+        split,
+        link,
+        measure_time,
+        study=6,
+        trained=FNO_TRAINING_DBM,
+        tested=FNO_TEST_DBM,
+        receivers=SCALAR_RECEIVERS,
+    )
+    return dict(
+        study_id=6,
+        figure_table="抄録",
+        reported_values=_reported(6, "MSE", "実効SNR差"),
+        comparison="Reported MSE < 0.002 and effective SNR within 1 dB at 1200 km. The MSE "
+        "normalization, the ASE setting behind it and the receiver of the effective SNR are "
+        "unconfirmed. The review gives nMSE < 0.0025 without ASE at -1 / 2 / 5 dBm and well "
+        "below 0.02 for the three training sets. Here: field NMSE with ASE and the symbol SNR.",
+        snr_definition="10 log10(symbol energy / error energy) in X after guard removal. "
+        "Model minus precise SSFM on the same ASE",
+        dbp_definition="10 equal-phase steps per span at 4 sps, xi = 1",
+        y_skipped=Y_SKIPPED,
+        formats_skipped="4QAM and 64QAM of the paper's training sets are left out",
+        largest={
+            role: {
+                "nmse": _largest(rows, lambda p: p["nmse"]),
+                **{f"abs_delta_snr_db_{r}": _largest(rows, _abs_snr(r)) for r in SCALAR_RECEIVERS},
+            }
+            for role, rows in _by_role(sweep["points"]).items()
+        },
+        complexity=count,
+        speed_ratio_skipped="Hardware and step of the reported SSFM are unconfirmed",
+        **sweep,
+    )
 
 
 def _training_condition_change(rows: list[Record], anchor: Record) -> None:
@@ -678,14 +782,20 @@ def evaluate_seq2seq(*args: Any, **kwargs: Any) -> Record:
     return _evaluate(_seq2seq, *args, **kwargs)
 
 
+LABELS = ("tx_symbols", "tx_bits")  # all that a sweep reads. Its fields come from the seeds
+
+
 def evaluate_coded(
     name: str, factory: SpanFnFactory, dataset_id: str, power_dbm: float, **kwargs: Any
 ) -> Record:
     codes = fixed_link_codes(kwargs["channel"])
     if isinstance(factory, SpanMap) and not np.allclose(factory.model.config.fixed_codes, codes):
         raise ValueError("study 14 model and channel disagree on the fixed codes")
-    arrays = ("tx_symbols", "tx_bits")
-    return _evaluate(_coded, name, factory, dataset_id, power_dbm, arrays=arrays, **kwargs)
+    return _evaluate(_coded, name, factory, dataset_id, power_dbm, arrays=LABELS, **kwargs)
+
+
+def evaluate_fno(*args: Any, **kwargs: Any) -> Record:
+    return _evaluate(_fno, *args, arrays=LABELS, **kwargs)
 
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:

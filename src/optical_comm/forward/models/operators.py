@@ -139,6 +139,13 @@ class FNOSpan(_Operator):
         return self._count(n_symbols, self.config.layers, self.config.layers)
 
 
+class ScalarFNOSpan(FNOSpan):
+    """The same operator on a single polarization, with 2 real numbers per sample."""
+
+    name = "fno_sp"
+    polarizations = 1
+
+
 class KNOSpan(_Operator):
     """Nonlinear lift, recurrent Koopman kernel, pointwise bypass and decoder."""
 

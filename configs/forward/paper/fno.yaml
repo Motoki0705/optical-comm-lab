@@ -1,0 +1,44 @@
+study: 6
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  # Scalar NLSE. fiber.gamma_per_w_km becomes 9/8 of this value (docs/forward/paper.md).
+  single_polarization: {gamma_sp_per_w_km: 1.3}
+  overrides:
+    signal: {symbol_rate_gbaud: 28.0}
+    fiber: {n_spans: 15}
+    amplifier: {ase: true}
+    ssfm: {max_step_km: 1.0}
+dataset:
+  name: fwd_paper_fno
+  channel: paper_fno
+  root_seed: 780006
+  test_root_seed: 780306
+  splits:
+    train: {frames: 4, symbols: 16384, powers_dbm: &powers [-3.0, 0.0, 3.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: *powers}
+    # Seeds and symbols only. The evaluation launches these frames at the 11 test powers.
+    test:  {frames: 2, symbols: 16384, powers_dbm: [0.0], store_spans: false}
+model:
+  name: fno
+  model: fno_sp
+  config: {fdd: false, layers: 4, width: 16, block: 512, pad: 64}
+  changes_from_paper:
+    - "He 2023 through its abstract and R §3.6, Tables 7-8. Confirmed there: single polarization, one carrier, 28 GBd, 1200 km in 80 km spans, D 17, gamma 1.3, training at -3 / 0 / 3 dBm (first of three training sets), tests from -5 to 5 dBm."
+    - "16QAM only. The first training set also has 4QAM and 64QAM."
+    - "ASE on only. The review also gives results without ASE."
+  assumptions:
+    - "One network for one span, used for all 15 spans. The comparison paper (W Table III) lists this study as distributed, one model per span with identical or slightly tuned weights. The review only says transmitted to received signal."
+    - "Four Fourier layers, width 16, 1+floor(0.55 N) nonnegative bins through the RRC edge, GELU, pointwise linear bypass, linear lift and readout, as in the common FNO. R Eqs. (6)-(8) give the form without sizes."
+    - "Loss on the central 512 of cyclic 64+512+64 symbol crops. Whole frames in validation and propagation."
+    - "RRC 0.1, 4 sps, loss 0.2 dB/km, beta3 zero, 1550 nm, NF 5 dB, no precompensation."
+    - "Teacher steps of at most 0.05 degrees and 1 km. The step check compares them with 0.1 km before the first teacher."
+    - "The same test symbols and ASE at all 11 powers, from seeds separate from training and validation."
+    - "Field NMSE against the abstract's MSE, and symbol SNR after CDC and after 10-step-per-span DBP against its effective SNR. Both original definitions unconfirmed."
+    - "Frame counts, length and seeds above. Exact mean powers as scale. Common Adam, normalized MSE, validation selection, seed 0 and common budget."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [0.5011872336272722, 1.0, 1.9952623149688795]
+training_spans: all
