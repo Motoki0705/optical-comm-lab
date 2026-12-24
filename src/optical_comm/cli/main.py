@@ -348,5 +348,46 @@ def visualize_forward_models(
         typer.echo(path)
 
 
+Models = Annotated[
+    list[str] | None, typer.Option("--run", help="learned entry of common_comparison")
+]
+
+
+@visualize.command("accuracy")
+def visualize_accuracy(out: Out = None) -> None:
+    """Reported Q of every method, and how much it changed when training was repeated."""
+    from optical_comm.visualization.equalizer_runs import run_accuracy
+
+    typer.echo(run_accuracy(out=out))
+
+
+@visualize.command("correction")
+def visualize_correction(
+    power: Power = 3.0, run: Models = None, device: str = "auto", out: Out = None
+) -> None:
+    """Needed against applied correction, by the size of the distortion."""
+    from optical_comm.visualization.equalizer_runs import COMPARED, run_correction
+
+    typer.echo(run_correction(run or COMPARED, power, device=device, out=out))
+
+
+@visualize.command("power-transfer")
+def visualize_power_transfer(run: Models = None, device: str = "auto", out: Out = None) -> None:
+    """Learned models used at launch powers they were not trained for."""
+    from optical_comm.visualization.equalizer_runs import COMPARED, run_power_transfer
+
+    typer.echo(run_power_transfer(run or COMPARED, device=device, out=out))
+
+
+@visualize.command("influence")
+def visualize_influence(
+    power: Power = 3.0, run: Models = None, device: str = "auto", out: Out = None
+) -> None:
+    """Which neighbouring symbols every learned model reads."""
+    from optical_comm.visualization.equalizer_runs import LEARNED, run_influence
+
+    typer.echo(run_influence(run or LEARNED, power, device=device, out=out))
+
+
 if __name__ == "__main__":
     app()
