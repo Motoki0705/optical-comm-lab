@@ -71,11 +71,19 @@ def test_shapes_and_span_relation(tiny):
 def test_splits_are_independent(tiny):
     root, dataset_id = tiny
     manifest = json.loads((root / dataset_id / "manifest.json").read_text())
-    # The description in the manifests of all published dual-polarization teachers.
+    # The descriptions in the manifests of all published dual-polarization teachers.
     assert manifest["teacher"] == (
         "precise SSFM of forward.link.ForwardLink (bit-identical to simulate_frame); "
         "y_k is the span output before its EDFA, without new ASE"
     )
+    for file in manifest["files"].values():
+        check = file["simulate_frame_check"]
+        assert list(check) == [
+            *("frame", "tx_bits_equal", "rx_predsp_max_abs_diff", "rx_predsp_rms", "note")
+        ]
+        assert check["note"] == (
+            "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+        )
     keys = [tuple(f["seed"]["spawn_key"]) for v in manifest["files"].values() for f in v["frames"]]
     assert len(keys) == len(set(keys))
     symbols = {}
@@ -130,6 +138,13 @@ def test_cross_check_of_the_first_span_only(tmp_path, monkeypatch):
     check = manifest["files"]["p+4.0dBm/train.h5"]["simulate_frame_check"]
     assert spans == [1] and (check["spans_checked"], check["n_spans"]) == (1, 3)
     assert check["rx_predsp_max_abs_diff"] < 1e-6 * check["rx_predsp_rms"]
+    # The manifest claims this comparison and no more.
+    assert manifest["teacher"] == (
+        "precise SSFM of forward.link.ForwardLink (frame 0 of each file compared with "
+        "simulate_frame after span 1 of 3 only: equal bits, and received samples before the DSP "
+        "within 1e-05 of their RMS); y_k is the span output before its EDFA, without new ASE"
+    )
+    assert check["note"].startswith("the compared field, x of span 2, is stored as complex64")
     # The stored config carries the choice, so reading the file finds the same id.
     split = load_span_split(dataset_id, 4.0, "train", root=tmp_path)
 

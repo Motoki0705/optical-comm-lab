@@ -150,6 +150,19 @@ def test_paper_study_contract(
     assert plan["training_spans"] == ([0] if study == 3 else "all")
 
 
+def test_a_plan_without_a_model_belongs_to_no_study(tmp_path: Path) -> None:
+    """Also where the study has no baseline, whose name is then None as well."""
+    path = tmp_path / "plan.yaml"
+    for name, study in (("kno", 13), ("fdd_transformer", 8)):
+        plan = paper.load_plan(name)
+        with pytest.raises(ValueError, match=f"study {study} requires"):
+            paper.STUDIES[study].check(replace(plan, model=replace(plan.model, model=None)))
+        plan.source["model"]["model"] = None
+        path.write_text(yaml.safe_dump(plan.source))
+        with pytest.raises(ValueError, match="unsupported paper track, study or model"):
+            paper.load_plan(path)
+
+
 def test_paper_fdd_fft_counting_constraint() -> None:
     """Study 3 must bypass the unchanged radix-2 counting rule."""
     plan, _ = load_config_mapping(PAPER / "fdd_bilstm.yaml", "forward/paper")

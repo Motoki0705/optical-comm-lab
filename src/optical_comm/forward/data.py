@@ -80,6 +80,18 @@ TEACHER_CHECK = {
     "tests/forward/test_single_polarization.py checks it against an independent scalar split step",
     2: "bit-identical to simulate_frame",
 }
+FRAME_TOLERANCE = 1e-5  # largest difference of the received samples, relative to their RMS
+
+
+def teacher_check(cfg: ForwardDatasetConfig, channel: ChannelConfig) -> str:
+    rows = polarizations(channel)
+    if cfg.check_spans is None or rows == 1:
+        return TEACHER_CHECK[rows]
+    return (
+        f"frame 0 of each file compared with simulate_frame after span {cfg.check_spans} of "
+        f"{channel.fiber.n_spans} only: equal bits, and received samples before the DSP within "
+        f"{FRAME_TOLERANCE:g} of their RMS"
+    )
 
 
 def smooth_length(n: int) -> bool:
@@ -365,8 +377,9 @@ def _check_frame(
             "an independent split step",
         }
     power, n_symbols, device = link.launch_power_dbm, link.n_symbols, str(link.device)
-    channel, received = link.channel, arrays["x_rx"][0]
+    channel, received, stored = link.channel, arrays["x_rx"][0], "x_rx"
     if spans is not None:
+        stored = f"the compared field, x of span {spans + 1},"
         channel = channel.with_overrides({"fiber": {"n_spans": spans}})
         received = arrays["x"][0, spans]  # after the gain and ASE of the span before
     reference = simulate_frame(channel, power, n_symbols, seed, device=device)
@@ -379,10 +392,11 @@ def _check_frame(
         "tx_bits_equal": bits_equal,
         "rx_predsp_max_abs_diff": max_diff,
         "rx_predsp_rms": rms,
-        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end",
+        "note": f"{stored} is stored as complex64; simulate_frame keeps complex128 to the "
+        "front-end",
         **({} if spans is None else {"spans_checked": spans, "n_spans": link.n_spans}),
     }
-    if not bits_equal or max_diff > 1e-5 * rms:
+    if not bits_equal or max_diff > FRAME_TOLERANCE * rms:
         raise ValueError(f"{where} frame 0 does not match simulate_frame: {check}")
     return check
 
@@ -466,7 +480,7 @@ def generate(
                 "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); "
                 "split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000",
                 "teacher": "precise SSFM of forward.link.ForwardLink "
-                f"({TEACHER_CHECK[polarizations(channel)]}); "
+                f"({teacher_check(cfg, channel)}); "
                 "y_k is the span output before its EDFA, without new ASE",
                 "regenerate": regenerate
                 or "python -m optical_comm.forward.data --config " + _relative(cfg.source),

@@ -102,7 +102,7 @@ def load_plan(name: str | Path) -> PaperPlan:
     if (
         values["track"] != "paper"
         or study not in STUDIES
-        or model.model not in (STUDIES[study].model, STUDIES[study].baseline)
+        or model.model not in STUDIES[study].models
     ):
         raise ValueError("unsupported paper track, study or model")
     runner.check_run_path("paper", model.name)

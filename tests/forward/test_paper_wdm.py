@@ -1032,9 +1032,18 @@ def test_noise_loaded_mean_uses_only_points_at_the_target_ber(monkeypatch, known
     assert alone["mean_abs_db"] is None and alone["skipped"] == "no usable value at these powers"
 
 
-def test_numbered_dbp_receivers(monkeypatch):
-    channel = paper.load_plan(CODED).channel.with_overrides({"fiber": {"n_spans": 1}})
-    test = ForwardLink.build(channel, 7.0, 1536, "cpu")
+@pytest.mark.parametrize(("plan", "power", "sps"), [(CODED, 7.0, 20), (WIDE, 2.5, 70)])
+def test_numbered_dbp_receivers(plan, power, sps, monkeypatch):
+    # Without neighbours and ASE, only the Kerr effect of the carrier itself is left after CDC.
+    channel = paper.load_plan(plan).channel.with_overrides(
+        {
+            "signal": {"n_channels": 1},
+            "fiber": {"n_spans": 1},
+            "amplifier": {"ase": False},
+            "ssfm": {"max_step_km": 2.0, "max_nonlinear_phase_deg": 100.0},
+        }
+    )
+    test = ForwardLink.build(channel, power, 1536, "cpu")
     used = []
     equalize = evaluate.dbp_equalize
 
@@ -1043,24 +1052,32 @@ def test_numbered_dbp_receivers(monkeypatch):
         return equalize(rx, tx, ch, config, device)
 
     monkeypatch.setattr(evaluate, "dbp_equalize", spy)
-    _, tx, x = test.launch(np.random.SeedSequence(2))
-    linear = test.propagator.run(x, [channel.span_length], []).numpy() * test.amplitude_gain
-    for name in ("dbp3", "dbp10"):
-        assert evaluate.recovered_symbols(linear, tx, test, name).shape == tx.shape
-    assert [(c.steps_per_span, c.xi, c.sps) for c in used] == [(3, 1.0, 20), (10, 1.0, 20)]
+    seed = np.random.SeedSequence(2)
+    _, tx, x = test.launch(seed)
+    field = test.propagate(x, seed).numpy()
+
+    def snr_db(name):
+        symbols = evaluate.recovered_symbols(field, tx, test, name)
+        return 10 * math.log10(np.sum(np.abs(tx) ** 2) / np.sum(np.abs(symbols - tx) ** 2))
+
+    # 36, 50 and 66 dB at 2.5 dBm, 27, 41 and 57 dB at 7 dBm.
+    cdc, three, ten = map(snr_db, ("cdc", "dbp3", "dbp10"))
+    assert three > cdc + 10 and ten > three + 10
+    assert [(c.steps_per_span, c.xi, c.sps) for c in used] == [(3, 1.0, sps), (10, 1.0, sps)]
     for name in ("dbp-3", "dbpx", "ffe", "3"):
         with pytest.raises(ValueError, match="unknown receiver"):
-            evaluate.recovered_symbols(linear, tx, test, name)
+            evaluate.recovered_symbols(field, tx, test, name)
 
 
 # ------------------------------------------------------------------ study 8, tiny runs
-def tiny_wide(tiny, monkeypatch, name):
+def tiny_wide(tiny, monkeypatch, name, *, dbp=False):
     recover = evaluate.recovered_symbols
-    # DBP and the plan's own windows have their own tests.
+    # The plan's own windows have their own test, and one run with DBP over 15 spans is enough.
     monkeypatch.setattr(evaluate, "GUARD_SYMBOLS", 128)
-    monkeypatch.setattr(
-        evaluate, "recovered_symbols", lambda y, tx, test, name: recover(y, tx, test, "cdc")
-    )
+    if not dbp:
+        monkeypatch.setattr(
+            evaluate, "recovered_symbols", lambda y, tx, test, name: recover(y, tx, test, "cdc")
+        )
     windows = (3, 5)
     monkeypatch.setattr(paper_studies, "TRANSFORMER_WINDOWS", windows)
     load = paper.read_plan
@@ -1082,15 +1099,13 @@ def test_transformer_family_runs_on_one_dataset(tiny, teachers, monkeypatch):
         return propagate(self, field, index)
 
     records = {}
-    for name, rows in ((WIDE, 15), (WIDE_LSTM, None), (WIDE_SPAN1, 1)):
-        p = tiny_wide(tiny, monkeypatch, name)
+    for name, rows in ((WIDE, 15), (WIDE_LSTM, 15), (WIDE_SPAN1, 1)):
+        p = tiny_wide(tiny, monkeypatch, name, dbp=name == WIDE)
         # The first plan generated the teachers. The others verify and reuse them.
         with monkeypatch.context() as patch:
             patch.setattr(paper.data, "_simulate_file", lambda *a: pytest.fail("generated again"))
             patch.setattr(paper, "compare_steps", lambda *a: pytest.fail("checked again"))
             assert paper.generate(p, "cpu") == p.dataset_id
-        if rows is None:  # the same evaluation as the last plan
-            continue
         with monkeypatch.context() as patch:
             patch.setattr(ForwardLink, "reference_span", counted)
             summary, records[name] = run_once(p, name, monkeypatch)
@@ -1120,15 +1135,20 @@ def test_transformer_family_runs_on_one_dataset(tiny, teachers, monkeypatch):
     assert r["full_band_nmse"] == dict(distance_km=1200, nmse=r["chained"][-1]["nmse"])
     assert r["complexity"] is None and "73500" in r["complexity_skipped"]
     assert set(r["receivers"]) == {"cdc", "dbp3", "dbp10"}
+    for system in ("reference", "model"):  # three different receivers, all at 70 sps
+        assert len({row[system]["snr_db"] for row in r["receivers"].values()}) == 3
     timings = r["timing"], r["reference_timing"]
     assert [(t["n_spans"], t["repeats"], t["warmup"]) for t in timings] == [(1, 1, 0)] * 2
 
-    other = records[WIDE_SPAN1]
-    assert other["network"] == "bilstm" and "reference_timing" not in other
-    change = paper_metrics.transformer_improvement(r, other)
-    ours, theirs = (x["full_band_nmse"]["nmse"] for x in (r, other))
-    assert change["baseline"] == WIDE_SPAN1 and change["nmse_improvement"] == 1 - ours / theirs
-    assert "not confirmed" in change["comparison"]
+    for name in (WIDE_LSTM, WIDE_SPAN1):
+        other = records[name]
+        assert other["network"] == "bilstm" and "reference_timing" not in other
+        change = paper_metrics.transformer_improvement(r, other)
+        ours, theirs = (x["full_band_nmse"]["nmse"] for x in (r, other))
+        assert change["baseline"] == name and change["nmse_improvement"] == 1 - ours / theirs
+        assert "not confirmed" in change["comparison"]
+    # The two baselines share the network and differ in their training spans.
+    assert records[WIDE_LSTM]["full_band_nmse"] != records[WIDE_SPAN1]["full_band_nmse"]
     with pytest.raises(ValueError, match="then one of FDD-BiLSTM"):
         paper_metrics.transformer_improvement(other, r)
 
