@@ -10,7 +10,16 @@ import torch
 
 from optical_comm.data.generation import frame_seed
 from optical_comm.data.storage import read_manifest
-from optical_comm.forward import complexity, data, evaluate, ofdm, physics, surrogate, train
+from optical_comm.forward import (
+    complexity,
+    data,
+    evaluate,
+    intensity,
+    ofdm,
+    physics,
+    surrogate,
+    train,
+)
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models.base import (
     SpanContext,
@@ -72,6 +81,20 @@ def ofdm_channel(*, ase=True, spans=2, step_km=0.5, fft=256):
         "ofdm",
     )
     return SinglePolarizationOfdmChannel.wrap(base, {"gamma_sp_per_w_km": 1.3})
+
+
+def intensity_channel(levels, *, sps=8, km=80.0, step_km=0.1):
+    base = load_channel_config("sc_dp16qam_32gbd_20x80km").with_overrides(
+        {
+            "signal": {"symbol_rate_gbaud": 10.0, "sps_sim": sps},
+            "fiber": {"n_spans": 1, "span_length_km": km},
+            "amplifier": {"ase": False},
+            "ssfm": {"max_step_km": step_km},
+        },
+        "intensity",
+    )
+    section = {"gamma_sp_per_w_km": 1.3, "intensity_levels": levels}
+    return SinglePolarizationChannel.wrap(base, section)
 
 
 def scalar_split_step(x, channel, gamma_per_w_km, noises, steps=800):
@@ -153,6 +176,128 @@ def test_ofdm_channel_round_trip_and_unsupported_combinations():
     _, tx, x = link.launch(SEED)
     with pytest.raises(ValueError, match="no CDC receiver"):
         evaluate.recovered_symbols(x.numpy(), tx, link, "cdc")
+
+
+def test_intensity_channel_round_trip_and_unsupported_combinations():
+    channel = intensity_channel(4)
+    values = json.loads(json.dumps(channel.to_dict()))
+    section = values["single_polarization"]
+    assert section["intensity_levels"] == 4 and "0.75 symbol rates" in section["transmitter"]
+    assert channel_from_dict(values) == channel
+    longer = channel.with_overrides({"fiber": {"span_length_km": 20.0}})
+    assert longer.intensity_levels == 4 and longer.fiber.span_length_km == 20
+    hashes = {intensity_channel(2).config_hash(), channel.config_hash(), longer.config_hash()}
+    assert len(hashes) == 3
+    # Every other channel keeps the section, and with it the hash, that it had before.
+    for other in (scalar_channel(), ofdm_channel()):
+        assert set(other.to_dict()["single_polarization"]) == {
+            *("gamma_sp_per_w_km", "launch_osnr_db", "conversion")
+        }
+    noisy = {"intensity_levels": 2, "launch_osnr_db": 30.0}
+    for wrong in (noisy, *({"intensity_levels": n} for n in (3, 2.0, 4.0, True, "4"))):
+        with pytest.raises(ValueError, match="intensity_levels must be 2 or 4"):
+            scalar_channel(**wrong)
+    dual = load_channel("ofdm_dp16qam_32gsps_20x80km")
+    with pytest.raises(ValueError, match="intensity_levels must be 2 or 4"):
+        SinglePolarizationOfdmChannel.wrap(dual, {"gamma_sp_per_w_km": 1.3, "intensity_levels": 2})
+
+
+@pytest.mark.parametrize("levels", [2, 4])
+def test_intensity_launch(levels):
+    link = ForwardLink.build(intensity_channel(levels), 5.0, 4096, "cpu")
+    bits, symbols, x0 = link.launch(SEED)
+    count = levels.bit_length() - 1
+    assert bits.shape == (1, 4096, count) and symbols.shape == (1, 4096)
+    # The bits of the simulator's stream (0, 0), neighbouring levels one bit apart.
+    child = np.random.SeedSequence(5, spawn_key=(0, 0))
+    drawn = np.random.default_rng(child).integers(0, 2, (4096, count), dtype=np.uint8)
+    assert np.array_equal(bits[0], drawn)
+    gray = {2: [[0], [1]], 4: [[0, 0], [0, 1], [1, 1], [1, 0]]}[levels]
+    sent = np.array([gray.index(list(row)) for row in bits[0].tolist()])
+    assert np.array_equal(symbols[0], sent / (levels - 1))
+    intensity.check_labels(bits, symbols)
+    with pytest.raises(ValueError, match="intensities of tx_bits"):
+        intensity.check_labels(bits, 1 - symbols)
+
+    x = x0[0].numpy()
+    assert not x0[1].any() and not x.imag.any() and x.real.min() >= 0
+    power = np.abs(x) ** 2
+    assert power.mean() == pytest.approx(1e-3 * 10**0.5, rel=1e-12)
+    # Equal spacing down to zero at the symbol centres. The low-pass leaves 0.5 % of a step.
+    centre = power[::8] / power[::8][sent == levels - 1].mean()
+    assert np.abs(centre - symbols[0].real).max() < 0.01
+    # Between equal neighbours the level holds, between others it moves on one side only.
+    same = sent[:-1] == sent[1:]
+    edges = power.reshape(-1, 8)[:-1]
+    assert np.abs(np.diff(edges[same], axis=1)).max() < 0.02 * power.max()
+    # Samples of one periodic waveform: finer sampling and a shifted pattern change nothing.
+    _, _, fine = intensity.transmit(levels, 32, 1e-3 * 10**0.5, 4096, SEED)
+    np.testing.assert_allclose(fine[0, ::4], x, rtol=0, atol=1e-9 * x.real.max())
+    drive = np.roll(sent / (levels - 1), 5)
+    np.testing.assert_allclose(
+        intensity._low_pass_drive(drive, 8),
+        np.roll(intensity._low_pass_drive(sent / (levels - 1), 8), 40),
+        rtol=0,
+        atol=1e-12,
+    )
+    # Almost nothing lies near the edge of the simulated band of 80 GHz.
+    spectrum, frequency = np.abs(np.fft.fft(x)) ** 2, np.abs(np.fft.fftfreq(x.size, 1 / 8))
+    assert spectrum[frequency > 3].sum() < 1e-5 * spectrum.sum()
+
+    # Back to back the detector returns the transmitted intensities.
+    current = intensity.detect(x, 8) / (2 * power.mean())
+    assert np.abs(current - symbols[0].real).max() < 0.05
+
+
+@pytest.mark.parametrize("levels", [2, 4])
+def test_intensity_link_solves_the_scalar_nlse(levels):
+    link = ForwardLink.build(intensity_channel(levels), 15.0, 128, "cpu")
+    x0 = link.launch(SEED)[2]
+    out = link.propagate(x0, SEED)
+    assert not out[1].any()
+    expected = scalar_split_step(x0[0].numpy(), link.channel, 1.3, [0.0])
+    assert nmse(out[0].numpy(), expected) < 1e-7
+    # The Kerr effect is strong at this power, and gamma enters without the Manakov factor.
+    for gamma in (0.0, 1.3 * 8 / 9):
+        wrong = scalar_split_step(x0[0].numpy(), link.channel, gamma, [0.0])
+        assert nmse(out[0].numpy(), wrong) > 1e-3
+
+
+@pytest.mark.parametrize("levels", [2, 4])
+def test_intensity_link_has_no_coherent_receiver_or_qam_decision(levels):
+    link = ForwardLink.build(intensity_channel(levels, km=20.0, step_km=20.0), 0.0, 4096, "cpu")
+    bits, symbols, x0 = link.launch(SEED)
+    for receiver in ("cdc", "dbp", "dbp3"):
+        with pytest.raises(ValueError, match="no coherent receiver"):
+            evaluate.recovered_symbols(x0.numpy(), symbols, link, receiver)
+    # Nor may its labels reach the decisions by themselves. Four levels have the bits of QPSK.
+    empty = np.empty(0, np.complex64)
+    split = data.SpanSplit(empty, empty, empty, symbols[None], bits[None], {"n_symbols": 4096})
+    for decide in (
+        lambda: evaluate.symbol_metrics([symbols], split),
+        lambda: evaluate.loaded_noise_q_error([symbols], [symbols], split),
+    ):
+        with pytest.raises(ValueError, match="no QAM decisions"):
+            decide()
+
+
+def test_intensity_teachers(tmp_path):
+    channel = intensity_channel(4, km=20.0, step_km=5.0)
+    spec = data.SplitSpec(1, 1024, (0.0,), False)
+    cfg = data.ForwardDatasetConfig("tiny", "intensity", 11, {"train": spec})
+    dataset = data.generate(cfg, root=tmp_path, device="cpu", channel=channel, log=lambda *a: None)
+    arrays = ("x_rx", "tx_symbols", "tx_bits")
+    split = data.load_span_split(dataset, 0.0, "train", root=tmp_path, arrays=arrays)
+    assert split.x_rx.shape == (1, 2, 8192) and split.tx_bits.shape == (1, 1, 1024, 2)
+    assert set(np.unique(split.tx_symbols)) == {0, 1 / 3, 2 / 3, 1}
+    manifest = read_manifest(tmp_path / dataset)
+    assert channel_from_dict(manifest["channel"]) == channel
+    link = ForwardLink.build(channel, 0.0, 1024, "cpu")
+    seed = split.frame_seeds()[0]
+    received = link.propagate(link.launch(seed)[2], seed).numpy().astype(np.complex64)
+    assert np.array_equal(split.x_rx[0], received)
+    # The gain undoes the loss, so the received power is the launched one.
+    assert np.mean(np.abs(received[0]) ** 2) == pytest.approx(1e-3, rel=1e-6)
 
 
 @pytest.mark.parametrize("fft", [256, 2048])

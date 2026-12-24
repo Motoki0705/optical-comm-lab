@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 from optical_comm.forward import evaluate, ofdm, paper_metrics, runner
 from optical_comm.forward.physics import SpanFnFactory
-from optical_comm.forward.single_polarization import SinglePolarizationOfdmChannel
+from optical_comm.forward.single_polarization import (
+    SinglePolarizationOfdmChannel,
+    intensity_levels,
+)
 from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
 from optical_comm.forward.teacher_steps import StepRule, longest_step_km
 
@@ -32,6 +35,7 @@ class Study:
     unpaired: bool = False  # trained on launch signals only, without a training teacher
     baseline: str | None = None  # model of the plans that the study's own model is compared with
     ofdm: bool = False  # every other study is a single-carrier one
+    intensity: bool = False  # OOK or PAM4 with direct detection. Every other study is coherent
 
     @property
     def models(self) -> tuple[str, ...]:
@@ -40,6 +44,9 @@ class Study:
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model not in self.models:
             raise ValueError(f"study {plan.study} requires {self.model}")
+        if (intensity_levels(plan.channel) is not None) is not self.intensity:
+            wanted = "2 or 4" if self.intensity else "no"
+            raise ValueError(f"study {plan.study} requires {wanted} intensity_levels")
         self.check_plan(plan)
 
     def evaluate(
@@ -218,6 +225,51 @@ def _ofdm(plan: PaperPlan) -> None:
     _relaunched_test(plan, 4, 780505)
 
 
+# Intensity levels, length [km] and dispersion [ps/(nm km)] of each plan of study 1.
+IMDD_PLANS = {
+    "direct_bilstm": (2, 80, 17),
+    "direct_bilstm_ook_20km": (2, 20, 17),
+    "direct_bilstm_ook_d32": (2, 80, 32),
+    "direct_bilstm_pam4": (4, 80, 17),
+    "direct_bilstm_pam4_20km": (4, 20, 17),
+    "direct_bilstm_pam4_d32": (4, 80, 32),
+}
+IMDD_DBM = (0, 5, 10, 15)
+IMDD_WINDOWS = (11, 17)  # the dispersion of 80 km at D 32 with the 99.99 % band, and a margin
+IMDD_TEST_SEED = 780601
+
+
+def _imdd(plan: PaperPlan) -> None:
+    ch, spec, fit = plan.channel, plan.model, plan.training
+    signal, fiber = ch.signal, ch.fiber
+    found = (intensity_levels(ch), fiber.span_length_km, fiber.dispersion_ps_per_nm_km)
+    if (
+        found != IMDD_PLANS.get(spec.name)
+        or (fiber.n_spans, fiber.alpha_db_per_km, fiber.beta3_ps3_per_km) != (1, 0.2, 0)
+        or getattr(ch, "gamma_sp_per_w_km", None) != 1.3
+        or (signal.symbol_rate_gbaud, signal.wavelength_nm) != (10, 1550)
+        or signal.sps_sim < 8
+        or ch.amplifier.ase
+        or ch.ssfm.max_step_km is None
+        or ch.ssfm.max_step_km > 1
+        or ch.ssfm.max_nonlinear_phase_deg > 0.05
+        or tuple(spec.windows) != IMDD_WINDOWS
+        or spec.config.get("fdd")
+        or tuple(fit.powers_dbm) != IMDD_DBM
+        or any(s.powers_dbm != IMDD_DBM for s in plan.dataset.splits.values())
+        or not all(map(math.isclose, fit.scale_powers_mw, (10 ** (p / 10) for p in IMDD_DBM)))
+        or plan.training_spans != "all"
+        or plan.dataset.test_root_seed != IMDD_TEST_SEED
+        or plan.dataset.root_seed == IMDD_TEST_SEED
+    ):
+        raise ValueError(
+            f"study 1 requires one of the plans {IMDD_PLANS} (levels, km, D) at 10 GBd with at "
+            "least 8 samples, one span without ASE, gamma_SP 1.3, 0.2 dB/km, no beta3, 1550 nm, "
+            f"<=1 km and <=0.05 degree steps, windows {IMDD_WINDOWS} without FDD, all splits at "
+            f"{IMDD_DBM} dBm with their mean powers as scale, and its own test seed"
+        )
+
+
 # Each name identifies the training power and length of one teacher fibre.
 SENO_PLANS = {"seno": (5, 80), "seno_p10": (10, 80), "seno_d120": (5, 120)}
 
@@ -391,6 +443,21 @@ def _transformer(plan: PaperPlan) -> None:
 
 
 STUDIES = {
+    1: Study(
+        "direct_bilstm_sp",
+        _imdd,
+        paper_metrics.evaluate_imdd,
+        "amplitude_and_direct_detection",
+        step_rule=StepRule(
+            fine_step_km=0.01,
+            max_nmse=0.005 / 100,
+            basis="1/100 of the smallest reported nMSE 0.005, for the field. The paper's step is "
+            "unknown. At 15 dBm the 0.05 degree rule already takes steps far below 0.1 km, so the "
+            "reference needs 0.01 km",
+        ),
+        link_teacher=True,
+        intensity=True,
+    ),
     2: Study(
         "cgan_sp",
         _cgan,

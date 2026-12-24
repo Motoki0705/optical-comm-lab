@@ -27,6 +27,7 @@ Layout: ``datasets/<dataset_id>/p<power>/<split>.h5`` with
 Single-polarization channels store zeros in Y of the fields and one row of
 symbols and bits, ``[F, 1, N]`` and ``[F, 1, N, b]``. ``symbols`` of an OFDM split counts
 DAC samples (``n = N * sps_sim`` as above), and the labels are the data subcarriers only.
+The symbols of an intensity-modulated channel are its transmitted intensities from 0 to 1.
 
 A split may name the spans that it keeps (``store_spans: [1, 3]``, zero-based). ``S`` is
 then their number, in that order. All spans before the last one are still propagated.
@@ -71,8 +72,13 @@ from optical_comm.data.storage import (
     write_arrays,
     write_manifest,
 )
+from optical_comm.forward import intensity
 from optical_comm.forward.link import ForwardLink
-from optical_comm.forward.single_polarization import channel_from_dict, polarizations
+from optical_comm.forward.single_polarization import (
+    channel_from_dict,
+    intensity_levels,
+    polarizations,
+)
 from optical_comm.simulation.channels import AnyChannelConfig
 from optical_comm.simulation.config import load_channel_config
 from optical_comm.simulation.pipeline import simulate_frame
@@ -360,7 +366,8 @@ def _simulate_file(
         part = simulate_teacher_frame(channel, power, spec.symbols, seed, device, spans=spans)
         if not all(np.all(np.isfinite(part[k])) for k in ("x", "y", "x_rx") if k in part):
             raise ValueError(f"non-finite field in {split} frame {index} at {power} dBm")
-        check_labels(part["tx_bits"], part["tx_symbols"])
+        same = intensity.check_labels if intensity_levels(channel) else check_labels
+        same(part["tx_bits"], part["tx_symbols"])
         # Fill the final buffers directly so stacking never doubles the file's memory.
         if index == 0:
             arrays = {k: np.empty((spec.frames, *a.shape), dtype=a.dtype) for k, a in part.items()}

@@ -17,11 +17,19 @@ import numpy as np
 import torch
 
 from optical_comm.data.storage import array_sha256, repo_root
-from optical_comm.forward import complexity, evaluate, ofdm, physics, runner, timing
+from optical_comm.forward import (
+    complexity,
+    evaluate,
+    intensity,
+    ofdm,
+    physics,
+    runner,
+    timing,
+)
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.physics import SpanFnFactory
-from optical_comm.forward.single_polarization import Y_SKIPPED
+from optical_comm.forward.single_polarization import Y_SKIPPED, intensity_levels
 from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
 from optical_comm.simulation.config import ChannelConfig
 from optical_comm.simulation.ofdm.config import OfdmSignalConfig
@@ -1119,6 +1127,128 @@ def _ofdm_count(factory: Model, test: ForwardLink) -> Record:
     )
 
 
+# Study 1: share of the reference's power inside the band that splits the error.
+BAND_SHARE = 0.99
+
+
+def _spectrum_errors(
+    model: Sequence[np.ndarray], reference: Sequence[np.ndarray], rate_ghz: float
+) -> Record:
+    """nMSE of the power spectrum, and how much of the field error is out of band."""
+    frequency = np.abs(np.fft.fftfreq(reference[0].size, 1 / rate_ghz))
+    lines = np.abs(np.fft.fft(reference)) ** 2  # [frame, bin]
+    difference = np.abs(np.fft.fft(model)) ** 2 - lines
+    error = np.sum(np.abs(np.fft.fft(np.subtract(model, reference))) ** 2, axis=0)
+    ascending = np.argsort(frequency)
+    inside = np.cumsum(lines.sum(axis=0)[ascending])
+    edge = frequency[ascending][np.searchsorted(inside, BAND_SHARE * inside[-1])]
+    total = float(np.sum(error))
+    return dict(
+        nmse=float(np.sum(difference**2) / np.sum(lines**2)),
+        nmse_without_carrier=float(np.sum(difference[:, 1:] ** 2) / np.sum(lines[:, 1:] ** 2)),
+        band_ghz=float(edge),
+        error_share_outside=float(np.sum(error[frequency > edge])) / total if total else None,
+        definition="sum((S_model - S_reference)²)/sum(S_reference²) with S = |FFT(E)|² of whole "
+        "frames, all bins and frames pooled, without smoothing. The carrier line at frequency "
+        "zero holds much of the power, so the sum without it is given as well. "
+        f"error_share_outside: error energy at |f| > band_ghz, the band with {BAND_SHARE:.0%} of "
+        "the reference's power",
+    )
+
+
+def _decisions(
+    fields: Sequence[np.ndarray], sent: np.ndarray, thresholds: np.ndarray, link: ForwardLink
+) -> Record:
+    """Symbol errors and one opening per eye, over the nominal spacing of the levels."""
+    current = intensity.detect(np.stack(fields), link.channel.signal.sps_sim)
+    spacing = 2e-3 * 10 ** (link.launch_power_dbm / 10) / thresholds.size
+    pairs = [(current[sent == k], current[sent == k + 1]) for k in range(thresholds.size)]
+    return dict(
+        symbol_errors=int(np.sum(np.searchsorted(thresholds, current) != sent)),
+        eye_opening=[float(upper.min() - lower.max()) / spacing for lower, upper in pairs],
+    )
+
+
+def _imdd(
+    factory: Model,
+    split: SpanSplit,
+    link: ForwardLink,
+    measure_time: bool,
+    count: Record | None = None,
+    *,
+    training: SpanSplit,
+) -> Record:
+    channel, levels = link.channel, intensity_levels(link.channel)
+    sps, name = channel.signal.sps_sim, {2: "OOK", 4: "PAM4"}[levels]
+    # Both systems in the precision of the stored reference.
+    model = [y[0].astype(split.x_rx.dtype) for y in evaluate.received_fields(factory, split, link)]
+    model, reference = (np.asarray(e, dtype=np.complex128) for e in (model, split.x_rx[:, 0]))
+
+    def index(symbols: np.ndarray) -> np.ndarray:
+        return np.rint(symbols[:, 0].real * (levels - 1)).astype(int)
+
+    # Halfway between the mean currents of neighbouring levels in the precise SSFM.
+    current, known = intensity.detect(training.x_rx[:, 0], sps), index(training.tx_symbols)
+    means = np.array([current[known == k].mean() for k in range(levels)])
+    thresholds = (means[1:] + means[:-1]) / 2
+    sent = index(split.tx_symbols)
+    detection: Record = dict(
+        symbols=sent.size,
+        thresholds_w=thresholds.tolist(),
+        reference=_decisions(reference, sent, thresholds, link),
+        model=None,
+        definition=f"|E|² through a Gaussian low-pass (3 dB at {intensity.BANDWIDTH:g} symbol "
+        "rates), at the symbol centres. Thresholds halfway between the mean currents of the "
+        "levels in the training frames of the precise SSFM at this power, the same for both. "
+        "eye_opening: smallest current of the upper level minus largest of the lower one, over "
+        "the nominal level spacing 2 P / (M - 1), the same for both. The transmitter scales each "
+        "frame to the mean power P, so the spacing of a frame differs from the nominal one with "
+        "its share of each level, by about 1 % for 16,384 symbols. Negative: closed",
+    )
+    errors: Record = {**evaluate.waveform_errors(model, reference)}
+    spectrum = None
+    if all(map(math.isfinite, errors.values())):
+        spectrum = _spectrum_errors(model, reference, sps * channel.signal.symbol_rate_gbaud)
+        detection["model"] = _decisions(model, sent, thresholds, link)
+    else:
+        errors = dict(
+            dict.fromkeys(errors),
+            status="diverged",
+            first_diverged_span=link.n_spans,
+            reason="non-finite received field of the whole-link map",
+        )
+    limits = {
+        "distance": ("振幅nMSE", f"{name} 20–80 km"),
+        "power": ("波形nMSE", "0〜15 dBm 20–80 km"),
+        "dispersion": ("波形nMSE", "分散16–32 ps/(nm·km)"),
+        "spectrum": ("スペクトル電力nMSE", f"{name} 20–80 km"),
+    }
+    return dict(
+        study_id=1,
+        modulation=name,
+        distance_km=channel.link_length / 1000,
+        dispersion_ps_per_nm_km=channel.fiber.dispersion_ps_per_nm_km,
+        nmse_definition="sum((f(model) - f(precise SSFM))²)/sum(f(precise SSFM)²) of the received "
+        "field after the ideal gain, X polarization only (Y is empty), all samples and frames "
+        "pooled before division. nmse: complex field, amplitude_nmse: |E|, power_nmse: |E|²",
+        reported_values={
+            key: _reported(1, metric, condition=condition)[metric]
+            for key, (metric, condition) in limits.items()
+        },
+        comparison="Reference only. The paper is not available and the review defines none of its "
+        "nMSEs. It gives neither the power of the distance sweep nor that of the dispersion "
+        "sweep, and an optical low-pass filter that this network does not have.",
+        y_skipped=Y_SKIPPED,
+        **errors,
+        spectrum=spectrum,
+        direct_detection=detection,
+        complexity=count,
+        reference_complexity=runner.physics_count("precise", link),
+        speed_ratio_skipped="Hardware and SSFM step of the reported 20 % are unknown",
+        **_cost(factory, link, split, measure_time, errors),
+    )
+
+
 def _training_condition_change(rows: list[Record], anchor: Record) -> None:
     """Within one frozen model only. Eq. (S1) requires a different trained model."""
     for row in rows:
@@ -1349,6 +1479,15 @@ def evaluate_pino(*args: Any, **kwargs: Any) -> Record:
 
 def evaluate_ofdm(*args: Any, **kwargs: Any) -> Record:
     return _evaluate(_ofdm, *args, arrays=("tx_symbols",), **kwargs)
+
+
+def evaluate_imdd(
+    name: str, factory: Model, dataset_id: str, power_dbm: float, **kwargs: Any
+) -> Record:
+    arrays, root = ("x_rx", "tx_symbols"), kwargs.get("dataset_root")
+    training = runner.load_span_split(dataset_id, power_dbm, "train", root=root, arrays=arrays)
+    options = dict(arrays=arrays, training=training, **kwargs)
+    return _evaluate(_imdd, name, factory, dataset_id, power_dbm, **options)
 
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:

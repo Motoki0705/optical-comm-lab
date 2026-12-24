@@ -18,7 +18,7 @@ from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.forward.models import MODELS
-from optical_comm.forward.paper_studies import TRANSFORMER_PLANS
+from optical_comm.forward.paper_studies import IMDD_PLANS, TRANSFORMER_PLANS
 from optical_comm.forward.single_polarization import SECTION
 from optical_comm.forward.train import ModelSpec, load_training_config
 from optical_comm.simulation.channels import load_channel
@@ -26,24 +26,38 @@ from optical_comm.simulation.config import load_channel_config
 
 PAPER = Path(__file__).resolve().parents[2] / "configs" / "forward" / "paper"
 PLANS = sorted(PAPER.glob("*.yaml"))
-LINK = {"cgan", "cgan_1000km"}  # whole-link maps, whose teachers keep no span fields
+CGAN = {"cgan", "cgan_1000km"}
+LINK = {*CGAN, *IMDD_PLANS}  # whole-link maps, whose teachers keep no span fields
 UNPAIRED = {"pino"}  # trained on launch signals, without a training teacher
 SCALAR = {"fno", "ofdm_transformer", *LINK, *UNPAIRED}  # single-polarization studies
 # The one stored power of a test sweep.
-OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR, 0.0) | {"ofdm_transformer": 4.0}
+OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR - set(IMDD_PLANS), 0.0)
+OWN_TEST |= {"ofdm_transformer": 4.0}
 
 
 def test_paper_inventory() -> None:
     assert {"co_lstm", "kno", "fdd_bilstm"} <= {file.stem for file in PLANS}
     plans = [paper.read_plan(file)[0] for file in PLANS]
-    several = {2: LINK, 8: set(TRANSFORMER_PLANS), 15: {"seno", "seno_p10", "seno_d120"}}
+    several = {
+        1: set(IMDD_PLANS),
+        2: CGAN,
+        8: set(TRANSFORMER_PLANS),
+        15: {"seno", "seno_p10", "seno_d120"},
+    }
     other = [plan["study"] for plan in plans if plan["study"] not in several]
     assert len(set(other)) == len(other)
+    assert {plan["study"] for plan in plans} == set(paper.STUDIES) == set(range(1, 16))
     for study, names in several.items():
         assert {plan["model"]["name"] for plan in plans if plan["study"] == study} == names
-    # Only a plan with a base shares teachers, those of its base.
+    # Only a plan with a base shares its seeds, and in study 8 also the teachers.
     shared = {plan["model"]["name"]: plan["base"] for plan in plans if "base" in plan}
-    assert shared == dict.fromkeys(set(TRANSFORMER_PLANS) - {"fdd_transformer"}, "fdd_transformer")
+    assert shared == {
+        **dict.fromkeys(set(TRANSFORMER_PLANS) - {"fdd_transformer"}, "fdd_transformer"),
+        **dict.fromkeys(set(IMDD_PLANS) - {"direct_bilstm"}, "direct_bilstm"),
+    }
+    teachers = {name: paper.load_plan(name).dataset_id for name in shared}
+    assert len({teachers[name] for name in TRANSFORMER_PLANS if name in shared}) == 1
+    assert len({teachers[name] for name in IMDD_PLANS if name in shared}) == 5
     assert len({plan["dataset"]["root_seed"] for plan in plans}) == len(plans) - len(shared)
 
 
@@ -195,6 +209,22 @@ def test_counted_studies_need_power_of_two_frames(tmp_path: Path) -> None:
             assert paper.load_plan(path).dataset.splits["test"].symbols == 15360
 
 
+@pytest.mark.parametrize(("name", "study"), [("direct_bilstm", 1), ("co_lstm", 9), ("kno", 13)])
+def test_counted_studies_need_power_of_two_samples(name, study, tmp_path):
+    """Otherwise the count would fail in the evaluation, after the training."""
+    path = tmp_path / "plan.yaml"
+    values = paper.load_plan(name).source
+    signal = values["channel"]["overrides"].setdefault("signal", {})
+    for sps, accepted in ((10, False), (16, True)):
+        signal["sps_sim"] = sps
+        path.write_text(yaml.safe_dump(values))
+        if accepted:
+            assert paper.load_plan(path).channel.signal.sps_sim == sps
+        else:
+            with pytest.raises(ValueError, match=f"study {study} counts multiplications"):
+                paper.load_plan(path)
+
+
 @pytest.fixture
 def tiny_plan(tmp_path, monkeypatch):
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
@@ -296,9 +326,18 @@ def test_kno_paper_run(tiny_plan, tmp_path, monkeypatch, symbols):
         paper.main(argv)
 
 
+def test_only_unknown_studies_are_rejected(tmp_path):
+    path = tmp_path / "plan.yaml"
+    values = paper.load_plan("kno").source
+    for study in (0, 16):
+        path.write_text(yaml.safe_dump({**values, "study": study}))
+        with pytest.raises(ValueError, match="unsupported paper track, study or model"):
+            paper.load_plan(path)
+
+
 def test_unsupported_study_stops_after_reload(tiny_plan, tmp_path, monkeypatch):
     path, out = tiny_plan("kno")
-    plan = replace(paper.load_plan(path), study=1)
+    plan = replace(paper.load_plan(path), study=16)
     for power in plan.training.powers_dbm:
         (tmp_path / "datasets" / plan.dataset_id / power_dir(power) / "test.h5").unlink()
 
@@ -306,7 +345,7 @@ def test_unsupported_study_stops_after_reload(tiny_plan, tmp_path, monkeypatch):
         pytest.fail("unexpected common evaluation")
 
     monkeypatch.setattr(runner, "evaluate_method", forbidden)
-    with pytest.raises(NotImplementedError, match="研究1"):
+    with pytest.raises(NotImplementedError, match="研究16"):
         train.run_training(
             plan.model,
             plan.training,

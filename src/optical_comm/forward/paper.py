@@ -21,7 +21,7 @@ from optical_comm.data.storage import (
     repo_root,
 )
 from optical_comm.experiments.runner import gpu_lock
-from optical_comm.forward import data, runner, train
+from optical_comm.forward import complexity, data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
@@ -146,10 +146,13 @@ def load_plan(name: str | Path) -> PaperPlan:
         raise ValueError(
             f"paper plans need {kind} at all training powers in {sorted(needed)} and no other split"
         )
-    if STUDIES[study].count_link and any(
-        s.symbols & (s.symbols - 1) for s in dataset.splits.values()
+    if STUDIES[study].count_link and not all(
+        complexity.countable_fft(s.symbols * channel.signal.sps_sim)
+        for s in dataset.splits.values()
     ):
-        raise ValueError(f"study {study} counts multiplications and needs power-of-two frames")
+        raise ValueError(
+            f"study {study} counts multiplications and needs power-of-two frames, in samples too"
+        )
     plan = PaperPlan(study, channel, dataset, model, training, spans, values)
     STUDIES[study].check(plan)
     return plan

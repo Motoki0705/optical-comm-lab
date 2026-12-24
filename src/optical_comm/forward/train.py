@@ -471,8 +471,8 @@ def _adversarial_loss(
 def _direct_backward(model: DirectBiLSTM, x: Tensor, target: Tensor) -> Tensor:
     """Accumulate one full-batch mean before clipping and a single Adam step."""
     total = x.new_zeros(())
-    for start in range(0, len(x), 128):
-        batch = slice(start, start + 128)
+    for start in range(0, len(x), model.windows_per_pass):
+        batch = slice(start, start + model.windows_per_pass)
         loss = (
             nn.functional.mse_loss(model(x[batch]), target[batch], reduction="sum") / target.numel()
         )
@@ -989,7 +989,7 @@ def run_training(
                     dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
                 )
             elif MODELS[spec.model][0].kind == "link":
-                cgan = spec.model != "direct_bilstm"
+                cgan = issubclass(MODELS[spec.model][0], CGAN)
                 train, val = _link_examples(
                     dataset_id, cfg, channel, device, dataset_root, cgan=cgan
                 )

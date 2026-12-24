@@ -23,11 +23,20 @@ class DirectConfig(BiLSTMConfig):
 class DirectBiLSTM(BiLSTMSpan):
     name = "direct_bilstm"
     kind: ClassVar[Kind] = "link"
+    windows_per_pass: ClassVar[int] = 128  # gradients are accumulated over a longer batch
 
     def __init__(self, config: DirectConfig, sps: int) -> None:
         if config.fdd:
             raise ValueError("direct BiLSTM requires pure data coordinates")
         super().__init__(config, sps)
+
+
+class ScalarDirectBiLSTM(DirectBiLSTM):
+    """X only, for one short span. Its windows are short enough for one pass per batch."""
+
+    name = "direct_bilstm_sp"
+    polarizations: ClassVar[int] = 1
+    windows_per_pass: ClassVar[int] = 4096
 
 
 @dataclass(frozen=True)

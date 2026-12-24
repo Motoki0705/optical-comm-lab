@@ -1,0 +1,49 @@
+study: 1
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  # Scalar NLSE. fiber.gamma_per_w_km becomes 9/8 of this value (docs/forward/paper.md).
+  # Two intensity levels are OOK, four are PAM4 (src/optical_comm/forward/intensity.py).
+  single_polarization: {gamma_sp_per_w_km: 1.3, intensity_levels: 2}
+  overrides:
+    # The roll-off only sets the band of the memory estimate: the 20 GHz main lobe of 10 GBd NRZ.
+    signal: {symbol_rate_gbaud: 10.0, rolloff: 1.0, sps_sim: 8}
+    fiber: {n_spans: 1, span_length_km: 80.0, dispersion_ps_per_nm_km: 17.0}
+    amplifier: {ase: false}
+    ssfm: {max_step_km: 1.0}
+dataset:
+  name: fwd_paper_direct_bilstm
+  channel: paper_direct_bilstm
+  root_seed: 780001
+  test_root_seed: 780601
+  splits:
+    # The map covers the whole link, so no span fields are kept.
+    train: {frames: 4, symbols: 16384, powers_dbm: &powers [0.0, 5.0, 10.0, 15.0], store_spans: false}
+    val:   {frames: 1, symbols: 16384, powers_dbm: *powers, store_spans: false}
+    test:  {frames: 2, symbols: 16384, powers_dbm: *powers, store_spans: false}
+model:
+  name: direct_bilstm
+  model: direct_bilstm_sp
+  config: {fdd: false, layers: 3, hidden: 80}
+  # The dispersion of 80 km at D 32 spreads the 99.99 % band by 9.0 symbols.
+  windows: [11, 17]
+  changes_from_paper:
+    - "Wang 2020 (JLT 38, 4730). The paper is not available. Its abstract and the review R (Opt. Commun. 591, 132099) give: IM/DD with 10 Gb/s OOK and 20 Gb/s PAM4, so 10 GBd each, one channel and polarization, 20 to 80 km, 0 to 15 dBm set by an EDFA after the transmitter, D 16 to 32, gamma 1.3 (Table 8 of R), dispersion and self-phase modulation, one BiLSTM for the whole link without separated physics, one fully connected layer."
+    - "Three fibres per format: 80 km and 20 km at D 17, 80 km at D 32. The other distances and dispersions, and the 50 km example with 200 epochs, are left out."
+    - "No optical low-pass filter behind the network. The paper uses one of unknown shape against high-frequency noise. The evaluation records how much of the error lies outside the 99 % band."
+    - "One output symbol per window. Fig. 2 of R shows three consecutive steps in and three out, as an example."
+  assumptions:
+    - "Transmitter: equally spaced intensities down to zero, NRZ drive through a Gaussian low-pass of 0.75 symbol rates, chirp-free modulator. Gray-mapped random bits. 8 samples per symbol."
+    - "No noise at all: neither the EDFA behind the transmitter nor the ideal gain after the fibre adds ASE. A later paper says that noise was not modelled."
+    - "Loss 0.2 dB/km, no beta3, 1550 nm. Teacher steps of at most 0.05 degrees and 1 km."
+    - "Three layers and width 80 per direction, all time steps joined into the linear readout, as in the other BiLSTM models of this study."
+    - "Real and imaginary parts of the received field as target, one network and one scale for all four powers, mean squared error, common Adam, budget and selection by the validation NMSE of the field."
+    - "Batches of 1024 windows, a quarter of the common size, for the GPU budget. 40,000 updates are 156 epochs."
+    - "Frame counts, length and seeds above."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [1.0, 3.1622776601683795, 10.0, 31.622776601683793]
+    batch_positions: 1024
+training_spans: all
