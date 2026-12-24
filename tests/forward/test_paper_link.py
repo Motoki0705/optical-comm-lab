@@ -441,6 +441,12 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     checked = [paper.load_plan(name) for name in names]
     conditions = [_conditions(p, paper.STUDIES[p.study].step_rule) for p in checked]
     assert config_digest(conditions) == "e32d7056740f"
+    # Study 5 as added after that. Only its step check names channels.
+    added = paper.load_plan("ofdm_transformer")
+    plan = added.resolved()
+    assert config_digest([{k: plan[k] for k in keys}]) == "389d1962949e"
+    conditions = _conditions(added, paper.STUDIES[5].step_rule)
+    assert config_digest([conditions]) == "34869d9d9eec" and "channels" in conditions
 
     # The common Learned SSFM still learns from single spans, on synthetic pairs.
     spec = train.load_model_spec(NAME)

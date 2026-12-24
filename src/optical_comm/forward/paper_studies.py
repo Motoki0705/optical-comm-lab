@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from optical_comm.forward import evaluate, paper_metrics, runner
 from optical_comm.forward.physics import SpanFnFactory
+from optical_comm.forward.single_polarization import SinglePolarizationOfdmChannel
 from optical_comm.forward.surrogate import LinkMap, SpanMap, chain_count
 from optical_comm.forward.teacher_steps import StepRule, longest_step_km
 
@@ -30,6 +31,7 @@ class Study:
     link_teacher: bool = False  # the model maps the whole link and needs no span fields
     unpaired: bool = False  # trained on launch signals only, without a training teacher
     baseline: str | None = None  # model of the plans that the study's own model is compared with
+    ofdm: bool = False  # every other study is a single-carrier one
 
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model not in (self.model, self.baseline):
@@ -170,6 +172,40 @@ def _pino(plan: PaperPlan) -> None:
             "each side, 808 launch symbols per power and one network for each of the 4 spans"
         )
     _relaunched_test(plan, 0, 780304)
+
+
+def _ofdm(plan: PaperPlan) -> None:
+    ch, spec, fit = plan.channel, plan.model, plan.training
+    if not isinstance(ch, SinglePolarizationOfdmChannel):
+        raise ValueError("study 5 requires a single-polarization OFDM channel")
+    signal, training_spans = ch.ofdm, [1, 3, 5, 7, 9]
+    longest = 5 * max(paper_metrics.OFDM_SUBCARRIERS) // 4
+    if (
+        (ch.gamma_sp_per_w_km, ch.launch_osnr_db) != (1.3, None)
+        or (signal.modulation_order, signal.sample_rate_gsps, signal.oversampling_sim)
+        != (16, 30, 4)
+        or (signal.fft_size, signal.cyclic_prefix, signal.n_used) != (256, 64, 256)
+        or (signal.pilot_subcarriers, signal.training_symbols) != (1, 2)
+        or (ch.fiber.span_length_km, ch.fiber.n_spans) != (80, 10)
+        or (ch.amplifier.ase, ch.amplifier.noise_figure_db) != (False, 5)
+        or (tuple(spec.windows), spec.config.get("width"), spec.config.get("ffn"))
+        != ((11,), 256, 1024)
+        or (tuple(fit.powers_dbm), fit.batch_positions, plan.training_spans)
+        != ((4,), 1000, training_spans)
+        or ch.ssfm.max_step_km is None
+        or ch.ssfm.max_step_km > 1
+        or ch.ssfm.max_nonlinear_phase_deg > 0.05
+        or not math.isclose(fit.scale_powers_mw[0], 10**0.4)
+        or any(s.symbols % longest for s in plan.dataset.splits.values())
+    ):
+        raise ValueError(
+            "study 5 requires single-polarization (gamma_SP 1.3) 16QAM OFDM at 30 GS/s with 4 "
+            "samples, 256 used subcarriers with 1 pilot, 64 prefix samples and 2 training symbols, "
+            "ASE-free teachers over 10 x 80 km at 4 dBm with <=1 km and <=0.05 degree steps, NF 5 "
+            f"dB in the evaluation, training spans {training_spans}, window 11, width 256, FFN "
+            f"1024, batches of 1000 and frames of whole {longest}-sample OFDM symbols"
+        )
+    _relaunched_test(plan, 4, 780305)
 
 
 # Each name identifies the training power and length of one teacher fibre.
@@ -379,6 +415,24 @@ STUDIES = {
         ),
         test_sweep=lambda p: paper_metrics.PINO_DBM,
         unpaired=True,
+    ),
+    5: Study(
+        "ofdm_transformer_sp",
+        _ofdm,
+        paper_metrics.evaluate_ofdm,
+        "evm_and_dbp_snr",
+        count_link=False,
+        step_rule=StepRule(
+            fine_step_km=0.01,
+            max_nmse=0.0206**2 / 100,
+            basis="1/100 of the relative squared error behind the reported EVM of 2.06 % without "
+            "ASE, against the paper's fixed step of 0.01 km, over the 1600 km of the evaluation "
+            "with its smallest and its largest number of subcarriers",
+            n_symbols=20_480,
+            channels=[paper_metrics.ofdm_test(n, ase=False) for n in (256, 2048)],
+        ),
+        test_sweep=lambda p: (4.0,),
+        ofdm=True,
     ),
     6: Study(
         "fno_sp",

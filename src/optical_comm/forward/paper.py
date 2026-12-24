@@ -24,15 +24,16 @@ from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
-from optical_comm.forward.single_polarization import SECTION, SinglePolarizationChannel
+from optical_comm.forward.single_polarization import SCALAR, SECTION
 from optical_comm.forward.teacher_steps import compare_steps, record_holds
-from optical_comm.simulation.config import ChannelConfig, load_channel_config
+from optical_comm.simulation.channels import AnyChannelConfig, load_channel
+from optical_comm.simulation.ofdm.config import OfdmChannelConfig
 
 
 @dataclass(frozen=True)
 class PaperPlan:
     study: int
-    channel: ChannelConfig
+    channel: AnyChannelConfig
     dataset: data.ForwardDatasetConfig
     model: train.ModelSpec
     training: train.TrainingConfig
@@ -101,25 +102,34 @@ def load_plan(name: str | Path) -> PaperPlan:
     if dataset.channel != f"paper_{owner}" or dataset.name != f"fwd_{dataset.channel}":
         raise ValueError("expected paper_<name> channel and fwd_paper_<name> dataset")
     ch, fit = values["channel"], values["training"]
-    channel = load_channel_config(ch["base"]).with_overrides(ch["overrides"], dataset.channel)
+    channel = load_channel(ch["base"]).with_overrides(ch["overrides"], dataset.channel)
+    if isinstance(channel, OfdmChannelConfig) is not STUDIES[study].ofdm:
+        raise ValueError(f"study {study}: {ch['base']} has the wrong waveform")
     # The common channel description refers to its original rate, grid and length.
     channel = replace(channel, description="")
     training = replace(train.load_training_config(fit["base"]), **fit["overrides"])
     if SECTION in ch:
         if "gamma_per_w_km" in ch["overrides"].get("fiber", {}):
             raise ValueError(f"{SECTION} derives the fibre gamma. Do not override it as well")
-        channel = SinglePolarizationChannel.wrap(channel, ch[SECTION])
+        channel = SCALAR[type(channel)].wrap(channel, ch[SECTION])
         training = train.ScalarTrainingConfig(**vars(training))
     spans = values["training_spans"]
     train.check_training_spans(spans, channel.fiber.n_spans)
     powers = tuple(training.powers_dbm)
     # A study with its own test split checks that split itself.
-    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].test_sweep]
+    paired = [k for k in dataset.splits if k != "test" or not STUDIES[study].test_sweep]
     stored = not STUDIES[study].link_teacher
+
+    def complete(name: str) -> bool:
+        split = dataset.splits[name]
+        # Training files may leave out the spans that the training does not read.
+        kept = stored and name == "train" and split.store_spans == tuple(spans)
+        return (kept or split.store_spans is stored) and split.powers_dbm == powers
+
     needed = set(data.SPLITS) - ({"train"} if STUDIES[study].unpaired else set())
     if (
         set(dataset.splits) != needed
-        or any(s.store_spans is not stored or s.powers_dbm != powers for s in paired)
+        or not all(map(complete, paired))
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
         kind = "span teachers" if stored else "received fields without span teachers"

@@ -1,0 +1,73 @@
+study: 5
+track: paper
+channel:
+  base: ofdm_dp16qam_32gsps_20x80km
+  # Scalar NLSE. fiber.gamma_per_w_km becomes 9/8 of this value (docs/forward/paper.md).
+  single_polarization: {gamma_sp_per_w_km: 1.3}
+  overrides:
+    # One position of the model is one DAC sample at 30 GS/s. All 256 subcarriers are used.
+    # One pilot and one pair of training symbols are the least that the shared transmitter takes.
+    ofdm:
+      sample_rate_gsps: 30.0
+      fft_size: 256
+      cyclic_prefix: 64
+      guard_subcarriers_low: 0
+      guard_subcarriers_high: 0
+      pilot_subcarriers: 1
+      training_symbols: 2
+      estimate_half_width: 0
+      oversampling_sim: 4
+    # The teachers end at span 10. The evaluation uses 20 spans, 256 to 2048 subcarriers, and
+    # both no ASE and ASE of NF 5 dB.
+    fiber: {n_spans: 10}
+    amplifier: {ase: false, noise_figure_db: 5.0}
+    ssfm: {max_step_km: 1.0}
+dataset:
+  name: fwd_paper_ofdm_transformer
+  channel: paper_ofdm_transformer
+  root_seed: 780005
+  test_root_seed: 780305
+  splits:
+    # symbols counts DAC samples: 200 OFDM symbols of 256 + 64 in every frame.
+    # 12,000 OFDM symbols. Only the five spans of the training are kept.
+    train: {frames: 60, symbols: 64000, powers_dbm: &powers [4.0], store_spans: &spans [1, 3, 5, 7, 9]}
+    val:   {frames: 1, symbols: 64000, powers_dbm: *powers}
+    # No span fields. The file holds the symbols, the bits and the field x_rx after span 10.
+    # The evaluation reads symbols and bits only, and launches the seeds in its eight conditions.
+    test:  {frames: 2, symbols: 64000, powers_dbm: *powers, store_spans: false}
+model:
+  name: ofdm_transformer
+  model: ofdm_transformer_sp
+  config: {fdd: true, width: 256, ffn: 1024}
+  windows: [11]
+  changes_from_paper:
+    - "N. Zhang 2022 through docs/forward/ledger.md section 2, written from the accepted manuscript, which can no longer be downloaded. Confirmed there: single-polarization CO-OFDM 16QAM, 30 GBd, 4 samples per symbol, +4 dBm, 80 km spans, NF 5 dB, 256 subcarriers with 320 points per OFDM symbol, 12,000 OFDM symbols, ASE-free teachers after spans 2, 4, 6, 8 and 10, CD-compensated outputs, window 5+1+5 with 88 inputs and 8 outputs, one encoder layer without self-attention, positions and embedding, width 256, 8 heads, FFN 1024, ReLU, residuals and LayerNorm, relative squared error, Adam, 200 epochs on one of the five sets each, batch 1000, initial learning rate 1e-4 with decay."
+    - "Teacher steps of at most 0.05 degrees and 1 km. The paper's fixed step is 0.01 km. The step check compares both over 1600 km, with 256 and 2048 subcarriers, before the first teacher."
+    - "Two training symbols and one pilot of the shared transmitter in every frame instead of the paper's PN sequence of 128 points. In training 11,880 of the 12,000 OFDM symbols are payload, on 255 of 256 subcarriers."
+    - "Random windows with replacement instead of a pass over each set. 768,000 updates take as many windows as 200 epochs of 3,840,000 positions."
+    - "Common gradient-norm limit of 1. None is recorded for the paper."
+  assumptions:
+    - "One position is one DAC sample at 30 GS/s with 4 simulation samples: 11 x 4 x 2 = 88 inputs and 4 x 2 = 8 outputs."
+    - "Two 256 x 256 projections, the heads and their joint output. With the recorded layers they give 679,936 multiplications per position and 8.703e11 for the reported 8.701e11. One or three would miss it by 9.6 % or more. Their order, the post-norm residuals and the plain linear input layer are assumed."
+    - "12,000 OFDM symbols in each of the five sets, the same signal after five distances. One example is one window. This gives 3840 updates per epoch."
+    - "Cosine decay to zero without warm-up, so that the rate starts at 1e-4. The decay law is not recorded."
+    - "The loss divides the error energy of a batch by its target energy."
+    - "The unit power is the nominal launch power, the same constant with and without ASE."
+    - "All subcarriers used, no guard band. A cyclic prefix of a quarter of the subcarriers also for 512, 1024 and 2048. Only 256 with 320 points is recorded."
+    - "gamma 1.3, D 17, loss 0.2 dB/km, beta3 zero, 1550 nm. Not recorded for this paper."
+    - "The checkpoint with the lowest one-step NMSE over spans 1 to 10 of one validation frame, checked after every epoch. No early stop. No selection is recorded for the paper."
+    - "Frame counts, lengths and seeds above. The step, the receiver and the subcarrier count of the reported SNR after DBP are not recorded."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [2.51188643150958]
+    batch_positions: 1000
+    learning_rates: [1.0e-4]
+    candidate_updates: 1  # one candidate, nothing to select
+    max_updates: 768000  # 200 epochs of 3,840,000 positions
+    time_limit_s: 7200  # the estimate is 0.3 to 0.9 h
+    validation_interval: 3840  # one epoch
+    patience: 200  # no early stop
+    warmup_fraction: 0.0
+training_spans: *spans

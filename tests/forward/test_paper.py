@@ -13,23 +13,24 @@ import yaml
 
 from optical_comm.data.storage import load_config_mapping
 from optical_comm.dsp import chain as dsp
-from optical_comm.forward import evaluate, paper, physics, runner, train
+from optical_comm.forward import evaluate, paper, physics, runner, single_polarization, train
 from optical_comm.forward.complexity import linear_operator_mults
 from optical_comm.forward.data import ForwardDatasetConfig, power_dir
 from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.paper_studies import TRANSFORMER_PLANS
-from optical_comm.forward.single_polarization import SECTION, SinglePolarizationChannel
+from optical_comm.forward.single_polarization import SECTION
 from optical_comm.forward.train import ModelSpec, load_training_config
+from optical_comm.simulation.channels import load_channel
 from optical_comm.simulation.config import load_channel_config
 
 PAPER = Path(__file__).resolve().parents[2] / "configs" / "forward" / "paper"
 PLANS = sorted(PAPER.glob("*.yaml"))
 LINK = {"cgan", "cgan_1000km"}  # whole-link maps, whose teachers keep no span fields
 UNPAIRED = {"pino"}  # trained on launch signals, without a training teacher
-SCALAR = {"fno", *LINK, *UNPAIRED}  # single-polarization studies
+SCALAR = {"fno", "ofdm_transformer", *LINK, *UNPAIRED}  # single-polarization studies
 # The one stored power of a test sweep.
-OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR, 0.0)
+OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR, 0.0) | {"ofdm_transformer": 4.0}
 
 
 def test_paper_inventory() -> None:
@@ -65,12 +66,12 @@ def test_paper_plan(path: Path) -> None:
     scalar = path.stem in SCALAR
     assert set(training) == {"base", "overrides"}
     assert set(channel) == {"base", "overrides"} | ({SECTION} if scalar else set())
-    link = load_channel_config(channel["base"]).with_overrides(channel["overrides"], name)
+    link = load_channel(channel["base"]).with_overrides(channel["overrides"], name)
     cfg = replace(load_training_config(training["base"]), **training["overrides"])
     data = ForwardDatasetConfig.from_mapping(plan["dataset"])
     resolved = paper.load_plan(path.stem)
     if scalar:
-        link = SinglePolarizationChannel.wrap(link, channel[SECTION])
+        link = single_polarization.SCALAR[type(link)].wrap(link, channel[SECTION])
         cfg = train.ScalarTrainingConfig(**vars(cfg))
     assert resolved.channel == replace(link, description="")
     assert resolved.channel.config_hash() == link.config_hash()
