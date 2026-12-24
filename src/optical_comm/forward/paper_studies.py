@@ -28,9 +28,10 @@ class Study:
     own_test: bool = False  # the test split holds only seeds and symbols for a sweep
     link_teacher: bool = False  # the model maps the whole link and needs no span fields
     unpaired: bool = False  # trained on launch signals only, without a training teacher
+    baseline: str | None = None  # model of the plans that the study's own model is compared with
 
     def check(self, plan: PaperPlan) -> None:
-        if plan.model.model != self.model:
+        if plan.model.model not in (self.model, self.baseline):
             raise ValueError(f"study {plan.study} requires {self.model}")
         self.check_plan(plan)
 
@@ -222,8 +223,11 @@ def _wdm(
     rolloff: float,
     spans: int,
     powers: tuple[float, ...],
+    channels: int = 5,
+    sps: int = 20,
+    training_spans: str | list[int] = "all",
 ) -> None:
-    """Five carriers with ASE, and every span of each training frame."""
+    """Several carriers with ASE, below the first resonance of equal steps."""
     ch, signal = plan.channel, plan.channel.signal
     found = (
         signal.n_channels,
@@ -239,23 +243,23 @@ def _wdm(
         ch.amplifier.noise_figure_db,
     )
     lengths = {s.symbols for s in plan.dataset.splits.values()}
-    total_mw = [5 * 10 ** (p / 10) for p in powers]
+    total_mw = [channels * 10 ** (p / 10) for p in powers]
     max_step_km = min(0.1, longest_step_km(ch))
     if (
-        found != (5, 16, rate, spacing, rolloff, 20, 0, spans, 80, True, 5)
+        found != (channels, 16, rate, spacing, rolloff, sps, 0, spans, 80, True, 5)
         or ch.ssfm.max_step_km is None
         or ch.ssfm.max_step_km > max_step_km
         or ch.ssfm.max_nonlinear_phase_deg > 0.05
         or tuple(plan.training.powers_dbm) != powers
         or not all(map(math.isclose, plan.training.scale_powers_mw, total_mw))
-        or plan.training_spans != "all"
+        or plan.training_spans != training_spans
         or len(lengths) != 1
     ):
         raise ValueError(
-            f"study {plan.study} requires 5 x {rate} GBd DP-16QAM on a {spacing} GHz grid at "
-            f"20 sps, roll-off {rolloff}, {spans} x 80 km with ASE and NF 5 dB, "
-            f"<={max_step_km:.4f} km and <=0.05 degree steps, all spans at {powers} dBm per "
-            "channel, the total power as scale and one frame length"
+            f"study {plan.study} requires {channels} x {rate} GBd DP-16QAM on a {spacing} GHz grid "
+            f"at {sps} sps, roll-off {rolloff}, {spans} x 80 km with ASE and NF 5 dB, "
+            f"<={max_step_km:.4f} km and <=0.05 degree steps, training spans {training_spans} at "
+            f"{powers} dBm per channel, the total power as scale and one frame length"
         )
     (symbols,) = lengths
     if not float(symbols * spacing / rate).is_integer():
@@ -301,6 +305,42 @@ def _coded(plan: PaperPlan) -> None:
     if len(codes) != 3 or not all(map(math.isclose, codes, expected)):
         raise ValueError(f"study 14 requires the fixed codes {expected} of its channel")
     _seed_only_test(plan, 3.5, 780314)
+
+
+# Model and training spans of study 8's own plan and of its two baselines on the same teachers.
+TRANSFORMER_PLANS: dict[str, tuple[str, str | list[int]]] = {
+    "fdd_transformer": ("transformer", "all"),
+    "fdd_transformer_bilstm": ("bilstm", "all"),
+    "fdd_transformer_bilstm_span1": ("bilstm", [0]),
+}
+# Comparison paper: Table VI for five channels, and the nonlinear memory of these 21 channels.
+TRANSFORMER_WINDOWS = (45, 93)
+
+
+def _transformer(plan: PaperPlan) -> None:
+    model, spans = TRANSFORMER_PLANS.get(plan.model.name, (None, "all"))
+    if (
+        plan.model.model != model
+        or not plan.model.config.get("fdd")
+        or tuple(plan.model.windows) != TRANSFORMER_WINDOWS
+        or plan.dataset.channel != "paper_fdd_transformer"
+        or plan.dataset.check_spans != 1
+    ):
+        raise ValueError(
+            f"study 8 requires one of the plans {sorted(TRANSFORMER_PLANS)} with FDD, windows "
+            f"{TRANSFORMER_WINDOWS} and the teachers of fdd_transformer, checked over one span"
+        )
+    _wdm(
+        plan,
+        rate=30,
+        spacing=50,
+        rolloff=0.1,
+        spans=15,
+        powers=(2.5,),
+        channels=21,
+        sps=70,
+        training_spans=spans,
+    )
 
 
 STUDIES = {
@@ -354,6 +394,23 @@ STUDIES = {
             "reference is the 0.1 km of the other single-carrier studies",
         ),
         own_test=True,
+    ),
+    8: Study(
+        "transformer",
+        _transformer,
+        paper_metrics.evaluate_transformer,
+        "full_band_nmse_and_q",
+        count_link=False,
+        step_rule=StepRule(
+            power_dbm=2.5,
+            fine_step_km=0.0032,
+            max_nmse=0.0037 / 100,
+            basis="No NMSE is reported. Limit of study 10, which has the same 1200 km, span count "
+            "and nearly the same total power. The paper's step is unknown, so the reference is "
+            "half the teacher's cap",
+            n_symbols=1536,
+        ),
+        baseline="bilstm",
     ),
     9: Study(
         "co_lstm",

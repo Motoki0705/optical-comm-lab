@@ -1,4 +1,4 @@
-"""Studies 10 and 14: five-carrier plans on tiny CPU links only, no real teacher or checkpoint."""
+"""Studies 8, 10 and 14: WDM plans on tiny CPU links only, no real teacher or checkpoint."""
 
 import contextlib
 import json
@@ -6,6 +6,7 @@ import math
 import shutil
 from dataclasses import replace
 from functools import partial
+from itertools import count
 
 import numpy as np
 import pytest
@@ -14,8 +15,17 @@ import yaml
 
 from optical_comm.data.generation import frame_seed
 from optical_comm.evaluation.metrics import q_from_ber
-from optical_comm.forward import evaluate, link, paper, paper_metrics, physics, runner, train
-from optical_comm.forward.data import SpanSplit, power_dir
+from optical_comm.forward import (
+    evaluate,
+    link,
+    paper,
+    paper_metrics,
+    paper_studies,
+    physics,
+    runner,
+    train,
+)
+from optical_comm.forward.data import SpanSplit, power_dir, smooth_length
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
 from optical_comm.forward.models.base import SpanContext
@@ -30,6 +40,7 @@ from optical_comm.simulation import pipeline
 from optical_comm.simulation.transmitter.modulation import bits_to_symbols, symbols_to_bits
 
 SEQ, CODED = "seq2seq_fdd", "param_seq2seq"
+WIDE, WIDE_LSTM, WIDE_SPAN1 = tuple(paper_studies.TRANSFORMER_PLANS)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -298,9 +309,92 @@ def test_wrong_coded_plan_before_test(section, change, tmp_path, monkeypatch):
     rejected(CODED, 14, section, change, tmp_path, monkeypatch)
 
 
+# ------------------------------------------------------------------ study 8
+def test_transformer_plan_and_its_baselines_differ_in_the_network_only():
+    plans = [paper.load_plan(name) for name in (WIDE, WIDE_LSTM, WIDE_SPAN1)]
+    p, ch = plans[0], plans[0].channel
+    assert {q.dataset_id for q in plans} == {p.dataset_id}
+    assert all(q.channel == ch and q.training == p.training for q in plans)
+    assert [q.training_spans for q in plans] == ["all", "all", [0]]
+    assert [q.model.model for q in plans] == ["transformer", "bilstm", "bilstm"]
+    assert all(q.study == 8 and q.model.assumptions and q.model.changes_from_paper for q in plans)
+    assert p.training == replace(
+        train.load_training_config(),
+        powers_dbm=[2.5],
+        scale_powers_mw=p.training.scale_powers_mw,
+        batch_positions=512,
+    )
+    assert p.training.scale_powers_mw == [pytest.approx(21 * 10**0.25)]
+    assert ch.link_length == 1_200_000 and ch.amplifier.ase
+    assert [p.dataset.splits[s].frames for s in ("train", "val", "test")] == [2, 1, 2]
+    (symbols,) = {s.symbols for s in p.dataset.splits.values()}
+    assert symbols == 12288 and symbols * 50 / 30 == 20480
+
+    band = 20 * 50 + 1.1 * 30
+    # The smallest fast length that keeps third-order products from folding into the band.
+    assert next(s for s in count(1) if smooth_length(s) and s * 30 >= 2 * band) == 70
+    # Two edge carriers pass each other once at most within a frame.
+    walk_off = 2 * math.pi * abs(ch.beta2) * ch.link_length * band * 1e9 * 30e9
+    assert 5000 < walk_off < symbols
+    # Comparison paper eqs. (9)-(10): the longer window covers the nonlinear memory.
+    memory = abs(ch.beta2) / ch.alpha * 2 * math.pi * band * 1e9 * 30e9
+    assert 91 < memory < 93
+    # Q, K, V, output, two FFN layers and two norms, each with biases, per encoder layer.
+    encoder = 281 * 80 + 3 * (4 * 80 * 81 + 81 * 320 + 321 * 80 + 2 * 160)
+    for q in plans:
+        for length, config in zip((45, 93), q.resolved()["candidates"], strict=True):
+            model = build_model(q.model.model, config, 70)
+            assert model.context().length == length and model.features == 280
+            # One linear head on all time steps of the window.
+            if q.model.model == "transformer":
+                expected = encoder + (length * 80 + 1) * 280
+            else:
+                expected = lstm_params(280, 80, 3, 0) + (length * 160 + 1) * 280
+            assert model.n_params() == expected
+    rule = paper.STUDIES[8].step_rule
+    assert (rule.power_dbm, rule.max_nmse) == (2.5, paper.STUDIES[10].step_rule.max_nmse)
+    assert rule.fine_step_km == ch.ssfm.max_step_km / 2 and rule.n_symbols * 50 / 30 == 2560
+
+
+WRONG_WIDE = [
+    (WIDE, "fiber", {"n_spans": 10}),
+    (WIDE, "amplifier", {"ase": False}),
+    (WIDE, "ssfm", {"max_step_km": 0.0069}),  # the first spurious resonance is at 6.88 m
+    (WIDE, "signal", {"n_channels": 19}),
+    (WIDE, "signal", {"sps_sim": 84}),
+    (WIDE, "signal", {"channel_spacing_ghz": 40.0}),
+    (WIDE, "config", {"fdd": False}),
+    (WIDE, "model", {"windows": [45]}),
+    (WIDE, "model", {"model": "bilstm"}),
+    (WIDE, "training", {"scale_powers_mw": [1.78]}),
+    (WIDE, "training_spans", [0]),
+    (WIDE, "dataset", {"check_spans": None}),
+    (WIDE, "test", {"symbols": 6144}),
+    (WIDE_LSTM, "training_spans", [0]),
+    (WIDE_LSTM, "model", {"windows": [13]}),
+    (WIDE_SPAN1, "training_spans", "all"),
+    (WIDE_SPAN1, "signal", {"n_channels": 5}),
+]
+
+
+@pytest.mark.parametrize(("name", "section", "change"), WRONG_WIDE)
+def test_wrong_transformer_plan_before_test(name, section, change, tmp_path, monkeypatch):
+    rejected(name, 8, section, change, tmp_path, monkeypatch)
+
+
+def test_only_a_plan_with_a_base_uses_foreign_teachers(tmp_path):
+    values = paper.load_plan(WIDE_LSTM).source
+    raw, _ = paper.load_config_mapping(WIDE_LSTM, "forward/paper")
+    assert set(raw) == {"base", "model", "training_spans"} and raw["base"] == WIDE
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump({k: v for k, v in values.items() if k != "base"}))
+    with pytest.raises(ValueError, match="expected paper_<name> channel"):
+        paper.load_plan(path)
+
+
 # ------------------------------------------------------------------ teacher step check
 def test_longest_step_is_the_first_spurious_resonance():
-    for name, band, metres in ((SEQ, 747e9, 13.15), (CODED, 233e9, 135.2)):
+    for name, band, metres in ((SEQ, 747e9, 13.15), (CODED, 233e9, 135.2), (WIDE, 1033e9, 6.88)):
         channel = paper.load_plan(name).channel
         step = 1000 * longest_step_km(channel)
         assert step == pytest.approx(metres, abs=0.05)
@@ -392,7 +486,12 @@ def teachers(tmp_path_factory):
 
 # One step per span is far from converged, and these teachers only exercise the code.
 # Uncorrelated fields of equal power have NMSE 2.
-TINY_LIMITS = {SEQ: dict(max_nmse=2.1), CODED: dict(max_nmse=2.1, max_snr_db=12.0)}
+TINY_LIMITS = {
+    SEQ: dict(max_nmse=2.1),
+    CODED: dict(max_nmse=2.1, max_snr_db=12.0),
+    **dict.fromkeys((WIDE, WIDE_LSTM, WIDE_SPAN1), dict(max_nmse=2.1)),
+}
+TINY_TRANSFORMER = dict(width=4, ffn=4, heads=1, layers=1)
 
 
 @pytest.fixture
@@ -422,7 +521,8 @@ def tiny(tmp_path, teachers, monkeypatch):
         values = real.source
         for spec in values["dataset"]["splits"].values():
             spec.update(frames=1, symbols=symbols)
-        values["model"]["config"].update(hidden=4, layers=1)
+        size = TINY_TRANSFORMER if name == WIDE else dict(hidden=4, layers=1)
+        values["model"]["config"].update(size)
         values["training"]["overrides"].update(
             learning_rates=[0.001],
             batch_positions=batch,
@@ -889,3 +989,173 @@ def test_numbered_dbp_receivers(monkeypatch):
     for name in ("dbp-3", "dbpx", "ffe", "3"):
         with pytest.raises(ValueError, match="unknown receiver"):
             evaluate.recovered_symbols(linear, tx, test, name)
+
+
+# ------------------------------------------------------------------ study 8, tiny runs
+def tiny_wide(tiny, monkeypatch, name):
+    recover = evaluate.recovered_symbols
+    # DBP and the plan's own windows have their own tests.
+    monkeypatch.setattr(evaluate, "GUARD_SYMBOLS", 128)
+    monkeypatch.setattr(
+        evaluate, "recovered_symbols", lambda y, tx, test, name: recover(y, tx, test, "cdc")
+    )
+    windows = (3, 5)
+    monkeypatch.setattr(paper_studies, "TRANSFORMER_WINDOWS", windows)
+    load = paper.read_plan
+
+    def narrow(path):
+        values, source = load(path)
+        values["model"]["windows"] = list(windows)
+        return values, source
+
+    monkeypatch.setattr(paper, "read_plan", narrow)
+    return tiny(name, 1050, 210)
+
+
+def test_transformer_family_runs_on_one_dataset(tiny, teachers, monkeypatch):
+    spans, propagate = [], ForwardLink.reference_span
+
+    def counted(self, field, index):
+        spans.append(self.n_spans)
+        return propagate(self, field, index)
+
+    records = {}
+    for name, rows in ((WIDE, 15), (WIDE_LSTM, None), (WIDE_SPAN1, 1)):
+        p = tiny_wide(tiny, monkeypatch, name)
+        # The first plan generated the teachers. The others verify and reuse them.
+        with monkeypatch.context() as patch:
+            patch.setattr(paper.data, "_simulate_file", lambda *a: pytest.fail("generated again"))
+            patch.setattr(paper, "compare_steps", lambda *a: pytest.fail("checked again"))
+            assert paper.generate(p, "cpu") == p.dataset_id
+        if rows is None:  # the same evaluation as the last plan
+            continue
+        with monkeypatch.context() as patch:
+            patch.setattr(ForwardLink, "reference_span", counted)
+            summary, records[name] = run_once(p, name, monkeypatch)
+        assert summary["train_positions"] == rows * 1050
+        assert summary["evaluation_status"] == "full_band_nmse_and_q"
+        assert [c["config"]["half_window"] for c in summary["candidates"]] == [1, 2]
+    # The precise SSFM ran over one span for each timed scope, next to the Transformer only.
+    assert spans == [1, 1]
+    manifest = json.loads((teachers / p.dataset_id / "manifest.json").read_text())
+    assert manifest["step_check"]["n_symbols"] == 1536 and manifest["config"]["check_spans"] == 1
+    for file in manifest["files"].values():
+        assert file["simulate_frame_check"]["spans_checked"] == 1
+
+    r = records[WIDE]
+    assert r["study_id"] == 8 and r["ase"] and "status" not in r
+    assert {k: v["value"] for k, v in r["reported_values"].items()} == {
+        "NMSE改善率": 34,
+        "Q誤差の改善量": 1.44,
+    }
+    for rows in (r["chained"], r["one_step"]):
+        assert [row["span"] for row in rows] == list(range(1, 16))
+    # The first span has the same input in both.
+    assert r["one_step"][0]["nmse"] == pytest.approx(r["chained"][0]["nmse"])
+    assert r["full_band_nmse"] == dict(distance_km=1200, nmse=r["chained"][-1]["nmse"])
+    assert r["complexity"] is None and "73500" in r["complexity_skipped"]
+    assert set(r["receivers"]) == {"cdc", "dbp3", "dbp10"}
+    timings = r["timing"], r["reference_timing"]
+    assert [(t["n_spans"], t["repeats"], t["warmup"]) for t in timings] == [(1, 1, 0)] * 2
+
+    other = records[WIDE_SPAN1]
+    assert other["network"] == "bilstm" and "reference_timing" not in other
+    change = paper_metrics.transformer_improvement(r, other)
+    ours, theirs = (x["full_band_nmse"]["nmse"] for x in (r, other))
+    assert change["baseline"] == WIDE_SPAN1 and change["nmse_improvement"] == 1 - ours / theirs
+    assert "not confirmed" in change["comparison"]
+    with pytest.raises(ValueError, match="then one of FDD-BiLSTM"):
+        paper_metrics.transformer_improvement(other, r)
+
+
+def test_transformer_errors_and_improvement(tiny, monkeypatch):
+    p = tiny_wide(tiny, monkeypatch, WIDE)
+    propagate = ForwardLink.reference_span
+    ref = measure(p, "precise", physics.precise)
+    # The stored teachers are complex64, so the precise SSFM repeats them up to rounding.
+    assert all(row["nmse"] < 1e-14 for row in ref["chained"] + ref["one_step"])
+    for row in ref["receivers"].values():
+        assert abs(row["error_db"]["snr"]) < 1e-5 and row["error_db"]["q"] in (0, None)
+
+    def tone(level):
+        def neighbour(test):
+            # On the outermost carrier, 500 GHz away, after the last span only.
+            n = torch.arange(test.n_samples, dtype=torch.float64)
+            phase = 2 * math.pi * 500 / 30 * test.n_symbols * n / test.n_samples
+            wave = torch.polar(torch.ones_like(n), phase)
+
+            def span(x, k):
+                y = propagate(test, x, k)
+                return y if k < 14 else y + level * y.abs().square().mean().sqrt() * wave
+
+            return span
+
+        return neighbour
+
+    def broken(test):
+        return lambda x, k: propagate(test, x, k) * (math.nan if k == 7 else 1)
+
+    # The evaluation reads its reference from the stored teachers and never propagates it.
+    monkeypatch.setattr(ForwardLink, "reference_span", lambda *a: pytest.fail("precise SSFM"))
+    small, large, lost = (
+        measure(p, label, factory)
+        for label, factory in (("small", tone(0.1)), ("large", tone(0.2)), ("lost", broken))
+    )
+    for bad, nmse in ((small, 0.01), (large, 0.04)):
+        assert bad["full_band_nmse"]["nmse"] == pytest.approx(nmse, rel=1e-6)
+        assert bad["one_step"][-1]["nmse"] == pytest.approx(nmse, rel=1e-6)
+        assert all(row["nmse"] < 1e-14 for row in bad["chained"][:-1])
+    small, large, lost = (
+        dict(small, network="transformer"),
+        *(dict(r, network="bilstm") for r in (large, lost)),
+    )
+    change = paper_metrics.transformer_improvement(small, large)
+    assert change["nmse_improvement"] == pytest.approx(0.75) and change["distance_km"] == 1200
+
+    assert lost["status"] == "diverged" and lost["first_diverged_span"] == 8
+    assert lost["timing_skipped"]
+    change = paper_metrics.transformer_improvement(small, lost)
+    assert change["nmse_improvement"] is None
+    assert change["nmse_skipped"].startswith("baseline: non-finite model field")
+    for row in change["q_error_reduction"].values():
+        assert row["q"]["value_db"] is None and row["q"]["skipped"]["baseline"] == "diverged"
+
+    for key, other in {
+        "dataset_id": "fwd_other",
+        "n_spans": 14,
+        "test_symbols_sha256": "0" * 64,
+        "launch_sha256": "0" * 64,
+        "test_frames": small["test_frames"][::-1] + [None],
+    }.items():
+        with pytest.raises(ValueError, match=key):
+            paper_metrics.transformer_improvement(small, dict(large, **{key: other}))
+
+
+def test_transformer_q_error_reduction():
+    """|Q error| of the baseline minus that of the Transformer, or why there is none."""
+
+    def record(network, q, loaded, status="measured"):
+        row = dict(
+            error_db=dict(q=q, q_noise_loaded=loaded),
+            error_status=dict(q=status, q_noise_loaded="target_met"),
+        )
+        keys = ("study_id", "split", "dataset_id", "power_dbm", "n_spans", "test_frames")
+        same = dict.fromkeys((*keys, "test_symbols_sha256", "launch_sha256"))
+        return dict(
+            same,
+            network=network,
+            method=network,
+            full_band_nmse=dict(nmse=0.0 if network == "bilstm" else 0.01, distance_km=1200),
+            receivers={name: row for name in paper_metrics.CODED_RECEIVERS},
+        )
+
+    ours = record("transformer", -0.1, 0.05)
+    change = paper_metrics.transformer_improvement(ours, record("bilstm", 0.3, -0.02))
+    assert change["nmse_improvement"] is None and change["nmse_skipped"] == "baseline: zero NMSE"
+    for row in change["q_error_reduction"].values():
+        assert row["q"]["value_db"] == pytest.approx(0.2)
+        assert row["q_noise_loaded"]["value_db"] == pytest.approx(-0.03)
+    few = record("bilstm", 0.3, 0.0, status="too_few_errors")
+    row = paper_metrics.transformer_improvement(ours, few)["q_error_reduction"]["cdc"]
+    assert row["q"] == dict(value_db=None, skipped={"baseline": "too_few_errors"})
+    assert row["q_noise_loaded"]["value_db"] == pytest.approx(-0.05)

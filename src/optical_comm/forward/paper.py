@@ -69,15 +69,28 @@ class PaperPlan:
         }
 
 
-def load_plan(name: str | Path) -> PaperPlan:
+def read_plan(name: str | Path) -> tuple[dict[str, Any], Path]:
+    """A plan with ``base`` takes every section that it leaves out from that plan."""
     values, path = load_config_mapping(name, "forward/paper")
+    if "base" in values:
+        values = {**load_config_mapping(values["base"], "forward/paper")[0], **values}
+    return values, path
+
+
+def load_plan(name: str | Path) -> PaperPlan:
+    values, path = read_plan(name)
     study = values["study"]
     model = train.ModelSpec(**values["model"])
-    if values["track"] != "paper" or study not in STUDIES or STUDIES[study].model != model.model:
+    if (
+        values["track"] != "paper"
+        or study not in STUDIES
+        or model.model not in (STUDIES[study].model, STUDIES[study].baseline)
+    ):
         raise ValueError("unsupported paper track, study or model")
     runner.check_run_path("paper", model.name)
     dataset = data.ForwardDatasetConfig.from_mapping(values["dataset"], source=str(path))
-    if dataset.channel != f"paper_{model.name}" or dataset.name != f"fwd_{dataset.channel}":
+    owner = values.get("base", model.name)  # a baseline shares the teachers of its base plan
+    if dataset.channel != f"paper_{owner}" or dataset.name != f"fwd_{dataset.channel}":
         raise ValueError("expected paper_<name> channel and fwd_paper_<name> dataset")
     ch, fit = values["channel"], values["training"]
     channel = load_channel_config(ch["base"]).with_overrides(ch["overrides"], dataset.channel)

@@ -25,6 +25,7 @@ from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS, build_model
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.surrogate import chain_count, surrogate_factory
+from optical_comm.forward.teacher_steps import _conditions
 from optical_comm.forward.terminal_training import TerminalFrames
 from optical_comm.simulation import pipeline
 from optical_comm.simulation.config import load_channel_config
@@ -431,6 +432,15 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     # Studies 10 and 14 at 5d584ad, before single-polarization channels existed.
     plans = [paper.load_plan(name).resolved() for name in ("param_seq2seq", "seq2seq_fdd")]
     assert config_digest([{k: plan[k] for k in keys} for plan in plans]) == "b28822c4365e"
+    # Studies 2, 4 and 6, and what every stored step check must share with its plan, at ccd7011,
+    # before check frames could be shorter than the teachers.
+    names = ("cgan", "cgan_1000km", "fno", "pino")
+    plans = [paper.load_plan(name).resolved() for name in names]
+    assert config_digest([{k: plan[k] for k in keys} for plan in plans]) == "b12866d32110"
+    names = ("cgan", "cgan_1000km", "fno", "param_seq2seq", "pino", "seq2seq_fdd")
+    checked = [paper.load_plan(name) for name in names]
+    conditions = [_conditions(p, paper.STUDIES[p.study].step_rule) for p in checked]
+    assert config_digest(conditions) == "02a6b6cdaf73"
 
     # The common Learned SSFM still learns from single spans, on synthetic pairs.
     spec = train.load_model_spec(NAME)

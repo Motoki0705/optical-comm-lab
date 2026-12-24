@@ -1,0 +1,13 @@
+# Baseline of study 8: the same teachers, spans, window candidates, budget and scale.
+base: fdd_transformer
+model:
+  name: fdd_transformer_bilstm
+  model: bilstm
+  config: {fdd: true, layers: 3, hidden: 80}
+  windows: [45, 93]
+  changes_from_paper:
+    - "FDD-BiLSTM (Yang 2022, arXiv:2201.05502v3) on the link of study 8. Only the network differs from fdd_transformer. Yang 2022 trained on the first span only, with a window of 13."
+  assumptions:
+    - "Three layers and width 80 from the comparison paper, Table VI. Whether the reported 34 % and 1.44 dB refer to a baseline trained on all spans is unconfirmed."
+    - "All conditions of fdd_transformer."
+training_spans: all
