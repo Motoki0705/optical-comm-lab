@@ -35,6 +35,7 @@ class Study:
     unpaired: bool = False  # trained on launch signals only, without a training teacher
     baseline: str | None = None  # model of the plans that the study's own model is compared with
     ofdm: bool = False  # every other study is a single-carrier one
+    intensity: bool = False  # OOK or PAM4 with direct detection. Every other study is coherent
 
     @property
     def models(self) -> tuple[str, ...]:
@@ -43,6 +44,9 @@ class Study:
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model not in self.models:
             raise ValueError(f"study {plan.study} requires {self.model}")
+        if (intensity_levels(plan.channel) is not None) is not self.intensity:
+            wanted = "2 or 4" if self.intensity else "no"
+            raise ValueError(f"study {plan.study} requires {wanted} intensity_levels")
         self.check_plan(plan)
 
     def evaluate(
@@ -452,6 +456,7 @@ STUDIES = {
             "reference needs 0.01 km",
         ),
         link_teacher=True,
+        intensity=True,
     ),
     2: Study(
         "cgan_sp",

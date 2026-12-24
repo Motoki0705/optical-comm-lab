@@ -31,7 +31,7 @@ from optical_comm.forward import ofdm
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink, SpanFn, reference_steps
 from optical_comm.forward.physics import SpanFnFactory, linear_span
-from optical_comm.forward.single_polarization import Y_SKIPPED
+from optical_comm.forward.single_polarization import Y_SKIPPED, intensity_levels
 from optical_comm.forward.surrogate import LinkMap
 from optical_comm.simulation.config import ChannelConfig
 from optical_comm.simulation.ofdm.config import OfdmChannelConfig
@@ -236,7 +236,10 @@ def recovered_symbols(
 
     Single-polarization links give ``[1, N]``: the blind phase and amplitude estimates
     of the shared DSP are undefined for the empty Y, so only X reaches them. OFDM links give
-    their data symbols after DBP (``forward.ofdm.RECEIVER``)."""
+    their data symbols after DBP (``forward.ofdm.RECEIVER``). Intensity-modulated links have
+    no coherent receiver at all, only ``forward.intensity.detect``."""
+    if intensity_levels(link.channel):
+        raise ValueError("intensity-modulated links have no coherent receiver")
     rx_predsp = link.receive(received)
     scalar = link.polarizations == 1
     if receiver == "cdc":
@@ -468,11 +471,18 @@ def cdc_by_distance(
     return points
 
 
+def _qam_order(split: SpanSplit) -> int:
+    """Constellation size of the labels. Intensities are real, square QAM symbols are not."""
+    if not split.tx_symbols.imag.any():
+        raise ValueError("real labels, as of intensity modulation, have no QAM decisions")
+    return 2 ** split.tx_bits.shape[-1]
+
+
 def symbol_metrics(
     symbols: Sequence[np.ndarray], split: SpanSplit, guard: int = GUARD_SYMBOLS
 ) -> dict[str, Any]:
     """BER/Q/SNR over the evaluation positions of all frames, with per-frame values."""
-    order = 2 ** split.tx_bits.shape[-1]
+    order = _qam_order(split)
     window = eval_positions(split.n_symbols, guard)
     errors, bits, err_sq, sig_sq = [], [], 0.0, 0.0
     per_frame_snr = []
@@ -534,7 +544,7 @@ def loaded_noise_q_error(
         / np.sqrt(2)
         for r in reference
     ]
-    order = 2 ** split.tx_bits.shape[-1]
+    order = _qam_order(split)
 
     def ber(symbols: Sequence[np.ndarray], sigma: float) -> float:
         wrong = total = 0

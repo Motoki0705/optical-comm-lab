@@ -60,14 +60,15 @@ class SinglePolarization:
         if self.launch_osnr_db is not None and not math.isfinite(self.launch_osnr_db):
             raise ValueError("launch_osnr_db must be finite or null")
         if self.intensity_levels is not None and (
-            self.intensity_levels not in (2, 4)
+            type(self.intensity_levels) is not int  # 4.0 == 4 would pass the next test
+            or self.intensity_levels not in (2, 4)
             or self.launch_osnr_db is not None
             or self.base is not ChannelConfig
             or self.signal.precompensation_fraction != 0
         ):
             raise ValueError(
-                "intensity_levels must be 2 or 4, on a single carrier without precompensation "
-                "or launch noise"
+                "intensity_levels must be 2 or 4, an integer, on a single carrier without "
+                "precompensation or launch noise"
             )
 
     @classmethod

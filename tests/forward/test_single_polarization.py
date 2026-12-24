@@ -193,7 +193,8 @@ def test_intensity_channel_round_trip_and_unsupported_combinations():
         assert set(other.to_dict()["single_polarization"]) == {
             *("gamma_sp_per_w_km", "launch_osnr_db", "conversion")
         }
-    for wrong in ({"intensity_levels": 3}, {"intensity_levels": 2, "launch_osnr_db": 30.0}):
+    noisy = {"intensity_levels": 2, "launch_osnr_db": 30.0}
+    for wrong in (noisy, *({"intensity_levels": n} for n in (3, 2.0, 4.0, True, "4"))):
         with pytest.raises(ValueError, match="intensity_levels must be 2 or 4"):
             scalar_channel(**wrong)
     dual = load_channel("ofdm_dp16qam_32gsps_20x80km")
@@ -260,6 +261,24 @@ def test_intensity_link_solves_the_scalar_nlse(levels):
     for gamma in (0.0, 1.3 * 8 / 9):
         wrong = scalar_split_step(x0[0].numpy(), link.channel, gamma, [0.0])
         assert nmse(out[0].numpy(), wrong) > 1e-3
+
+
+@pytest.mark.parametrize("levels", [2, 4])
+def test_intensity_link_has_no_coherent_receiver_or_qam_decision(levels):
+    link = ForwardLink.build(intensity_channel(levels, km=20.0, step_km=20.0), 0.0, 4096, "cpu")
+    bits, symbols, x0 = link.launch(SEED)
+    for receiver in ("cdc", "dbp", "dbp3"):
+        with pytest.raises(ValueError, match="no coherent receiver"):
+            evaluate.recovered_symbols(x0.numpy(), symbols, link, receiver)
+    # Nor may its labels reach the decisions by themselves. Four levels have the bits of QPSK.
+    empty = np.empty(0, np.complex64)
+    split = data.SpanSplit(empty, empty, empty, symbols[None], bits[None], {"n_symbols": 4096})
+    for decide in (
+        lambda: evaluate.symbol_metrics([symbols], split),
+        lambda: evaluate.loaded_noise_q_error([symbols], [symbols], split),
+    ):
+        with pytest.raises(ValueError, match="no QAM decisions"):
+            decide()
 
 
 def test_intensity_teachers(tmp_path):
