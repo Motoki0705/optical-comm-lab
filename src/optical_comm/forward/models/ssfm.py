@@ -1,4 +1,4 @@
-"""Split-step maps in loss-compensated coordinates, shared across spans.
+"""Split-step maps in loss-compensated coordinates, shared across spans unless noted.
 
 With u(z) = exp(alpha*z/2) A(z) / s the linear step is dispersion alone.
 Each equal-phase step has the same nonlinear coefficient in u, regardless
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 import torch
 from torch import Tensor, nn
@@ -39,6 +39,12 @@ class LearnedSSFMConfig(FieldConfig):
     steps: int = 1
     taps: int = 17
     physics: dict[str, float] = field(default_factory=_common)
+
+
+@dataclass(frozen=True)
+class LinkSSFMConfig(LearnedSSFMConfig):
+    n_spans: int = 10
+    shared: bool = False  # one set of coefficients for every span instead of one per span
 
 
 @dataclass(frozen=True)
@@ -141,6 +147,35 @@ class LearnedSSFMSpan(FieldSpan):
             f"{k + 1} dual-pol linear steps (precomputed transfers), {k} Kerr steps "
             f"with {self.config.taps} real intensity taps each. One sin/cos pair per phase.",
         )
+
+
+class LinkSSFMSpan(FieldSpan):
+    """Learned SSFM rules of a fixed link, for training through every span at once."""
+
+    name = "learned_ssfm_link"
+    input_dtype = torch.complex128
+
+    def __init__(self, config: LinkSSFMConfig, sps: int) -> None:
+        super().__init__(config, sps)
+        if config.n_spans < 1:
+            raise ValueError("a link needs at least one span")
+        rules = 1 if config.shared else config.n_spans
+        self.rules = nn.ModuleList(LearnedSSFMSpan(config, sps) for _ in range(rules))
+
+    def span_rules(
+        self, n_symbols: int, n_spans: int
+    ) -> Callable[[int], Callable[[Tensor], Tensor]]:
+        if n_spans != self.config.n_spans:
+            raise ValueError(f"trained for {self.config.n_spans} spans, not {n_spans}")
+        maps = [rule.inference_map(n_symbols) for rule in self.rules]
+        return lambda index: maps[0 if self.config.shared else index]
+
+    def inference_map(self, n_symbols: int) -> Callable[[Tensor], Tensor]:
+        raise ValueError("the rule depends on the span, use span_rules")
+
+    def _frame_ops(self, n_symbols: int) -> WindowOps:
+        # The same work in every span. Parameters are those of the whole link.
+        return replace(self.rules[0].op_count(n_symbols), params=self.n_params())
 
 
 class SSFMFNOSpan(FNOSpan):

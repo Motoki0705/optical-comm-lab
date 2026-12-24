@@ -103,6 +103,25 @@ def _seno(plan: PaperPlan) -> None:
         )
 
 
+def _learned_link(plan: PaperPlan) -> None:
+    _single(plan, rate=32, spans=10, powers=(0,), ase=True)
+    config = plan.model.config
+    symbols = plan.dataset.splits["train"].symbols
+    if (
+        tuple(plan.model.steps) != (1,)
+        or config.get("n_spans") != plan.channel.fiber.n_spans
+        or config.get("shared") != [False, True]
+        or config.get("taps") != 17
+        or (config.get("block"), config.get("pad")) != (symbols, 0)
+        or plan.dataset.splits["val"].symbols != symbols
+        or plan.training.batch_positions % symbols
+    ):
+        raise ValueError(
+            "study 11 requires one step and 17 taps per span, per-span and shared candidates, "
+            "and whole training and validation frames of equal length without padding"
+        )
+
+
 STUDIES = {
     3: Study(
         "bilstm",
@@ -123,6 +142,12 @@ STUDIES = {
         partial(_single, rate=64, spans=30, powers=(0,), ase=True),
         paper_metrics.evaluate_hybrid,
         "coarse_and_corrected_cdc",
+    ),
+    11: Study(
+        "learned_ssfm_link",
+        _learned_link,
+        paper_metrics.evaluate_learned_link,
+        "learned_and_coarse_cdc",
     ),
     7: Study(
         "deeponet",

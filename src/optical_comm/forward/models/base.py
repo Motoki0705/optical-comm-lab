@@ -105,6 +105,13 @@ class SpanSurrogate(nn.Module):
         """Freeze any input-independent factors before propagation and timing."""
         return self
 
+    def span_rules(
+        self, n_symbols: int, n_spans: int
+    ) -> Callable[[int], Callable[[Tensor], Tensor]]:
+        """Look up the frozen map of a span. By default one rule serves every index."""
+        rule = self.inference_map(n_symbols)
+        return lambda index: rule
+
     def n_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
