@@ -16,7 +16,8 @@ dataset:
     # 15000 x 50/30 = 25000 bins, 50 blocks of 300 and 15 blocks of 1000.
     train: {frames: 2, symbols: 15000, powers_dbm: &powers [1.5, 3.54, 4.68, 5.19, 5.64, 6.05]}
     val:   {frames: 1, symbols: 15000, powers_dbm: *powers}
-    # Seeds and symbols only. The evaluation launches these frames at the 19 test powers.
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 3.5 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at the 19 test powers.
     test:  {frames: 4, symbols: 15000, powers_dbm: [3.5], store_spans: false}
 model:
   name: param_seq2seq

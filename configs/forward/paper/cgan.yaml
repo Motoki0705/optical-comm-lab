@@ -21,7 +21,8 @@ dataset:
     # The map covers the whole link, so no span fields are kept.
     train: {frames: 4, symbols: 65536, powers_dbm: &powers [-2.0, 0.0, 2.0, 4.0], store_spans: false}
     val:   {frames: 1, symbols: 65536, powers_dbm: *powers, store_spans: false}
-    # Seeds and symbols only. The evaluation launches these frames at the 8 test powers.
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 0 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at the 8 test powers.
     test:  {frames: 2, symbols: 65536, powers_dbm: [0.0], store_spans: false}
 model:
   name: cgan
@@ -49,7 +50,7 @@ model:
     - "The checkpoint with the lowest mean log10 of Eq. (7) on validation, checked every 1000 updates. No early stop. The paper names no selection."
     - "The generator's latent is drawn once per symbol from seed stream 3 in validation and test."
     - "RRC 0.1, no precompensation, ASE at the full simulation bandwidth, no receiver filter before Eq. (7)."
-    - "Frame counts, length and seeds above. Two test frames at every power, the same symbols and ASE."
+    - "Frame counts, length and seeds above. Two test frames at every power, the same symbols and reference ASE."
 training:
   base: common
   overrides:

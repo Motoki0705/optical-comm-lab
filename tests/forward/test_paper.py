@@ -81,7 +81,7 @@ def test_paper_plan(path: Path) -> None:
     assert set(data.splits) == {"val", "test"} | (set() if path.stem in UNPAIRED else {"train"})
     assert len({power_dir(p) for p in cfg.powers_dbm}) == len(cfg.powers_dbm)
     for role, split in data.splits.items():
-        # A test sweep stores only seeds and symbols, under one power key.
+        # A test sweep stores no span fields, and one power key for all its powers.
         own_test = role == "test" and path.stem in OWN_TEST
         expected = (OWN_TEST[path.stem],) if own_test else tuple(cfg.powers_dbm)
         assert split.powers_dbm == expected

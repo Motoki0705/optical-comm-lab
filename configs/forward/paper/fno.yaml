@@ -17,7 +17,8 @@ dataset:
   splits:
     train: {frames: 4, symbols: 16384, powers_dbm: &powers [-3.0, 0.0, 3.0]}
     val:   {frames: 1, symbols: 16384, powers_dbm: *powers}
-    # Seeds and symbols only. The evaluation launches these frames at the 11 test powers.
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 0 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at the 11 test powers.
     test:  {frames: 2, symbols: 16384, powers_dbm: [0.0], store_spans: false}
 model:
   name: fno

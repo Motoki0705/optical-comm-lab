@@ -66,7 +66,7 @@ from optical_comm.data.storage import (
     write_manifest,
 )
 from optical_comm.forward.link import ForwardLink
-from optical_comm.forward.single_polarization import channel_from_dict
+from optical_comm.forward.single_polarization import channel_from_dict, polarizations
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 from optical_comm.simulation.pipeline import simulate_frame
 
@@ -74,6 +74,12 @@ SCHEMA_VERSION = 1
 SPLITS = ("train", "val", "test")
 CONFIG_KIND = "forward/dataset"
 ARRAYS = ("x", "y", "x_rx", "tx_symbols", "tx_bits")
+# What supports the teacher of each number of polarizations, for the manifest.
+TEACHER_CHECK = {
+    1: "single polarization, so not compared with simulate_frame: "
+    "tests/forward/test_single_polarization.py checks it against an independent scalar split step",
+    2: "bit-identical to simulate_frame",
+}
 
 
 def smooth_length(n: int) -> bool:
@@ -459,8 +465,9 @@ def generate(
                 "channel_hash": channel.config_hash(),
                 "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); "
                 "split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000",
-                "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to "
-                "simulate_frame); y_k is the span output before its EDFA, without new ASE",
+                "teacher": "precise SSFM of forward.link.ForwardLink "
+                f"({TEACHER_CHECK[polarizations(channel)]}); "
+                "y_k is the span output before its EDFA, without new ASE",
                 "regenerate": regenerate
                 or "python -m optical_comm.forward.data --config " + _relative(cfg.source),
                 "files": {},

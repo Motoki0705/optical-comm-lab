@@ -352,7 +352,8 @@ def test_transformer_plan_and_its_baselines_differ_in_the_network_only():
                 expected = lstm_params(280, 80, 3, 0) + (length * 160 + 1) * 280
             assert model.n_params() == expected
     rule = paper.STUDIES[8].step_rule
-    assert (rule.power_dbm, rule.max_nmse) == (2.5, paper.STUDIES[10].step_rule.max_nmse)
+    assert all(q.step_check_powers == (2.5,) for q in plans)
+    assert rule.max_nmse == paper.STUDIES[10].step_rule.max_nmse
     assert rule.fine_step_km == ch.ssfm.max_step_km / 2 and rule.n_symbols * 50 / 30 == 2560
 
 
@@ -419,9 +420,11 @@ def short_plan(max_step_km, name=SEQ):
 
 def test_step_check_compares_the_same_launch_and_ase():
     plan = short_plan(8.0)
-    rule = StepRule(power_dbm=8.5, fine_step_km=2.0, max_nmse=1.0, basis="test")
+    rule = StepRule(fine_step_km=2.0, max_nmse=1.0, basis="test")
     record = compare_steps(plan, rule, "cpu")
-    assert (record["teacher_steps_per_span"], record["fine_steps_per_span"]) == (10, 40)
+    (point,) = record["points"]
+    assert point["power_dbm"] == 8.5
+    assert (point["teacher_steps_per_span"], point["fine_steps_per_span"]) == (10, 40)
     # Independent propagation of training frame 0 through the shared frame loop.
     seed = frame_seed(plan.dataset.root_seed, "train", 8.5, 0)
     outputs = []
@@ -435,8 +438,8 @@ def test_step_check_compares_the_same_launch_and_ase():
         float((a - b).abs().square().sum() / b.abs().square().sum())
         for a, b in zip(*outputs, strict=True)
     ]
-    assert record["nmse_by_span"] == pytest.approx(expected, rel=1e-9)
-    assert 0 < record["nmse_one_span"] < record["nmse_link"] and record["passed"]
+    assert point["nmse_by_span"] == pytest.approx(expected, rel=1e-9)
+    assert 0 < point["nmse_one_span"] < point["nmse_link"] and record["passed"]
     # A rule may name a shorter frame than the teachers'. The record says so.
     longer = replace(plan.dataset.splits["train"], symbols=16800)
     teachers = replace(plan, dataset=replace(plan.dataset, splits={"train": longer}))
@@ -444,7 +447,9 @@ def test_step_check_compares_the_same_launch_and_ase():
     assert not record_holds(teachers, rule, record)
     assert record_holds(teachers, short, record) and record["n_symbols"] == 1344
     again = compare_steps(teachers, short, "cpu")
-    assert again | {"runtime_s": 0} == record | {"runtime_s": 0}
+    assert again["points"][0] | {"runtime_s": 0} == point | {"runtime_s": 0}
+    timed = dict(runtime_s=0, points=[])
+    assert again | timed == record | timed
     with pytest.raises(ValueError, match="twice the teacher.*Lower fine_step_km .*distance cap"):
         compare_steps(plan, replace(rule, fine_step_km=7.0), "cpu")
 
@@ -452,27 +457,33 @@ def test_step_check_compares_the_same_launch_and_ase():
 def test_step_check_also_limits_the_receiver_snr(monkeypatch):
     monkeypatch.setattr(evaluate, "GUARD_SYMBOLS", 128)
     plan, real = short_plan(8.0, CODED), paper.STUDIES[14].step_rule
-    assert (real.power_dbm, real.fine_step_km, real.max_snr_db) == (7.0, 0.01, 0.004)
-    assert real.power_dbm == max(paper_metrics.CODED_TEST_DBM)
+    assert (real.fine_step_km, real.max_snr_db) == (0.01, 0.004)
     rule = replace(real, fine_step_km=2.0, max_nmse=1.0, max_snr_db=100.0)
     record = compare_steps(plan, rule, "cpu")
-    assert record["passed"] and set(record["delta_snr_db"]) == {"cdc", "dbp3", "dbp10"}
-    limit = max(map(abs, record["delta_snr_db"].values()))
-    assert limit > 0
-    assert not compare_steps(plan, replace(rule, max_snr_db=0.9 * limit), "cpu")["passed"]
+    assert record["passed"] and record["powers_dbm"] == [-2.0, 7.0]
+    errors = []
+    for point in record["points"]:
+        assert set(point["delta_snr_db"]) == {"cdc", "dbp3", "dbp10"}
+        errors.append(max(map(abs, point["delta_snr_db"].values())))
+    low, high = sorted(errors)
+    assert 0 < low < high
+    # One failing power fails the check, and the other one keeps its own result.
+    record = compare_steps(plan, replace(rule, max_snr_db=(low + high) / 2), "cpu")
+    assert not record["passed"]
+    assert sorted(point["passed"] for point in record["points"]) == [False, True]
 
 
 def test_step_check_command_fails_loudly(monkeypatch, capsys):
     rule = paper.STUDIES[10].step_rule
     # The paper's fixed step at 1/100 of its reported NMSE.
-    assert (rule.power_dbm, rule.fine_step_km, rule.max_nmse) == (8.5, 0.005, 0.0037 / 100)
+    assert (rule.fine_step_km, rule.max_nmse) == (0.005, 0.0037 / 100)
     loose, plan = replace(rule, fine_step_km=4.0, max_nmse=1e-12), short_plan(8.0)
     monkeypatch.setitem(paper.STUDIES, 10, replace(paper.STUDIES[10], step_rule=loose))
     monkeypatch.setattr(paper, "load_plan", lambda name: plan)
-    with pytest.raises(RuntimeError, match="study 10: the teacher step error"):
+    with pytest.raises(RuntimeError, match=r"study 10: the teacher step error .* at \[8.5\] dBm"):
         paper.main(["--plan", SEQ, "check-steps", "--device", "cpu"])
     record = json.loads(capsys.readouterr().out)
-    assert not record["passed"] and record["nmse_link"] > record["max_nmse"]
+    assert not record["passed"] and record["points"][0]["nmse_link"] > record["max_nmse"]
     monkeypatch.undo()
     with pytest.raises(ValueError, match="study 13 has no teacher step check"):
         paper.main(["--plan", "kno", "check-steps", "--device", "cpu"])
@@ -610,7 +621,7 @@ def test_failed_step_check_leaves_no_dataset(tiny, tmp_path, monkeypatch, capsys
     with pytest.raises(RuntimeError, match="study 10: the teacher step error"):
         paper.main(["--plan", p.dataset.source, "generate", "--device", "cpu"])
     record = json.loads(capsys.readouterr().out)
-    assert not record["passed"] and record["nmse_link"] > record["max_nmse"]
+    assert not record["passed"] and record["points"][0]["nmse_link"] > record["max_nmse"]
     assert not fresh.exists()
 
 
@@ -652,7 +663,7 @@ def test_generation_runs_the_step_check_first_and_reuses_it(tiny, tmp_path, monk
     assert record["channel_hash"] == p.channel.config_hash() and record["n_symbols"] == 4200
     # Training frame 0 at 8.5 dBm, never a test seed.
     assert record["launch_seed"] == {"entropy": "780010", "spawn_key": [0, 1008500, 0]}
-    assert (record["power_dbm"], record["fine_step_km"], record["max_nmse"]) == (8.5, 0.005, 2.1)
+    assert (record["powers_dbm"], record["fine_step_km"], record["max_nmse"]) == ([8.5], 0.005, 2.1)
 
     # The stored record answers for the same plan, also when a file is missing.
     before = path.read_bytes()
@@ -663,6 +674,10 @@ def test_generation_runs_the_step_check_first_and_reuses_it(tiny, tmp_path, monk
     assert events[4:] == ["val"]
 
 
+def measured(nmse, power=8.5):
+    return {"points": [{"power_dbm": power, "nmse_by_span": nmse, "delta_snr_db": {}}]}
+
+
 ALTERED_CHECKS = {
     "missing": None,
     "failed": {"passed": False},
@@ -670,14 +685,17 @@ ALTERED_CHECKS = {
     "channel": {"channel_hash": "0" * 64},
     "length": {"n_symbols": 16800},
     "seed": {"launch_seed": {"entropy": "780010", "spawn_key": [0, 1008500, 1]}},
-    "power": {"power_dbm": 5.0},
+    "power": {"powers_dbm": [5.0]},
+    "more_powers": {"powers_dbm": [-2.0, 8.5]},
     "reference": {"fine_step_km": 0.01},
     "limit": {"max_nmse": 3.0},
     "snr_limit": {"max_snr_db": 1.0},
     "receivers": {"receivers": ["cdc"]},
-    "measured": {"nmse_by_span": [0.1] * 14 + [2.2]},
-    "spans": {"nmse_by_span": [0.1] * 14},
-    "no_measurement": {"nmse_by_span": []},
+    "measured": measured([0.1] * 14 + [2.2]),
+    "measured_power": measured([0.1] * 15, power=5.0),
+    "spans": measured([0.1] * 14),
+    "no_measurement": measured([]),
+    "no_points": {"points": []},
 }
 
 

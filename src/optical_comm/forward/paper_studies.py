@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -25,7 +25,8 @@ class Study:
     status: str | None
     count_link: bool = True
     step_rule: StepRule | None = None  # required before generating a wide-band teacher
-    own_test: bool = False  # the test split holds only seeds and symbols for a sweep
+    # Launch powers of a test split without span fields, relaunched from its seeds at each one.
+    test_sweep: Callable[[PaperPlan], Sequence[float]] | None = None
     link_teacher: bool = False  # the model maps the whole link and needs no span fields
     unpaired: bool = False  # trained on launch signals only, without a training teacher
     baseline: str | None = None  # model of the plans that the study's own model is compared with
@@ -99,7 +100,7 @@ def _single(
         raise ValueError("no CDC symbols remain after guard removal")
 
 
-def _seed_only_test(plan: PaperPlan, power: float, root_seed: int) -> None:
+def _relaunched_test(plan: PaperPlan, power: float, root_seed: int) -> None:
     test = plan.dataset.splits["test"]
     if (
         test.powers_dbm != (power,)
@@ -108,8 +109,8 @@ def _seed_only_test(plan: PaperPlan, power: float, root_seed: int) -> None:
         or plan.dataset.root_seed == plan.dataset.test_root_seed
     ):
         raise ValueError(
-            f"study {plan.study} requires a test split of seeds and symbols only, stored at "
-            f"{power} dBm with its own root seed. The evaluation launches it at every test power"
+            f"study {plan.study} requires a test split without span fields, stored at {power} dBm "
+            "with its own root seed. The evaluation launches it at every test power"
         )
 
 
@@ -124,7 +125,7 @@ def _scalar(plan: PaperPlan, **conditions: Any) -> None:
 
 def _fno(plan: PaperPlan) -> None:
     _scalar(plan, rate=28, spans=15, powers=paper_metrics.FNO_TRAINING_DBM, gamma_sp=1.3)
-    _seed_only_test(plan, 0, 780306)
+    _relaunched_test(plan, 0, 780306)
 
 
 def _cgan(plan: PaperPlan) -> None:
@@ -151,7 +152,7 @@ def _cgan(plan: PaperPlan) -> None:
             "study 2 requires D 16.75 with slope 0.075, five symbols per span on each side, "
             "latent 10 and the layer widths of Fig. 6"
         )
-    _seed_only_test(plan, 0, 780302)
+    _relaunched_test(plan, 0, 780302)
 
 
 def _pino(plan: PaperPlan) -> None:
@@ -168,7 +169,7 @@ def _pino(plan: PaperPlan) -> None:
             "study 4 requires a launch OSNR of 30 dB, NF 5 dB, no beta3, 4 overlapping symbols on "
             "each side, 808 launch symbols per power and one network for each of the 4 spans"
         )
-    _seed_only_test(plan, 0, 780304)
+    _relaunched_test(plan, 0, 780304)
 
 
 # Each name identifies the training power and length of one teacher fibre.
@@ -304,7 +305,7 @@ def _coded(plan: PaperPlan) -> None:
     expected = paper_metrics.fixed_link_codes(plan.channel)
     if len(codes) != 3 or not all(map(math.isclose, codes, expected)):
         raise ValueError(f"study 14 requires the fixed codes {expected} of its channel")
-    _seed_only_test(plan, 3.5, 780314)
+    _relaunched_test(plan, 3.5, 780314)
 
 
 # Model and training spans of study 8's own plan and of its two baselines on the same teachers.
@@ -350,13 +351,12 @@ STUDIES = {
         paper_metrics.evaluate_cgan,
         "power_nmse_and_snr",
         step_rule=StepRule(
-            power_dbm=4.5,
             fine_step_km=0.01,
             max_nmse=0.0009 / 100,
             basis="1/100 of the smallest reported normalized MSE 0.0009, against the paper's "
             "fixed step of 0.01 km",
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.CGAN_LINKS[p.model.name].tested,
         link_teacher=True,
     ),
     3: Study(
@@ -372,13 +372,12 @@ STUDIES = {
         paper_metrics.evaluate_pino,
         "symbol_mse_and_snr",
         step_rule=StepRule(
-            power_dbm=3.0,
             fine_step_km=0.1,
             max_nmse=5e-4 / 100,
             basis="1/100 of the reported symbol error 5e-4. The paper's step is unknown, so the "
             "reference is the 0.1 km of the other single-carrier studies",
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.PINO_DBM,
         unpaired=True,
     ),
     6: Study(
@@ -387,13 +386,12 @@ STUDIES = {
         paper_metrics.evaluate_fno,
         "power_sweep_nmse_and_snr",
         step_rule=StepRule(
-            power_dbm=5.0,
             fine_step_km=0.1,
             max_nmse=0.002 / 100,
             basis="1/100 of the reported MSE 0.002. The paper's step is unknown, so the "
             "reference is the 0.1 km of the other single-carrier studies",
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.FNO_TEST_DBM,
     ),
     8: Study(
         "transformer",
@@ -402,7 +400,6 @@ STUDIES = {
         "full_band_nmse_and_q",
         count_link=False,
         step_rule=StepRule(
-            power_dbm=2.5,
             fine_step_km=0.0032,
             max_nmse=0.0037 / 100,
             basis="No NMSE is reported. Limit of study 10, which has the same 1200 km, span count "
@@ -425,7 +422,6 @@ STUDIES = {
         "full_band_nmse_and_cdc",
         count_link=False,
         step_rule=StepRule(
-            power_dbm=8.5,
             fine_step_km=0.005,
             max_nmse=0.0037 / 100,
             basis="1/100 of the reported NMSE 0.0037 at 1200 km",
@@ -457,14 +453,13 @@ STUDIES = {
         "power_sweep_q",
         count_link=False,
         step_rule=StepRule(
-            power_dbm=7.0,
             fine_step_km=0.01,
             max_nmse=0.0037 / 100,
             basis="0.004 dB = 1/10 of the smallest reported mean Q error. NMSE limit of study 10",
             max_snr_db=0.004,
             receivers=tuple(paper_metrics.CODED_RECEIVERS),
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.CODED_TEST_DBM,
     ),
     15: Study("seno_samples", _seno, paper_metrics.evaluate_seno, "seno_nmse", count_link=False),
 }

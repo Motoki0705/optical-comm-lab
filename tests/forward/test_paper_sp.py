@@ -10,6 +10,7 @@ import pytest
 import torch
 import yaml
 
+from optical_comm.data.storage import default_dataset_root, repo_root
 from optical_comm.forward import evaluate, link, paper, paper_metrics, physics, runner, train
 from optical_comm.forward.data import load_span_split, power_dir
 from optical_comm.forward.link import ForwardLink
@@ -17,9 +18,11 @@ from optical_comm.forward.models import build_model
 from optical_comm.forward.models.operators import _modes
 from optical_comm.forward.models.pino import manakov_residual
 from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.paper_studies import TRANSFORMER_PLANS
 from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.single_polarization import Y_SKIPPED, SinglePolarizationChannel
 from optical_comm.forward.surrogate import LinkMap
+from optical_comm.forward.teacher_steps import record_holds
 
 FNO = "fno"
 CGAN = {"cgan": 4, "cgan_1000km": 20}  # spans
@@ -147,6 +150,10 @@ def run_once(plan, name, monkeypatch):
         (out / power_dir(0) / "metrics.json").read_text(), parse_constant=pytest.fail
     )
     assert record["provenance"]["validation"] == summary["reload_check"]["validation"]
+    # The step check of the teachers covers every power that the evaluation propagates.
+    manifest = json.loads((default_dataset_root() / plan.dataset_id / "manifest.json").read_text())
+    used = {p["power_dbm"] for p in record["points"]} | set(plan.training.powers_dbm)
+    assert manifest["step_check"]["powers_dbm"] == sorted({min(used), max(used)})
     assert record["y_skipped"] == Y_SKIPPED and "both polarizations" not in json.dumps(record)
     return summary, record
 
@@ -235,30 +242,79 @@ def test_scalar_plan_keeps_its_own_gamma(tmp_path):
         paper.load_plan(path)
 
 
-def test_scalar_step_rules_are_negligible():
-    """1/100 of each reported error, at the largest test power, against the declared grid."""
+# ------------------------------------------------------------------ teacher step check
+CHECKED = {
+    "cgan_1000km": (0.0,),
+    "cgan": (-2.0, 4.5),
+    FNO: (-5.0, 5.0),
+    PINO: (-3.0, 3.0),
+    "param_seq2seq": (-2.0, 7.0),
+    "seq2seq_fdd": (8.5,),
+    **dict.fromkeys(TRANSFORMER_PLANS, (2.5,)),
+}
+
+
+def test_step_check_powers_follow_the_plan():
+    """The ends of all powers in teachers and evaluation, with the limits of each study."""
+    plans = {name: paper.load_plan(name) for name in CHECKED}
+    assert {name: p.step_check_powers for name, p in plans.items()} == CHECKED
+    files = sorted((repo_root() / "configs/forward/paper").glob("*.yaml"))
+    ruled = {q.stem for q in files if paper.STUDIES[paper.load_plan(q).study].step_rule}
+    assert ruled == set(CHECKED)
     rules = {study: paper.STUDIES[study].step_rule for study in (2, 4, 6)}
-    powers = {
-        2: max(p for row in paper_metrics.CGAN_LINKS.values() for p in row.tested),
-        4: max(paper_metrics.PINO_DBM),
-        6: max(paper_metrics.FNO_TEST_DBM),
-    }
-    assert {study: rule.power_dbm for study, rule in rules.items()} == powers
     limits = {2: 0.0009 / 100, 4: 5e-4 / 100, 6: 0.002 / 100}
     assert {study: rule.max_nmse for study, rule in rules.items()} == limits
     assert rules[2].fine_step_km == 0.01  # the paper's own step
-    rule, plan = rules[6], paper.load_plan(FNO)
+
+
+def short_link(name, spans, **ssfm):
+    """The plan's own step rule on fewer spans and symbols."""
+    plan = paper.load_plan(name)
     splits = {k: replace(s, symbols=1024) for k, s in plan.dataset.splits.items()}
-    short = replace(
-        plan,
-        channel=plan.channel.with_overrides({"fiber": {"n_spans": 2}}),
-        dataset=replace(plan.dataset, splits=splits),
-    )
-    record = paper.compare_steps(short, rule, "cpu")
-    assert record["passed"] and record["fine_steps_per_span"] == 800
-    assert record["teacher_steps_per_span"] < 150 and record["nmse_link"] < 1e-8
+    channel = plan.channel.with_overrides({"fiber": {"n_spans": spans}, "ssfm": ssfm})
+    return replace(plan, channel=channel, dataset=replace(plan.dataset, splits=splits))
 
 
+@pytest.mark.parametrize(("name", "spans", "fine"), [("cgan_1000km", 1, 5000), (FNO, 2, 800)])
+def test_step_check_uses_the_grid_of_each_power(name, spans, fine):
+    plan = short_link(name, spans)
+    rule = paper.STUDIES[plan.study].step_rule
+    record = json.loads(json.dumps(paper.compare_steps(plan, rule, "cpu")))
+    points = record["points"]
+    assert record["passed"] and record_holds(plan, rule, record)
+    assert [p["power_dbm"] for p in points] == record["powers_dbm"] == list(CHECKED[name])
+    for point in points:
+        teacher = link.reference_steps(plan.channel, point["power_dbm"])
+        assert point["teacher_steps_per_span"] == len(teacher) < 150
+        assert point["fine_steps_per_span"] == fine and point["nmse_link"] < 1e-8
+
+
+def test_failure_at_the_low_end_alone_stops_the_generation(tmp_path, monkeypatch, capsys):
+    """At 0.05 degrees the steps grow as the power falls. Only the cap keeps them short."""
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "fresh"))
+    monkeypatch.setattr(paper.data, "generate", lambda *a, **k: pytest.fail("teacher generation"))
+    plan = short_link(FNO, 2, max_step_km=20.0)
+    study = paper.STUDIES[6]
+    rule = replace(study.step_rule, max_nmse=5e-8)
+    monkeypatch.setitem(paper.STUDIES, 6, replace(study, step_rule=rule))
+    with pytest.raises(RuntimeError, match=r"study 6: the teacher step error .* at \[-5.0\] dBm"):
+        paper.generate(plan, "cpu")
+    assert not (tmp_path / "fresh").exists()
+    record = json.loads(capsys.readouterr().out)
+    low, high = record["points"]
+    assert not record["passed"] and not low["passed"] and high["passed"]
+    assert low["nmse_link"] > 3 * rule.max_nmse and high["nmse_link"] < rule.max_nmse / 3
+
+    # A record of the high end alone, or with a bad low end, does not answer for the plan.
+    good = dict(low, nmse_by_span=high["nmse_by_span"])
+    passed = record | {"passed": True}
+    assert record_holds(plan, rule, passed | {"points": [good, high]})
+    for points in ([low, high], [high], [good], [high, good], [good, dict(high, power_dbm=3.0)]):
+        assert not record_holds(plan, rule, passed | {"points": points})
+    assert not record_holds(plan, rule, passed | {"powers_dbm": [5.0], "points": [high]})
+
+
+# ------------------------------------------------------------------ study 6, tiny runs
 def tiny_fno(tiny, monkeypatch, powers=(-5.0, 0.0, 1.0)):
     monkeypatch.setattr(paper_metrics, "FNO_TEST_DBM", powers)
     config = dict(width=4, layers=1, block=64, pad=8)
@@ -271,6 +327,7 @@ def test_fno_run_reload_and_evaluate_once(tiny, monkeypatch):
     assert summary["evaluation_status"] == "power_sweep_nmse_and_snr"
     assert summary["scale"] == p.training.scale and summary["best"]["model"] == "fno_sp"
     assert r["study_id"] == 6 and r["ase"] and "status" not in r
+    assert r["reference"].endswith("at each power, same ASE.")
     assert r["reported_values"]["MSE"]["value"] == 0.002
     assert r["reported_values"]["実効SNR差"]["value"] == 1
     assert r["complexity"]["n_spans"] == 15 and r["complexity"]["total"] > 0
@@ -444,7 +501,19 @@ def tiny_cgan(tiny, monkeypatch, powers=(-1.0, 0.0, 4.5)):
     return tiny("cgan")
 
 
-def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
+# Test power, role and reported value of each point.
+CGAN_POINTS = {
+    "cgan": [
+        (-1.0, "interpolation", 0.00091),
+        (0.0, "trained", 0.000925),
+        (4.5, "extrapolation", 0.0021),
+    ],
+    "cgan_1000km": [(0.0, "trained", 0.00925)],
+}
+
+
+@pytest.mark.parametrize("name", CGAN)
+def test_cgan_run_reload_and_evaluate_once(name, tiny, monkeypatch):
     rates = []
     step = torch.optim.Adam.step
 
@@ -453,8 +522,8 @@ def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
         return step(self, *args, **kwargs)
 
     monkeypatch.setattr(torch.optim.Adam, "step", watch)
-    p = tiny_cgan(tiny, monkeypatch)
-    summary, r = run_once(p, "cgan", monkeypatch)
+    p = tiny_cgan(tiny, monkeypatch) if name == "cgan" else tiny(name)
+    summary, r = run_once(p, name, monkeypatch)
     # Both networks keep their own constant rate. tiny() trains the generator at 0.001.
     assert rates == [0.0005, 0.001] * 3
     assert summary["evaluation_status"] == "power_nmse_and_snr"
@@ -462,16 +531,21 @@ def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
     assert best["model"] == "cgan_sp" and best["config"]["widths"] == [288, 256, 64]
     assert set(best["validation"]) == {"score", "received_power_nmse"}
     values = best["validation"]["received_power_nmse"]
-    assert set(values) == {"-2.0", "0.0", "2.0", "4.0"}
+    assert set(values) == set(map(str, p.training.powers_dbm))
+    # Five symbols per span on each side: windows of 41 and 201 symbols.
+    side = 5 * CGAN[name]
+    assert best["context"] == dict(left=side, out=1, right=side)
     assert best["validation"]["score"] == pytest.approx(np.mean(np.log10(list(values.values()))))
     assert r["study_id"] == 2 and r["ase"] and "after the last EDFA" in r["nmse_definition"]
-    assert [q["role"] for q in r["points"]] == ["interpolation", "trained", "extrapolation"]
-    assert [q["reported_nmse"] for q in r["points"]] == [0.00091, 0.000925, 0.0021]
+    assert r["plan"] == name and "not paired in their noise" in r["reference"]
+    keys = ("power_dbm", "role", "reported_nmse")
+    assert [tuple(q[k] for k in keys) for q in r["points"]] == CGAN_POINTS[name]
     for point in r["points"]:
-        assert point["distance_km"] == 200 and "chained" not in point
+        assert point["distance_km"] == 50 * CGAN[name] and "chained" not in point
         assert min(point[k] for k in ("nmse", "amplitude_nmse", "power_nmse")) > 0
         assert set(point["receivers"]) == {"cdc", "dbp"}
-    assert r["complexity"]["windows_per_link"] == 4096 and r["timing"]["n_spans"] == 4
+    assert r["complexity"]["windows_per_link"] == 4096
+    assert r["timing"]["n_spans"] == CGAN[name]
     assert r["reference_complexity"]["total"] > 0
 
 
@@ -501,9 +575,9 @@ def test_cgan_errors_from_known_changes(tiny, monkeypatch):
         assert [point[k] for k in errors] == [0, 0, 0]
         assert [q["error_db"]["snr"] for q in point["receivers"].values()] == [0, 0]
         # Two independent ASE draws differ by twice the energy that one draw adds.
-        floor = point["ase_only"]
-        assert floor["another_draw"]["nmse"] == pytest.approx(2 * floor["no_ase"]["nmse"], rel=0.05)
-        assert floor["no_ase"]["power_nmse"] > 0
+        noise = point["ase_only"]
+        assert noise["another_draw"]["nmse"] == pytest.approx(2 * noise["no_ase"]["nmse"], rel=0.05)
+        assert noise["no_ase"]["power_nmse"] > 0
     # The transmitted power grows, the ASE does not.
     quiet = [point["ase_only"]["no_ase"]["nmse"] for point in ref["points"]]
     assert quiet[0] / quiet[1] == pytest.approx(10**0.45, rel=0.05)
@@ -518,7 +592,7 @@ def test_cgan_errors_from_known_changes(tiny, monkeypatch):
     for point in r["points"]:
         assert point["nmse"] == pytest.approx(2 - 2 * math.cos(0.1))
         assert max(point["amplitude_nmse"], point["power_nmse"]) < 1e-20
-    # A model without any ASE reaches the recorded limit.
+    # A model without any ASE has the recorded errors.
     r = measure(p, "silent", Physics(own_ase=False))
     for point in r["points"]:
         assert {k: point[k] for k in errors} == pytest.approx(point["ase_only"]["no_ase"])
