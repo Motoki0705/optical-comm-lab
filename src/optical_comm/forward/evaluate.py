@@ -507,3 +507,16 @@ def loaded_noise_q_error(
         "delta_q_db": None if q_ref is None or q_model is None else float(q_model - q_ref),
         "noise_seed": seed,
     }
+
+
+def loaded_q_status(noise: dict[str, Any], reference: dict[str, Any]) -> str:
+    """Whether ``loaded_noise_q_error`` compared both systems at its target BER.
+
+    ``reference`` is the BER report of the same symbols without added noise. Above
+    the target no noise is added and the difference is the direct one. Only
+    ``target_met`` values belong in a noise-loaded comparison."""
+    if reference["ber"] > noise["target_ber"]:
+        return "reference_above_target"
+    if abs(noise["ber_reference"] - noise["target_ber"]) > 1 / reference["bits"]:
+        return "target_missed"
+    return "undefined_q" if noise["delta_q_db"] is None else "target_met"

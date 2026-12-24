@@ -681,7 +681,10 @@ def test_coded_run_reload_and_evaluate_once(tiny, monkeypatch):
     for metrics in r["mean_error"].values():
         rows = metrics["q_noise_loaded"]
         assert [rows[k]["n_points"] for k in ("all", "trained", "interpolation")] == [3, 1, 1]
-        assert rows["all"]["mean_abs_db"] > 0
+        # One reference step per span leaves a BER of 8 to 42% at these powers.
+        assert rows["all"]["mean_abs_db"] is None and rows["all"]["n_used"] == 0
+        assert {x["status"] for x in rows["all"]["left_out"]} == {"reference_above_target"}
+        assert metrics["snr"]["all"]["mean_abs_db"] > 0 and metrics["snr"]["all"]["n_used"] == 3
 
     # Test frames share no symbol sequence with training or validation.
     seen = {}
@@ -719,7 +722,12 @@ def test_coded_reference_and_divergence(tiny, monkeypatch):
     for point in (low, stored):
         assert "status" not in point and all(row["nmse"] == 0 for row in point["chained"])
         for row in point["receivers"].values():
-            assert row["error_db"]["snr"] == row["error_db"]["q_noise_loaded"] == 0
+            loaded = row["error_db"]["q_noise_loaded"], row["error_status"]["q_noise_loaded"]
+            assert row["error_db"]["snr"] == 0
+            # Only -2 dBm starts below the target BER of the added noise.
+            assert loaded == (
+                (0, "target_met") if point is low else (None, "reference_above_target")
+            )
             errors = row["reference"]["ber"]["errors"]
             status = "measured" if errors >= 100 else "too_few_errors"
             assert row["error_status"]["q"] == (status if errors else "zero_errors_lower_bound")
@@ -739,8 +747,9 @@ def test_coded_reference_and_divergence(tiny, monkeypatch):
     assert means["dbp10"]["snr"]["trained"]["status"] == "diverged"
 
 
-def test_q_error_from_known_bit_errors(monkeypatch):
-    """Hand-counted bit errors: a sparse or bounded Q never enters a mean unmarked."""
+@pytest.fixture
+def known_errors(monkeypatch):
+    """One receiver's record from hand-counted bit errors, at a fictitious power."""
     monkeypatch.setattr(evaluate, "GUARD_SYMBOLS", 0)
     monkeypatch.setattr(
         evaluate, "recovered_symbols", lambda field, tx, test, name: field.reshape(2, -1)
@@ -750,9 +759,10 @@ def test_q_error_from_known_bit_errors(monkeypatch):
     split = SpanSplit(tx, tx, tx, tx, bits, {"n_frames": 1})
 
     def received(errors):
-        """Flip one bit in each of the first symbols and move all others by a little."""
-        wrong = bits[0].copy()
-        wrong.reshape(-1, 4)[:errors, 1] ^= 1
+        """Flip bits column by column and move every symbol by a little."""
+        wrong = bits[0].reshape(-1, 4).T.copy()
+        wrong.reshape(-1)[:errors] ^= 1
+        wrong = wrong.T.reshape(bits[0].shape)
         symbols = bits_to_symbols(wrong, 16)
         assert int((symbols_to_bits(symbols, 16) != bits[0]).sum()) == errors
         return [torch.from_numpy(symbols + 0.01)]
@@ -763,6 +773,12 @@ def test_q_error_from_known_bit_errors(monkeypatch):
         )
         return dict(power_dbm=float(reference), receivers={"cdc": row})
 
+    return point, received, tx
+
+
+def test_q_error_from_known_bit_errors(known_errors):
+    """A sparse or bounded Q never enters a mean unmarked."""
+    point, received, tx = known_errors
     total = 2 * 4096 * 4
     good, sparse, empty = point(200, 150), point(200, 99), point(100, 0)
     row = good["receivers"]["cdc"]
@@ -784,16 +800,59 @@ def test_q_error_from_known_bit_errors(monkeypatch):
         dict(power_dbm=200.0, status="too_few_errors"),
         dict(power_dbm=100.0, status="zero_errors_lower_bound"),
     ]
-    # 200 errors in 32768 bits need more noise for 4e-2, 1500 are already above it.
-    noisy = point(1500, 1510)
-    loaded = paper_metrics._mean_error([good, noisy], "cdc", "q_noise_loaded")
-    assert good["receivers"]["cdc"]["noise_loaded"]["ber_reference"] == pytest.approx(
-        4e-2, rel=0.01
-    )
-    assert loaded["n_used"] == 2 and loaded["without_added_noise_dbm"] == [1500.0]
-    row = noisy["receivers"]["cdc"]["error_db"]
-    assert row["q_noise_loaded"] == pytest.approx(row["q"]) and row["q"] < 0
     alone = paper_metrics._mean_error([empty], "cdc", "q")
+    assert alone["mean_abs_db"] is None and alone["skipped"] == "no usable value at these powers"
+
+
+def test_noise_loaded_mean_uses_only_points_at_the_target_ber(monkeypatch, known_errors):
+    point, _, _ = known_errors
+    # 200 errors in 32768 bits need added noise for a BER of 4e-2.
+    good = point(200, 150)
+    met = good["receivers"]["cdc"]
+    assert met["error_status"]["q_noise_loaded"] == met["noise_loaded"]["status"] == "target_met"
+    assert abs(met["noise_loaded"]["ber_reference"] - 4e-2) <= 1 / 32768
+    # Few errors exclude the direct Q only. Added noise gives both systems enough of them.
+    sparse = point(50, 40)["receivers"]["cdc"]["error_status"]
+    assert (sparse["q"], sparse["q_noise_loaded"]) == ("too_few_errors", "target_met")
+
+    # 1500 errors are above the target already. This is a direct Q, stored as ``q`` only.
+    noisy = point(1500, 1510)
+    above = noisy["receivers"]["cdc"]
+    assert above["error_status"] == dict(
+        q="measured", q_noise_loaded="reference_above_target", snr="measured"
+    )
+    assert above["error_db"]["q"] == pytest.approx(
+        q_from_ber(1510 / 32768) - q_from_ber(1500 / 32768)
+    )
+    assert above["error_db"]["q_noise_loaded"] is above["noise_loaded"]["delta_q_db"] is None
+    # A model that is wrong in most bits has no Q.
+    undefined = point(200, 32768)
+    lost = undefined["receivers"]["cdc"]
+    assert lost["error_status"]["q_noise_loaded"] == "undefined_q"
+    assert lost["error_db"]["q_noise_loaded"] is None
+
+    # The largest noise of the search cannot raise the BER to 0.49.
+    load = evaluate.loaded_noise_q_error
+    with monkeypatch.context() as patch:
+        patch.setattr(evaluate, "loaded_noise_q_error", partial(load, target_ber=0.49))
+        far = point(300, 310)
+    missed = far["receivers"]["cdc"]
+    assert missed["error_status"]["q_noise_loaded"] == "target_missed"
+    assert missed["noise_loaded"]["ber_reference"] < 0.49 - 1 / 32768
+    assert missed["error_db"]["q_noise_loaded"] is missed["noise_loaded"]["delta_q_db"] is None
+
+    mean = paper_metrics._mean_error([good, noisy, far, undefined], "cdc", "q_noise_loaded")
+    assert mean == dict(
+        mean_abs_db=abs(met["error_db"]["q_noise_loaded"]),
+        n_points=4,
+        n_used=1,
+        left_out=[
+            dict(power_dbm=1500.0, status="reference_above_target"),
+            dict(power_dbm=300.0, status="target_missed"),
+            dict(power_dbm=200.0, status="undefined_q"),
+        ],
+    )
+    alone = paper_metrics._mean_error([noisy], "cdc", "q_noise_loaded")
     assert alone["mean_abs_db"] is None and alone["skipped"] == "no usable value at these powers"
 
 

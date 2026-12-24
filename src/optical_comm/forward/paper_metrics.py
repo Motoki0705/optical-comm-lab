@@ -295,6 +295,7 @@ def _seq2seq(
 CODED_TRAINING_DBM = (1.5, 3.54, 4.68, 5.19, 5.64, 6.05)
 CODED_TEST_DBM = tuple(p / 2 for p in range(-4, 15))
 CODED_RECEIVERS = {"cdc": "CDC後", "dbp3": "3段DBP後", "dbp10": "10段DBP後"}
+USABLE = ("measured", "target_met")  # the latter for noise-loaded Q only
 MIN_BIT_ERRORS = 100  # needed in both systems for a direct Q, as for the common Q frames
 
 
@@ -324,7 +325,7 @@ def _receiver_errors(
     test: ForwardLink,
 ) -> Record:
     """Q and SNR of one receiver. ``error_db`` is model minus reference, ``error_status``
-    says whether the value may enter a mean."""
+    says whether the value may enter a mean (``USABLE``)."""
     guard = evaluate.GUARD_SYMBOLS
 
     def recover(fields: Sequence[torch.Tensor]) -> list[np.ndarray]:
@@ -356,18 +357,17 @@ def _receiver_errors(
     counts = [row[system]["ber"]["errors"] for system in ("reference", "model")]
     if q_status == "measured" and min(counts) < MIN_BIT_ERRORS:
         q_status = "too_few_errors"
-    row["noise_loaded"] = evaluate.loaded_noise_q_error(mine, ref, split, guard=guard)
-    loaded, snr = row["noise_loaded"]["delta_q_db"], paired["delta_snr_db"]
-    # Above the target already: the bisection ends at zero noise and the direct difference.
-    row["noise_loaded"]["noise_added"] = bool(
-        row["reference"]["ber"]["ber"] < row["noise_loaded"]["target_ber"]
-    )
+    noise = evaluate.loaded_noise_q_error(mine, ref, split, guard=guard)
+    noise["status"] = evaluate.loaded_q_status(noise, row["reference"]["ber"])
+    if noise["status"] != "target_met":
+        noise["delta_q_db"] = None  # not a value at the target BER. Direct Q stays in ``q``
+    row["noise_loaded"], snr = noise, paired["delta_snr_db"]
     return dict(
         row,
-        error_db=dict(q=paired["delta_q_db"], q_noise_loaded=loaded, snr=snr),
+        error_db=dict(q=paired["delta_q_db"], q_noise_loaded=noise["delta_q_db"], snr=snr),
         error_status=dict(
             q=q_status,
-            q_noise_loaded="undefined_q" if loaded is None else "measured",
+            q_noise_loaded=noise["status"],
             snr="zero_error_energy" if snr is None else "measured",
         ),
     )
@@ -407,21 +407,17 @@ def _coded_point(
 
 
 def _mean_error(points: Sequence[Record], receiver: str, metric: str) -> Record:
-    """Mean absolute error in dB. Bounded and sparse values stay out and are listed."""
+    """Mean absolute error in dB. Bounded, sparse and unmatched values stay out and are listed."""
     rows = [(p["power_dbm"], p["receivers"][receiver]) for p in points]
     left_out = [
         dict(power_dbm=power, status=row["error_status"][metric])
         for power, row in rows
-        if row["error_status"][metric] != "measured"
+        if row["error_status"][metric] not in USABLE
     ]
     used = [
-        abs(row["error_db"][metric]) for _, row in rows if row["error_status"][metric] == "measured"
+        abs(row["error_db"][metric]) for _, row in rows if row["error_status"][metric] in USABLE
     ]
     mean: Record = dict(mean_abs_db=None, n_points=len(rows), n_used=len(used), left_out=left_out)
-    if metric == "q_noise_loaded":
-        mean["without_added_noise_dbm"] = [
-            power for power, row in rows if row["model"] and not row["noise_loaded"]["noise_added"]
-        ]
     if any(item["status"] == "diverged" for item in left_out):
         mean.update(status="diverged", skipped="model diverged at one or more of these powers")
     elif not used:
@@ -451,7 +447,8 @@ def _coded(
         },
         comparison="Reported mean Q errors 0.06 / 0.04 / 0.04 dB. Direct Q counts bit errors of "
         "this test only. Noise-loaded Q adds the same noise to both systems at reference BER 4e-2 "
-        "(comparison paper). Their use in the original, signs and averaging are unconfirmed.",
+        "(comparison paper) and leaves out powers that miss it. Their use in the original, signs "
+        "and averaging are unconfirmed.",
         training_powers_dbm=list(CODED_TRAINING_DBM),
         reference="Precise SSFM repropagated from paired test seeds at each power, same ASE.",
         dbp_definition="Centre channel only, 3 or 10 equal-phase steps per span at 20 sps, xi = 1. "
