@@ -39,7 +39,13 @@ from optical_comm.forward.models.overall import (
     ScalarCGAN,
     ScalarCGANConfig,
 )
-from optical_comm.forward.models.pino import PINOConfig, PINOSpan
+from optical_comm.forward.models.pino import (
+    LinkPINOConfig,
+    PINOConfig,
+    PINOSpan,
+    ScalarPINOLink,
+    ScalarPINOSpan,
+)
 from optical_comm.forward.models.seno import SampleSENOConfig, SampleSENOSpan, SENOConfig, SENOSpan
 from optical_comm.forward.models.ssfm import (
     LearnedSSFMConfig,
@@ -77,6 +83,8 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "fno_sp": (ScalarFNOSpan, FNOConfig),
     "deeponet": (DeepONetSpan, DeepONetConfig),
     "pino": (PINOSpan, PINOConfig),
+    "pino_sp": (ScalarPINOSpan, PINOConfig),
+    "pino_link": (ScalarPINOLink, LinkPINOConfig),
     "co_lstm": (CoLSTMSpan, CoLSTMConfig),
 }
 

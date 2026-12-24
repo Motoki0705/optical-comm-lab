@@ -11,15 +11,19 @@ import torch
 import yaml
 
 from optical_comm.forward import evaluate, link, paper, paper_metrics, physics, runner, train
-from optical_comm.forward.data import power_dir
+from optical_comm.forward.data import load_span_split, power_dir
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
 from optical_comm.forward.models.operators import _modes
+from optical_comm.forward.models.pino import manakov_residual
+from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.single_polarization import Y_SKIPPED, SinglePolarizationChannel
 from optical_comm.forward.surrogate import LinkMap
 
 FNO = "fno"
 CGAN = {"cgan": 4, "cgan_1000km": 20}  # spans
+PINO = "pino"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -233,9 +237,17 @@ def test_scalar_plan_keeps_its_own_gamma(tmp_path):
 
 def test_scalar_step_rules_are_negligible():
     """1/100 of each reported error, at the largest test power, against the declared grid."""
-    rule = paper.STUDIES[6].step_rule
-    assert rule.power_dbm == max(paper_metrics.FNO_TEST_DBM) and rule.max_nmse == 0.002 / 100
-    plan = paper.load_plan(FNO)
+    rules = {study: paper.STUDIES[study].step_rule for study in (2, 4, 6)}
+    powers = {
+        2: max(p for row in paper_metrics.CGAN_LINKS.values() for p in row.tested),
+        4: max(paper_metrics.PINO_DBM),
+        6: max(paper_metrics.FNO_TEST_DBM),
+    }
+    assert {study: rule.power_dbm for study, rule in rules.items()} == powers
+    limits = {2: 0.0009 / 100, 4: 5e-4 / 100, 6: 0.002 / 100}
+    assert {study: rule.max_nmse for study, rule in rules.items()} == limits
+    assert rules[2].fine_step_km == 0.01  # the paper's own step
+    rule, plan = rules[6], paper.load_plan(FNO)
     splits = {k: replace(s, symbols=1024) for k, s in plan.dataset.splits.items()}
     short = replace(
         plan,
@@ -530,3 +542,202 @@ def test_cgan_divergence_and_bad_reference(tiny, monkeypatch):
         measure(p, "bad", Physics())
     with pytest.raises(ValueError, match="one map of the whole link"):
         measure(p, "span", physics.precise)
+
+
+# ------------------------------------------------------------------ study 4
+def test_pino_plan():
+    p = paper.load_plan(PINO)
+    ch, fit = p.channel, p.training
+    assert p.study == 4 and ch.link_length == 320_000 and ch.launch_osnr_db == 30
+    assert ch.signal.symbol_rate_gbaud == 14 and ch.amplifier.noise_figure_db == 5
+    assert set(p.dataset.splits) == {"val", "test"}  # no training teacher
+    assert p.dataset.splits["test"].symbols == 2**13
+    # One update sees as many symbols as the launch signals have, once per epoch of the paper.
+    assert fit.batch_positions == 3 * 808 and fit.max_updates == 60_000
+    assert fit.transfer_updates(fit.max_updates) == 15_000
+
+    (config,) = p.resolved()["candidates"]
+    assert config["physics"]["gamma"] == pytest.approx(9 / 8 * 1.3e-3)
+    model = build_model(p.model.model, config, 4)
+    ctx = model.context()
+    assert (ctx.left, ctx.out, ctx.right) == (4, 8, 4) and 808 % ctx.out == 0
+    assert ch.cd_memory_symbols() / 4 < 4
+    # Two branches of 16 x 8 inputs, one trunk of (z, t), three hidden layers each.
+    hidden = 2 * (128**2 + 128) + 128 * 64 + 64
+    span = 2 * (128 * 128 + 128 + hidden) + (2 * 128 + 128 + hidden)
+    assert model.n_params() == 4 * span
+    dense = 2 * (3 * 128 * 128 + 128 * 64)
+    assert model.op_count().real_mults == dense + 2 * 64 * 32
+    with pytest.raises(ValueError, match="trained for 4 spans"):
+        model.span_rules(64, 5)
+
+
+WRONG_PINO = [
+    ("fiber", {"n_spans": 5}),
+    ("fiber", {"beta3_ps3_per_km": 0.1}),
+    ("amplifier", {"noise_figure_db": 4.0}),
+    ("signal", {"symbol_rate_gbaud": 28.0}),
+    ("single_polarization", {"launch_osnr_db": None}),
+    ("config", {"launch_symbols": 1024}),
+    ("config", {"n_spans": 1}),
+    ("model", {"pads": [6]}),
+    ("test", {"powers_dbm": [3.0]}),
+]
+
+
+@pytest.mark.parametrize(("section", "change"), WRONG_PINO)
+def test_wrong_pino_plan_before_test(section, change, tmp_path, monkeypatch):
+    rejected(PINO, 4, section, change, tmp_path, monkeypatch)
+
+
+def test_pino_plan_has_no_training_teacher(tmp_path):
+    path = tmp_path / "plan.yaml"
+    values = paper.load_plan(PINO).source
+    splits = values["dataset"]["splits"]
+    splits["train"] = dict(splits["val"])
+    path.write_text(yaml.safe_dump(values))
+    with pytest.raises(ValueError, match="no other split"):
+        paper.load_plan(path)
+
+
+def test_scalar_residual_of_the_exact_carrier():
+    """|u|² turns the phase by gamma_SP, without the 8/9 of the shared equation."""
+    p = paper.load_plan(PINO)
+    physics = span_parameters(p.channel, p.training.scale)
+    z = torch.linspace(0, 1, 9, dtype=torch.double)
+    a, alpha = 1.3 - 0.4j, physics["alpha"]
+
+    def carrier(gamma):
+        def field(z, t):
+            km = z[:, None] * 80
+            length = -torch.expm1(-alpha * 1e3 * km) / (alpha * 1e3)
+            phase = gamma * abs(a) ** 2 * p.training.scale**2 * length + 0 * t[:, None]
+            return a * torch.exp(-alpha * 1e3 * km / 2 + 1j * phase)
+
+        return manakov_residual(field, z, z - 0.5, physics)
+
+    assert carrier(1.3).shape == (9, 1) and carrier(1.3).abs().max() < 1e-12
+    assert carrier(8 / 9 * 1.3).abs().max() > 1e-3
+
+
+def tiny_pino(tiny):
+    config = dict(width=8, layers=1, basis=4, points=4)
+    return tiny(PINO, config=config, training=dict(batch_positions=64, transfer_fraction=1.0))
+
+
+def test_pino_trains_each_span_from_the_previous_one(tiny, monkeypatch):
+    p = tiny_pino(tiny)
+    advanced, started = [], []
+    advance, stage = Launches.advance, train._Trainer.stage
+
+    def watch_advance(self, model, batch, amplifier):
+        after = advance(self, model, batch, amplifier)
+        advanced.append((self, model, amplifier, after))
+        return after
+
+    def watch_stage(self, model, name, *args, **kwargs):
+        if name == "transfer":
+            state = {k: v.clone() for k, v in model.state_dict().items()}
+            started.append((state, self.train, args[0], args[1]))
+        return stage(self, model, name, *args, **kwargs)
+
+    monkeypatch.setattr(Launches, "advance", watch_advance)
+    monkeypatch.setattr(train._Trainer, "stage", watch_stage)
+    summary, r = run_once(p, PINO, monkeypatch)
+
+    assert [a[2] for a in advanced] == [0, 1, 2] and len(started) == 3
+    for (before, model, _, after), (state, inputs, rate, budget) in zip(
+        advanced, started, strict=True
+    ):
+        assert all(torch.equal(v, state[name]) for name, v in model.state_dict().items())
+        assert inputs is after and after.inputs.shape == (3, 808, 8)
+        assert rate == pytest.approx(0.001 * 0.3) and budget == 2
+        # sqrt(G) times the network output, plus the ASE of EDFA k in X.
+        test = before.links[2]
+        with torch.no_grad():
+            windows = torch.cat([before.inputs[2]] * 3)[808 - 4 : 2 * 808 + 4]
+            blocks = windows.unfold(0, 16, 8).transpose(1, 2)
+            clean = model(blocks).reshape(808, 8)
+        noise = after.inputs[2] - clean
+        variance = float(noise.square().mean()) * p.training.scale**2
+        assert variance == pytest.approx(test.ase_psd * test.sample_rate / 2, rel=0.1)
+        assert not after.fields[:, 1].any()
+
+    parts = summary["spans"]
+    assert [q["span"] for q in parts] == [1, 2, 3, 4]
+    assert [len(q["candidates"]) for q in parts] == [1, 0, 0, 0]
+    assert [q["updates"] for q in parts] == [2] * 4 and summary["updates"] == 8
+    for q in parts:
+        assert q["reload_check"]["matched"] and q["wall_time_s"] > 0
+        assert q["stages"][0]["physics_training_s"] > 0
+    best = summary["best"]
+    assert best["model"] == "pino_link" and best["config"]["pad"] == 4
+    for k, q in enumerate(parts, 1):
+        assert best["validation"][f"nmse_span{k}"] == q["best"]["validation"]["nmse"]
+    scores = [q["best"]["validation"]["score"] for q in parts]
+    assert best["validation"]["score"] == pytest.approx(np.mean(scores))
+
+    out = runner.outputs_root() / "paper" / PINO
+    model, _ = train.load_best(out / "best.pt")
+    for k, own in enumerate(model.spans, 1):
+        single, _ = train.load_best(out / f"span{k}" / "best.pt")
+        assert all(torch.equal(v, own.state_dict()[n]) for n, v in single.state_dict().items())
+
+    assert summary["evaluation_status"] == "symbol_mse_and_snr" and r["study_id"] == 4
+    assert r["reported_values"]["シンボルMSEが0.0005未満の割合"]["value"] == 95
+    assert [q["role"] for q in r["points"]] == ["trained"] * 3
+    for point in r["points"]:
+        assert len(point["chained"]) == 4 and set(point["receivers"]) == {"cdc", "dbp10"}
+        assert 0 <= point["symbol_mse_80_km"]["after_gain"]["share_below"] <= 1
+    assert r["complexity"]["window"]["params"] == model.n_params() and r["timing"]["n_spans"] == 4
+
+
+def test_pino_span_validation_rows(tiny):
+    """Validation of span k uses the teacher's input and output of that span only."""
+    from optical_comm.forward.transfer_training import LinkTrainer
+
+    p = tiny_pino(tiny)
+    val = train.load_examples(p.dataset_id, "val", p.training, p.channel, fdd=False, device="cpu")
+    trainer = LinkTrainer(p.model, p.training, val, val, None, {"sps": 4})
+    for k in (0, 2):
+        rows = trainer._validation(k)
+        for i, power in enumerate(p.training.powers_dbm):
+            split = load_span_split(p.dataset_id, power, "val")
+            x = split.x[0, k, 0].reshape(-1, 4) / p.training.scale
+            assert np.allclose(rows.inputs[i, :, ::2].numpy(), x.real, atol=1e-6)
+
+
+def test_pino_errors_from_known_changes(tiny, monkeypatch):
+    p = tiny_pino(tiny)
+    ref = measure(p, "precise", physics.precise)
+    for point in ref["points"]:
+        assert [row["nmse"] for row in point["chained"]] == [0] * 4
+        assert point["symbol_mse_80_km"]["after_gain"] == dict(share_below=1, median=0, p95=0)
+        assert [q["error_db"]["snr"] for q in point["receivers"].values()] == [0, 0]
+        # The launch noise of 30 dB in 0.1 nm and the ASE limit the received SNR.
+        assert point["receivers"]["dbp10"]["reference"]["snr_db"] < 35
+
+    def offset(size):
+        """A constant error in X of one known size after span 1, in units of the launch power."""
+
+        def factory(test):
+            power = 1e-3 * 10 ** (test.launch_power_dbm / 10)
+            shift = torch.zeros(2, 1, dtype=torch.complex128)
+            shift[0] = math.sqrt(size * power / test.gain)
+            return lambda x, k: test.reference_span(x, k) + (shift if k == 0 else 0)
+
+        return factory
+
+    for size, share in ((4e-4, 1.0), (6e-4, 0.0)):
+        r = measure(p, f"offset{size}", offset(size))
+        for point in r["points"]:
+            after, before = (point["symbol_mse_80_km"][k] for k in ("after_gain", "before_gain"))
+            assert after["share_below"] == share and before["share_below"] == 1
+            assert after["median"] == pytest.approx(size) == after["p95"]
+            assert after["median"] / before["median"] == pytest.approx(10**1.6)
+            assert point["chained"][0]["nmse"] == pytest.approx(size, rel=0.05)
+
+    r = measure(p, "diverged", lambda test: lambda x, k: x * math.nan)
+    assert r["status"] == "diverged" and r["first_diverged_span"] == 1
+    for point in r["points"]:
+        assert point["symbol_mse_80_km"] is None and point["nmse"] is None and point["reason"]

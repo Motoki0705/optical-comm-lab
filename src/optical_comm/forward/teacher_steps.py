@@ -55,6 +55,12 @@ class StepRule:
     receivers: Sequence[str] = ()
 
 
+def _symbols(plan: PaperPlan) -> int:
+    """Frame length of the teachers. Unpaired studies have no training teacher."""
+    splits = plan.dataset.splits
+    return splits["train" if "train" in splits else "val"].symbols
+
+
 def _launch_seed(plan: PaperPlan) -> np.random.SeedSequence:
     key = max(plan.training.powers_dbm)
     return frame_seed(plan.dataset.seed_root("train"), "train", key, 0)
@@ -66,7 +72,7 @@ def _conditions(plan: PaperPlan, rule: StepRule) -> dict[str, Any]:
     return {
         "study_id": plan.study,
         "channel_hash": plan.channel.config_hash(),
-        "n_symbols": plan.dataset.splits["train"].symbols,
+        "n_symbols": _symbols(plan),
         "launch_seed": {"entropy": str(seed.entropy), "spawn_key": list(seed.spawn_key)},
         **asdict(rule),
         "receivers": list(rule.receivers),
@@ -101,7 +107,7 @@ def record_holds(plan: PaperPlan, rule: StepRule, record: Mapping[str, Any] | No
 def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any]:
     """Full-band NMSE after every span, both fields starting from the same launch."""
     started = time.perf_counter()
-    symbols = plan.dataset.splits["train"].symbols
+    symbols = _symbols(plan)
     fine_channel = plan.channel.with_overrides({"ssfm": {"max_step_km": rule.fine_step_km}})
     teacher = ForwardLink.build(plan.channel, rule.power_dbm, symbols, device)
     fine = ForwardLink.build(fine_channel, rule.power_dbm, symbols, device)

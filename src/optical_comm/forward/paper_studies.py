@@ -27,6 +27,7 @@ class Study:
     step_rule: StepRule | None = None  # required before generating a wide-band teacher
     own_test: bool = False  # the test split holds only seeds and symbols for a sweep
     link_teacher: bool = False  # the model maps the whole link and needs no span fields
+    unpaired: bool = False  # trained on launch signals only, without a training teacher
 
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model != self.model:
@@ -150,6 +151,23 @@ def _cgan(plan: PaperPlan) -> None:
             "latent 10 and the layer widths of Fig. 6"
         )
     _seed_only_test(plan, 0, 780302)
+
+
+def _pino(plan: PaperPlan) -> None:
+    _scalar(plan, rate=14, spans=4, powers=paper_metrics.PINO_DBM, gamma_sp=1.3)
+    config, osnr = plan.model.config, getattr(plan.channel, "launch_osnr_db", None)
+    if (
+        osnr != 30
+        or tuple(plan.model.pads) != (4,)
+        or (config.get("n_spans"), config.get("launch_symbols")) != (4, 808)
+        or plan.channel.fiber.beta3_ps3_per_km != 0
+        or plan.channel.amplifier.noise_figure_db != 5
+    ):
+        raise ValueError(
+            "study 4 requires a launch OSNR of 30 dB, NF 5 dB, no beta3, 4 overlapping symbols on "
+            "each side, 808 launch symbols per power and one network for each of the 4 spans"
+        )
+    _seed_only_test(plan, 0, 780304)
 
 
 # Each name identifies the training power and length of one teacher fibre.
@@ -307,6 +325,21 @@ STUDIES = {
         runner.evaluate_full_band,
         "full_band_nmse",
         count_link=False,
+    ),
+    4: Study(
+        "pino_link",
+        _pino,
+        paper_metrics.evaluate_pino,
+        "symbol_mse_and_snr",
+        step_rule=StepRule(
+            power_dbm=3.0,
+            fine_step_km=0.1,
+            max_nmse=5e-4 / 100,
+            basis="1/100 of the reported symbol error 5e-4. The paper's step is unknown, so the "
+            "reference is the 0.1 km of the other single-carrier studies",
+        ),
+        own_test=True,
+        unpaired=True,
     ),
     6: Study(
         "fno_sp",

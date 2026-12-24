@@ -752,6 +752,84 @@ def _cgan(
     )
 
 
+# Study 4: training and test powers, and the symbol error of its Fig. 2(b).
+PINO_DBM = (-3.0, 0.0, 3.0)
+PINO_SYMBOL_MSE = 5e-4
+
+
+def _symbol_errors(values: np.ndarray) -> Record:
+    return dict(
+        share_below=float(np.mean(values < PINO_SYMBOL_MSE)),
+        median=float(np.median(values)),
+        p95=float(np.quantile(values, 0.95)),
+    )
+
+
+def _chain_with_symbols(
+    factory: SpanFnFactory, split: SpanSplit, test: ForwardLink, launches: np.ndarray
+) -> Received:
+    """The chain of all spans, with the error of each symbol after the first one."""
+    errors, reference, model = _chain_fields(factory, split, test, launches)
+    span_fn, sps = factory(test), test.channel.signal.sps_sim
+    power = 1e-3 * 10 ** (test.launch_power_dbm / 10)
+    rows = []
+    with torch.no_grad():
+        for x in launches:
+            field = test.propagator.to_tensor(x)
+            difference = span_fn(field, 0) - test.reference_span(field, 0)
+            error = difference[: test.polarizations].abs().square().sum(0)
+            rows.append((error.reshape(-1, sps).mean(1) / power).cpu().numpy())
+    before = np.concatenate(rows)
+    if np.isfinite(before).all():
+        errors["symbol_mse_80_km"] = dict(
+            after_gain=_symbol_errors(before * test.gain), before_gain=_symbol_errors(before)
+        )
+    else:
+        failure = dict(status="diverged", first_diverged_span=1, reason="non-finite symbol error")
+        errors.update(symbol_mse_80_km=None, **failure)
+    return errors, reference, model
+
+
+def _pino(
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    measure_time: bool,
+    count: Record | None = None,
+) -> Record:
+    sweep = _sweep(
+        factory,
+        split,
+        link,
+        measure_time,
+        study=4,
+        trained=PINO_DBM,
+        tested=PINO_DBM,
+        receivers=SCALAR_RECEIVERS,
+        compare=_chain_with_symbols,
+    )
+    return dict(
+        study_id=4,
+        figure_table="図2(b)",
+        reported_values=_reported(4, "シンボルMSEが0.0005未満の割合"),
+        comparison="Reported: more than 95% of the symbols below 5e-4 after 80 km at each power, "
+        "the MSE normalized by the launch power. The paper does not say whether the field has the "
+        "span loss. Its waveforms in Fig. 3 have about the launch amplitude, so after_gain is the "
+        "nearer reading. before_gain is smaller by the span loss of 16 dB.",
+        symbol_mse_definition="Mean of |model - precise SSFM|² over the 4 samples of a symbol, "
+        "divided by the nominal launch power, after span 1. Shares over all symbols and frames",
+        snr_definition="10 log10(symbol energy / error energy) in X after guard removal. "
+        "Model minus precise SSFM on the same launch noise and ASE",
+        dbp_definition="10 equal-phase steps per span at 4 sps, xi = 1. The paper gives no step",
+        launch_noise="OSNR 30 dB in 0.1 nm, in the launch of both systems, seed stream 4",
+        y_skipped=Y_SKIPPED,
+        complexity=count,
+        speed_ratio_skipped="Hardware and SSFM step of the reported factor 1013 are unconfirmed",
+        formats_skipped="OOK and QPSK are left out",
+        **sweep,
+    )
+
+
 def _training_condition_change(rows: list[Record], anchor: Record) -> None:
     """Within one frozen model only. Eq. (S1) requires a different trained model."""
     for row in rows:
@@ -968,6 +1046,10 @@ def evaluate_cgan(
     if not isinstance(factory, LinkMap):
         raise ValueError("study 2 evaluates one map of the whole link")
     return _evaluate(_cgan, name, factory, dataset_id, power_dbm, arrays=LABELS, **kwargs)
+
+
+def evaluate_pino(*args: Any, **kwargs: Any) -> Record:
+    return _evaluate(_pino, *args, arrays=LABELS, **kwargs)
 
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:

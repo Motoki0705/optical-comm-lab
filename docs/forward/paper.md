@@ -44,7 +44,7 @@
 | ID・方式 | 入力表現と学習量（未確認は ?） | 比較点・出典（詳細はCSV） |
 | --- | --- | --- |
 | 1 直接BiLSTM | 全区間、前後の状態を結合。窓・量?、50 km例200 epoch（R） | R §3.1、20–80 km振幅nMSEはOOK <0.008、PAM4 <0.005。検波後アイも比較 |
-| 2 CGAN | I/Qに左右各5×スパン数、電力と潜在10。通常10⁶、500/1000 km・0 dBmは4×10⁶（原 §IV、単位の換算保留） | 原 図11本文、1000 km・0 dBmの振幅正規化MSE 0.00925 |
+| 2 CGAN | I/Qに左右各5×スパン数、電力と潜在10。通常10⁶、500/1000 km・0 dBmは4×10⁶（原 §IV。20 epoch×2000バッチ×500から出力シンボル数と推定） | 原 図11本文、1000 km・0 dBmの振幅正規化MSE 0.00925 |
 | 3 FDD-BiLSTM | DP時系列6+1+6、全時刻結合、式(9)。第1スパンのみ、量?、Smooth L1・300 epoch（原 図1） | 原 図3(b)本文、5波400 km、ASEなし。上表の電力順に正規化MSE 0.000132／0.000292／0.000421／0.00143／0.00699 |
 | 4 PINO | I/Q別branch 4+8+4、距離・時間trunk。各808 symbols、教師対0、各段転移（原 式3） | 原 図2(b)本文、80 kmで95%超がシンボルMSE <0.0005。図5の速度は320 km |
 | 5 OFDM Transformer | 5+1+5、88→8、CD補償後。256副搬送波、CP込み320点、12000 OFDM symbols、偶数2–10段の無ASE教師、200 epoch（原 §II） | 原 [図5–6](https://olife.sjtu.edu.cn/public/upload/20230418/d5a44fed8c03de27e7fb3c9d52b5a0d2.pdf#page=7)・[図9](https://olife.sjtu.edu.cn/public/upload/20230418/d5a44fed8c03de27e7fb3c9d52b5a0d2.pdf#page=9)、2048副搬送波1600 kmのEVMは無ASE 2.06%、有ASE 3.97%。DBP後SNR差も記録 |
@@ -83,7 +83,7 @@
 | 10 | 8 | **未実施**。21波は奇数だが間隔・採取スパン未確認、全帯域の計算・記憶量が大きい | 行の逐次読込と複数スパン抽出を追加。W表VIの5波モデルを使う限り派生 |
 | 11 | 6 | SP・28 GBd・80 km×15を設定。層・幅・モード数は未確認。4/64QAMは対象外 | **部分再現計画・未実施**。−3/0/+3 dBmで学習し、−5〜+5 dBmの11電力で累積NMSEとSNR差を比較（F23）。両偏波の共通版は派生 |
 | 12 | 2 | 原報のファイバ・層幅・損失・学習量を設定。10 dBm、他の距離・変調は対象外 | **部分再現計画・未実施**。200 km・8電力と1000 km・0 dBmで、式(7)の正規化MSEを電力と振幅の両方で比較（F23）。両偏波の共通版は派生 |
-| 13 | 4 | **未実施**。14 GBdは設定可。SP残差、OSNR設定、各段の転移が必要 | 順方向にスカラー残差・段間転移と独立SP参照を用意。共通Manakov残差の利用は派生 |
+| 13 | 4 | 14 GBd・80 km×4・OSNR 30 dB・808シンボルを設定。網の大きさと最適化は未確認。OOK・QPSKは対象外 | **部分再現計画・未実施**。スパンごとの網を順に転移学習し、80 kmのシンボルMSEと320 kmのSNR差を比較（F23）。重みを共有する両偏波の共通版は派生 |
 | 14 | 5 | **未実施**。DP版でFFT・CPは設定可。SP、PN列と既存の訓練・パイロット規約の差が残る | OFDM送受信を順方向に接続し偶数段抽出・EVM評価を追加。DP OFDMは派生。SP一致には別途共有送受信・伝搬の対応が必要 |
 | 15 | 1 | **未実施**。距離・電力は設定可。OOK/PAM4光変調と直接検波が共有にない | 外部の検証済みIM/DD入出力を読み、アイ・振幅・スペクトルを評価。既存のDP直接学習は派生 |
 
@@ -110,7 +110,7 @@ export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$
 
 `--plan` は `configs/forward/paper/` の研究名または YAML パスです。`generate` は `$NLC_DATASET_ROOT/fwd_paper_<研究名>-<ハッシュ>/` に教師を保存します。manifest は追跡し、HDF5 は管理外です。再生成時は既存データのハッシュを照合します。`train` は同じ設定からデータ ID を求め、`$NLC_OUTPUTS_ROOT/forward/paper/<研究名>/` に解決済み設定と元の指定（`config.json`）、状態、学習記録、重みを保存します。既存の実行先は上書きしません。
 
-研究別のモデル・条件検査・評価処理・完了状態は [STUDIES](../../src/optical_comm/forward/paper_studies.py) に登録します。研究2・3・6・7・9・10・11・12・13・14・15以外は `load_plan` が拒否します。`run_training(paper=...)` に直接渡した場合も、best の再読込と validation 一致の確認後、test を読む前に `NotImplementedError` で停止します。`train_summary.json` の `evaluation_status` は `not_implemented`、`run_status.json` の `status` は `failed` になります。
+研究別のモデル・条件検査・評価処理・完了状態は [STUDIES](../../src/optical_comm/forward/paper_studies.py) に登録します。研究1・5・8は `load_plan` が拒否します。`run_training(paper=...)` に直接渡した場合も、best の再読込と validation 一致の確認後、test を読む前に `NotImplementedError` で停止します。`train_summary.json` の `evaluation_status` は `not_implemented`、`run_status.json` の `status` は `failed` になります。
 
 - `kno` は best の validation 一致後、独立 test で電力別の `metrics.json` に1段・累積 NMSE と乗算数を記録します。専用の Q データは使わず、同じ paper test の両端各1024シンボルを除いて固定 DBP・CDC 後の ΔQ と ΔSNR を測ります。評価位置が残らない場合は受信評価を省き理由を記録します。ゼロ誤り等で ΔQ を決められない場合は状態を記録します。
 - `fdd_bilstm`（研究3）は下記の全帯域 NMSE を5電力で保存します。評価完了時に `train_summary.json` の `evaluation_status` は `full_band_nmse`、`run_status.json` は `complete` になります。
@@ -340,7 +340,7 @@ done
 
 ## 単一偏波の実施契約（F23）
 
-研究2・6は**部分再現の計画**です。実規模の教師生成・学習・独立評価は未実施です。設定は [cgan](../../configs/forward/paper/cgan.yaml)・[cgan_1000km](../../configs/forward/paper/cgan_1000km.yaml)・[fno](../../configs/forward/paper/fno.yaml)、未確認の条件は各 YAML の `assumptions` に残します。
+研究2・4・6は**部分再現の計画**です。実規模の教師生成・学習・独立評価は未実施です。設定は [cgan](../../configs/forward/paper/cgan.yaml)・[cgan_1000km](../../configs/forward/paper/cgan_1000km.yaml)・[pino](../../configs/forward/paper/pino.yaml)・[fno](../../configs/forward/paper/fno.yaml)、未確認の条件は各 YAML の `assumptions` に残します。
 
 ### 共有の伝搬器でスカラーNLSEを解く
 
@@ -401,6 +401,51 @@ done
 
 - **損失の注意**　本文の生成器の損失は log(1−D(G)) です。図8の収束値0.66は正ですが、識別器が均衡したときのこの項は約−0.80です。本文に従い、図とは合わせていません。
 - **乗算数と時間**　`published_count` は原報のデータ長で式(8)・(10)を計算し、本文の値と並べます。`complexity` と `reference_complexity` は共通の計数規則です。原報の計時はRTX 2080 Tiなので、速度比は計算しません。
+
+### 研究4　スパンごとのPINO
+
+| 区分 | 条件 |
+| --- | --- |
+| 確認済み（原報） | SP 16QAM、14 GBd、80 km×4、−3/0/+3 dBm、各808シンボル、送信OSNR 30 dB、窓4＋8＋4、I・Qの枝と (z, t) の幹、NLSE残差と入力信号の損失、教師の対なし、NF 5 dB。スパンNの網はN−1の網の重みから始め、その出力を増幅しASEを加えた場で学習 |
+| 総説経由 | D＝17、γ＝1.3（原報は文献10と同じとだけ記載） |
+| 仮定（未確認） | 4 sps、RRC 0.1、損失0.2 dB/km、OSNRの帯域0.1 nm、網の層・幅・基底数・活性化、2つの損失の重み、第2スパン以降の更新数と学習率、教師の刻み |
+| 原報から変えた点 | 学習率と重みを検証の教師で選ぶ（損失には使わない）。OOK・QPSKは省略 |
+
+- **学習の経路**　[transfer_training.py](../../src/optical_comm/forward/transfer_training.py) がスパンを順に学習します。第1スパンは通常の候補選択と本学習、第2〜4スパンは前の網の重みから始める `transfer` 段だけです。学習に使う場は、808シンボルの送信場と、前の網の出力に√GとASEを加えた場だけです。全スパンで重みを共有する共通のPINOは変えていません。
+- **教師**　訓練分割はなく、検証（1フレーム×8,192シンボル×3電力）だけを精密SSFMで作ります。検証は各スパンの1段NMSEで、入力は教師の場です。
+- **更新数**　原報の図2(a)は600×10² epochです。1更新で3電力×808シンボルと同じ2,424シンボルを引くので、60,000更新をこれに対応させました。第2〜4スパンは第1スパンの実更新数の1/4、学習率は選んだ値の0.3倍です。原報は「速く学習できる」とだけ書いています。
+- **費用の記録**　`train_summary.json` の `spans` に、スパンごとの更新数、所要時間、損失計算の時間、検証値を残します。重みは `span1`〜`span4` と、4個をまとめた `best.pt` に保存します。
+- **シンボルMSE**　`points[].symbol_mse_80_km` は、第1スパン後の誤差 |モデル−精密SSFM|² を1シンボルの4サンプルで平均し、送信電力で割った値です。5×10⁻⁴未満の割合（`share_below`）、中央値、95%点を残します。原報は「送信電力で正規化」とだけ書き、スパン損失を戻すかは書いていません。図3の波形は送信時と同程度の振幅なので、増幅後の `after_gain` を近い読み方とし、増幅前の `before_gain`（16 dB小さい）も並べます。
+- **320 km**　独立testは4フレーム×8,192シンボルです。全4スパンの累積NMSEと、CDC後・1スパン10段DBP後のSNR差を3電力で残します。原報の図4は星座だけで、電力と数値がありません。
+- **送信雑音**　OSNR 30 dBの雑音は送信場のXに加えます。乱数はフレームのseedの第4系列で、精密SSFMとモデルに同じ場を入れます。
+
+### 実行手順（F23）
+
+実行許可後、上記と同じmain・環境で、計画ごとに `generate`、`train` の順に実行します。
+
+```bash
+for plan in fno cgan cgan_1000km pino; do
+  for action in generate train; do
+    .venv-nlc/bin/python -m optical_comm.forward.paper --plan "$plan" "$action" --device cuda || break 2
+  done
+done
+```
+
+### F23の見積もり
+
+教師は下記の見積式を使います。x は fno が0.222（M＝65,536）、cgan と cgan_1000km が1（M＝262,144）、pino が0.104（M＝32,768）です。刻み数は各計画の電力ごとの実数です。学習は、同じ幅のFNO、CGAN、PINOの共通本学習の実測（8.4、22、31 ms/更新、検証込み）から外挿しました。CGANはバッチと窓が小さいため、下端を5 ms/更新と仮定します。PINOの下端は20 ms/更新の仮定です。評価は精密SSFMの再伝搬に、受信処理と計時の予備として仮定した0.1〜0.25時間を足した値です。
+
+| 計画 | 教師 MiB | 刻み検査 GPU h | 生成 GPU h | 選択＋学習 GPU h | 評価 GPU h | 合計 GPU h |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fno | 472.4 | 0.001–0.003 | 0.001–0.005 | 0.10–0.12 | 0.10–0.26 | 0.20–0.39 |
+| cgan | 115.5 | 0.005–0.013 | 0.001–0.004 | 0.05–0.25 | 0.10–0.26 | 0.16–0.53 |
+| cgan_1000km | 351.8 | 0.024–0.063 | 0.016–0.044 | 0.05–0.25 | 0.10–0.26 | 0.19–0.62 |
+| pino | 16.6 | 0.001 | 0.001 | 0.61–0.96 | 0.10–0.26 | 0.71–1.23 |
+
+- pinoの学習は、候補6,000、第1スパン60,000、第2〜4スパン15,000×3の計111,000更新です。1スパンの上限は第1が45分、以後が各11分です。
+- `cgan_1000km` を160,000更新にすると、学習は0.2〜1.0時間になります。`max_updates` と `patience` の変更だけで、教師は作り直しません。
+- ホストメモリは、最大のファイル（1000 kmの訓練、352 MB）と照合中のバイト列約270 MBにライブラリを足した値で、1件6 GiBの予約に収まる見込みです。GPUに置く学習データは最大でも1000 kmの約270 MBです。モデル・勾配・FFTの作業領域は含まず、ピークは実行時に確認します。
+- いずれも実測前の値です。
 
 ## GPU時間の見積もり（当初案）
 

@@ -38,14 +38,37 @@ class Launches:
         if not set(powers).issubset(split.powers_dbm):
             raise ValueError("PINO needs training seeds at all requested powers")
         links = [ForwardLink.build(channel, p, split.symbols, device) for p in powers]
+        return cls.launch(links, dataset.root_seed, split.frames, scale)
+
+    @classmethod
+    def launch(
+        cls, links: list[ForwardLink], root_seed: int, frames: int, scale: float
+    ) -> Launches:
+        """Launch fields of the training seeds, ``frames`` for each link in turn."""
         fields = []
         for link in links:
-            for i in range(split.frames):
-                seed = frame_seed(dataset.root_seed, "train", link.launch_power_dbm, i)
+            for i in range(frames):
+                seed = frame_seed(root_seed, "train", link.launch_power_dbm, i)
                 fields.append(link.launch(seed)[2])
-        x0 = torch.stack(fields)
-        inputs = field_to_steps((x0 / scale).to(torch.complex64), channel.signal.sps_sim)
-        return cls(inputs, x0, links, dataset.root_seed, scale)
+        return cls.of(torch.stack(fields), links, root_seed, scale)
+
+    @classmethod
+    def of(cls, x0: Tensor, links: list[ForwardLink], root_seed: int, scale: float) -> Launches:
+        signal = (x0[:, : links[0].polarizations] / scale).to(torch.complex64)
+        inputs = field_to_steps(signal, links[0].channel.signal.sps_sim)
+        return cls(inputs, x0, links, root_seed, scale)
+
+    @torch.no_grad()
+    def advance(self, model: PINOSpan, batch_positions: int, amplifier: int) -> Launches:
+        """The next span's launches: this model's output with the gain and ASE of its EDFA."""
+        frames = len(self.fields) // len(self.links)
+        factory = surrogate_factory(model, self.scale, batch_positions)
+        fields = []
+        for row, x in enumerate(self.fields):
+            link = self.links[row // frames]
+            seed = frame_seed(self.seed, "train", link.launch_power_dbm, row % frames)
+            fields.append(link.amplify(factory(link)(x, 0), seed, amplifier))
+        return self.of(torch.stack(fields), self.links, self.seed, self.scale)
 
     @property
     def positions(self) -> int:

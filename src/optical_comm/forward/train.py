@@ -69,7 +69,7 @@ type TrainingSpans = Literal["all"] | list[int]
 
 SEQ_MODELS = ("seq2seq", "param_seq2seq", "staged_seq2seq", "coded_seq2seq")
 # Their configs carry the fibre constants and scale of the channel they are trained on.
-PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino")
+PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino", "pino_link")
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,7 @@ class ModelSpec:
             if self.windows or self.pads:
                 raise ValueError("full-frame operators have a fixed training crop")
             return [dict(self.config)]
-        if self.model in (*SEQ_MODELS, "pino"):
+        if self.model in (*SEQ_MODELS, "pino", "pino_sp", "pino_link"):
             if self.windows or not self.pads or min(self.pads) < 0:
                 raise ValueError("block models need non-negative padding candidates")
             return [dict(self.config, pad=m) for m in self.pads]
@@ -802,8 +802,16 @@ class _Trainer:
             possibly_unconverged=first["stop_reason"] != "early_stopping"
             or last["stop_reason"] == "time_limit",
         )
-        loaded, info = load_best(best_path, str(device))
-        check = validate(loaded, self.val, cfg.batch_positions)
+        return self.reload()
+
+    def score(self, model: SpanSurrogate) -> dict[str, Any]:
+        return validate(model, self.val, self.cfg.batch_positions)
+
+    def reload(self) -> SpanSurrogate:
+        """The best checkpoint, after it reproduced its recorded validation."""
+        device = str(self.train.inputs.device)
+        loaded, info = load_best(self.directory / "best.pt", device)
+        check = self.score(loaded)
         expected = self.summary["best"]["validation"]
         matches = info == self.summary["best"] and validation_matches(expected, check)
         self.summary["reload_check"] = {"matched": matches, "validation": check}
@@ -941,6 +949,21 @@ def run_training(
                 val = load_examples(
                     dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
                 )
+            elif spec.model == "pino_link":
+                # Launch signals only. The teacher of the validation split ranks checkpoints.
+                spans = [
+                    ForwardLink.build(
+                        channel.with_overrides({"fiber": {"n_spans": 1}}),
+                        power,
+                        spec.config["launch_symbols"],
+                        device,
+                    )
+                    for power in cfg.powers_dbm
+                ]
+                train = Launches.launch(spans, manifest["config"]["root_seed"], 1, cfg.scale)
+                val = load_examples(
+                    dataset_id, "val", cfg, channel, fdd=False, device=device, root=dataset_root
+                )
             elif MODELS[spec.model][0].kind == "link":
                 cgan = spec.model != "direct_bilstm"
                 train, val = _link_examples(
@@ -976,7 +999,14 @@ def run_training(
                     for split in ("train", "val")
                 )
             summary["train_positions"] = train.positions
-            model = _Trainer(spec, cfg, train, val, directory, summary).fit()
+            if spec.model == "pino_link":
+                from optical_comm.forward.transfer_training import LinkTrainer
+
+                trainer: _Trainer = LinkTrainer(spec, cfg, train, val, directory, summary)
+            else:
+                trainer = _Trainer(spec, cfg, train, val, directory, summary)
+            model = trainer.fit()
+            del trainer
             del train, val
             summary["epochs"] = (
                 summary["updates"] * cfg.batch_positions / summary["train_positions"]

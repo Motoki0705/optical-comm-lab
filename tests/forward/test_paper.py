@@ -25,9 +25,10 @@ from optical_comm.simulation.config import load_channel_config
 PAPER = Path(__file__).resolve().parents[2] / "configs" / "forward" / "paper"
 PLANS = sorted(PAPER.glob("*.yaml"))
 LINK = {"cgan", "cgan_1000km"}  # whole-link maps, whose teachers keep no span fields
-SCALAR = {"fno", *LINK}  # single-polarization studies
+UNPAIRED = {"pino"}  # trained on launch signals, without a training teacher
+SCALAR = {"fno", *LINK, *UNPAIRED}  # single-polarization studies
 # The one stored power of a test sweep.
-OWN_TEST = {"param_seq2seq": 3.5, "fno": 0.0, "cgan": 0.0, "cgan_1000km": 0.0}
+OWN_TEST = {"param_seq2seq": 3.5} | dict.fromkeys(SCALAR, 0.0)
 
 
 def test_paper_inventory() -> None:
@@ -73,7 +74,7 @@ def test_paper_plan(path: Path) -> None:
     assert resolved.dataset_id == paper.load_plan(path).dataset_id
     assert resolved.dataset_id.startswith(f"{data.name}-")
     assert data.channel == link.name and data.name == f"fwd_{name}"
-    assert set(data.splits) == {"train", "val", "test"}
+    assert set(data.splits) == {"val", "test"} | (set() if path.stem in UNPAIRED else {"train"})
     assert len({power_dir(p) for p in cfg.powers_dbm}) == len(cfg.powers_dbm)
     for role, split in data.splits.items():
         # A test sweep stores only seeds and symbols, under one power key.
