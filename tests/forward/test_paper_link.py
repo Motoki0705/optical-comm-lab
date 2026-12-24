@@ -452,18 +452,30 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     assert summary["best"]["validation"]["score"] == pytest.approx(0.27030297135837417, rel=1e-6)
 
 
-def test_common_cgan_and_pino_losses_are_unchanged():
+@pytest.fixture
+def float64():
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(previous)
+
+
+def test_common_cgan_and_pino_losses_are_unchanged(float64):
     # Values computed at 5d584ad, before both had a single-polarization version.
+    # Biases before a BatchNorm have zero gradient up to rounding. In float32 the residue is as
+    # large as Adam's eps, and the first discriminator step turns it into a CPU-dependent change.
     torch.manual_seed(3)
     cgan = build_model("cgan", {"half_window": 2, "width": 8}, 4)
     judge = cgan.discriminator()
     optimizer = torch.optim.Adam(judge.parameters(), lr=0.001)
     x, y = torch.randn(16, 5, 17), torch.randn(16, 1, 16)
     losses = train._adversarial_loss(cgan, x, y, judge, optimizer, 1.0)
-    assert [float(v) for v in losses] == pytest.approx([16.508403778, 1.7695554495], rel=1e-6)
+    expected = [16.9626051614, 1.60164244936717]
+    assert [float(v) for v in losses] == pytest.approx(expected, rel=1e-9, abs=0)
     pino = build_model("pino", {"width": 8, "basis": 4, "points": 3}, 4)
     losses = pino.losses(torch.randn(4, 20, 16), torch.Generator().manual_seed(1))
-    assert [float(v) for v in losses] == pytest.approx([1.2263371900e-4, 1.0863840580], rel=1e-5)
+    expected = [4.47669639570617e-5, 1.07955674354291]
+    assert [float(v) for v in losses] == pytest.approx(expected, rel=1e-9, abs=0)
 
 
 @pytest.mark.parametrize(
