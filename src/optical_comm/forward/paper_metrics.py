@@ -1131,26 +1131,47 @@ def _ofdm_count(factory: Model, test: ForwardLink) -> Record:
 BAND_SHARE = 0.99
 
 
+def _with_sums(sums: Record) -> Record:
+    """The ratio of every pair of sums, null without an error, and the sums themselves."""
+    ratios = {
+        name: None if s["sum_sq_error"] is None else s["sum_sq_error"] / s["sum_sq_signal"]
+        for name, s in sums.items()
+    }
+    return dict(ratios, sums=sums)
+
+
 def _spectrum_errors(
-    model: Sequence[np.ndarray], reference: Sequence[np.ndarray], rate_ghz: float
+    model: Sequence[np.ndarray] | None, reference: Sequence[np.ndarray], rate_ghz: float
 ) -> Record:
-    """nMSE of the power spectrum, and how much of the field error is out of band."""
+    """nMSE of the power spectrum, and how much of the field error is out of band.
+
+    Without a model the band and the sums of the reference remain."""
     frequency = np.abs(np.fft.fftfreq(reference[0].size, 1 / rate_ghz))
     lines = np.abs(np.fft.fft(reference)) ** 2  # [frame, bin]
-    difference = np.abs(np.fft.fft(model)) ** 2 - lines
-    error = np.sum(np.abs(np.fft.fft(np.subtract(model, reference))) ** 2, axis=0)
     ascending = np.argsort(frequency)
     inside = np.cumsum(lines.sum(axis=0)[ascending])
     edge = frequency[ascending][np.searchsorted(inside, BAND_SHARE * inside[-1])]
-    total = float(np.sum(error))
+    first_bins = {"nmse": 0, "nmse_without_carrier": 1}
+    sums: Record = {
+        name: dict(sum_sq_error=None, sum_sq_signal=float(np.sum(lines[:, k:] ** 2)))
+        for name, k in first_bins.items()
+    }
+    share = None
+    if model is not None:
+        difference = np.abs(np.fft.fft(model)) ** 2 - lines
+        for name, k in first_bins.items():
+            sums[name]["sum_sq_error"] = float(np.sum(difference[:, k:] ** 2))
+        error = np.sum(np.abs(np.fft.fft(np.subtract(model, reference))) ** 2, axis=0)
+        if total := float(np.sum(error)):
+            share = float(np.sum(error[frequency > edge])) / total
     return dict(
-        nmse=float(np.sum(difference**2) / np.sum(lines**2)),
-        nmse_without_carrier=float(np.sum(difference[:, 1:] ** 2) / np.sum(lines[:, 1:] ** 2)),
+        **_with_sums(sums),
         band_ghz=float(edge),
-        error_share_outside=float(np.sum(error[frequency > edge])) / total if total else None,
+        error_share_outside=share,
         definition="sum((S_model - S_reference)²)/sum(S_reference²) with S = |FFT(E)|² of whole "
         "frames, all bins and frames pooled, without smoothing. The carrier line at frequency "
-        "zero holds much of the power, so the sum without it is given as well. "
+        "zero holds much of the power, so the ratio without it is given as well. sums: numerator "
+        "and denominator of each ratio. "
         f"error_share_outside: error energy at |f| > band_ghz, the band with {BAND_SHARE:.0%} of "
         "the reference's power",
     )
@@ -1205,18 +1226,19 @@ def _imdd(
         "frame to the mean power P, so the spacing of a frame differs from the nominal one with "
         "its share of each level, by about 1 % for 16,384 symbols. Negative: closed",
     )
-    errors: Record = {**evaluate.waveform_errors(model, reference)}
-    spectrum = None
-    if all(map(math.isfinite, errors.values())):
-        spectrum = _spectrum_errors(model, reference, sps * channel.signal.symbol_rate_gbaud)
-        detection["model"] = _decisions(model, sent, thresholds, link)
-    else:
+    sums: Record = {**evaluate.waveform_sums(model, reference)}
+    errors = _with_sums(sums)
+    failed = not all(math.isfinite(errors[name]) for name in sums)
+    if failed:
         errors = dict(
-            dict.fromkeys(errors),
+            _with_sums({name: {**s, "sum_sq_error": None} for name, s in sums.items()}),
             status="diverged",
             first_diverged_span=link.n_spans,
             reason="non-finite received field of the whole-link map",
         )
+    else:
+        detection["model"] = _decisions(model, sent, thresholds, link)
+    rate_ghz = sps * channel.signal.symbol_rate_gbaud
     limits = {
         "distance": ("振幅nMSE", f"{name} 20–80 km"),
         "power": ("波形nMSE", "0〜15 dBm 20–80 km"),
@@ -1230,7 +1252,8 @@ def _imdd(
         dispersion_ps_per_nm_km=channel.fiber.dispersion_ps_per_nm_km,
         nmse_definition="sum((f(model) - f(precise SSFM))²)/sum(f(precise SSFM)²) of the received "
         "field after the ideal gain, X polarization only (Y is empty), all samples and frames "
-        "pooled before division. nmse: complex field, amplitude_nmse: |E|, power_nmse: |E|²",
+        "pooled before division. nmse: complex field, amplitude_nmse: |E|, power_nmse: |E|². "
+        "sums: numerator and denominator of each",
         reported_values={
             key: _reported(1, metric, condition=condition)[metric]
             for key, (metric, condition) in limits.items()
@@ -1240,7 +1263,7 @@ def _imdd(
         "sweep, and an optical low-pass filter that this network does not have.",
         y_skipped=Y_SKIPPED,
         **errors,
-        spectrum=spectrum,
+        spectrum=_spectrum_errors(None if failed else model, reference, rate_ghz),
         direct_detection=detection,
         complexity=count,
         reference_complexity=runner.physics_count("precise", link),

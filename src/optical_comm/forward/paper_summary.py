@@ -23,7 +23,6 @@ from optical_comm.data.storage import canonical_json, default_dataset_root, repo
 from optical_comm.forward import (
     data,
     evaluate,
-    intensity,
     paper,
     paper_metrics,
     paper_studies,
@@ -63,8 +62,6 @@ FIBRES = {
 }
 ASE = {False: "ASEなし", True: "ASEあり"}
 OFDM_COUNTED = "256副搬送波 200 OFDM symbols 1600 km"
-# summary.py names the models of the common track. The scalar model has the metric of its twin.
-summary.SELECTION_METRICS.setdefault("direct_bilstm_sp", summary.SELECTION_METRICS["direct_bilstm"])
 
 
 def _times(measured: float, reported: float) -> float:
@@ -1325,40 +1322,25 @@ def _ofdm(run: Run) -> Values:
     return values | {"重み行列": _value(count, "transformer")}
 
 
-def _check_detection(r: Record, plan: PaperPlan) -> None:
-    """Repeat what a record says about the precise SSFM from the stored fields.
-
-    The errors of study 1 come without energies. This binds a record to the format, the
-    fibre and the power of its files instead."""
-    splits = [
-        data.load_span_split(plan.dataset_id, r["power_dbm"], name, arrays=("x_rx", "tx_symbols"))
-        for name in ("train", "test")
-    ]
-    levels, signal = paper_studies.IMDD_PLANS[plan.model.name][0], plan.channel.signal
-    known, sent = (np.rint(s.tx_symbols[:, 0].real * (levels - 1)).astype(int) for s in splits)
-    current = intensity.detect(splits[0].x_rx[:, 0], signal.sps_sim)
-    means = np.array([current[known == k].mean() for k in range(levels)])
-    thresholds = (means[1:] + means[:-1]) / 2
-    fields = [*splits[1].x_rx[:, 0].astype(np.complex128)]
-    link = ForwardLink.build(plan.channel, r["power_dbm"], splits[1].n_symbols, "cpu")
-    expected = paper_metrics._decisions(fields, sent, thresholds, link)
-    found, detection = r["direct_detection"]["reference"], r["direct_detection"]
-    _check(
-        detection["symbols"] == sent.size
-        and np.allclose(detection["thresholds_w"], thresholds, rtol=REPEATED, atol=0)
-        and found["symbol_errors"] == expected["symbol_errors"]
-        and np.allclose(found["eye_opening"], expected["eye_opening"], rtol=0, atol=REPEATED),
-        "detection of the precise SSFM",
-    )
-    if r["spectrum"] is not None:
-        rate = signal.sps_sim * signal.symbol_rate_gbaud
-        band = paper_metrics._spectrum_errors(fields, fields, rate)["band_ghz"]
-        _check(r["spectrum"]["band_ghz"] == band, "band of the precise SSFM")
+def _check_sums(row: Record, stored: Record, lost: str) -> None:
+    """Each ratio from its own sums, over the reference sums of the stored fields."""
+    for key, reference in stored.items():
+        sums = row["sums"][key]
+        _check(
+            math.isclose(sums["sum_sq_signal"], reference["sum_sq_signal"], rel_tol=REPEATED),
+            f"study 1 reference sum of {key}",
+        )
+        if lost:
+            _check(row[key] is sums["sum_sq_error"] is None, "errors of a diverged model")
+        else:
+            error, signal = _energies(sums)
+            _check(row[key] == error / signal, f"study 1 ratio {key}")
 
 
 def _imdd(run: Run) -> Values:
     """Study 1: one format over one fibre, at every launch power."""
-    levels, km, dispersion = paper_studies.IMDD_PLANS[run.plan.model.name]
+    plan, signal = run.plan, run.plan.channel.signal
+    levels, km, dispersion = paper_studies.IMDD_PLANS[plan.model.name]
     values: Values = {}
     for r in run.records:
         _check(
@@ -1366,32 +1348,35 @@ def _imdd(run: Run) -> Values:
             == (FORMATS[levels], km, dispersion),
             "study 1 fibre",
         )
-        _check_detection(r, run.plan)
-        point = f"{FIBRES[run.plan.model.name]} {r['power_dbm']:g} dBm"
-        errors = [r[key] for key in ("nmse", "amplitude_nmse", "power_nmse")]
-        spectrum, detection = r["spectrum"], r["direct_detection"]
-        if lost := _lost(r):
-            _check({*errors, spectrum, detection["model"]} == {None}, "errors of a diverged model")
+        split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("x_rx",))
+        fields = [*split.x_rx[:, 0].astype(np.complex128)]
+        rate = signal.sps_sim * signal.symbol_rate_gbaud
+        stored = paper_metrics._spectrum_errors(None, fields, rate)
+        spectrum, detection, lost = r["spectrum"], r["direct_detection"], _lost(r)
+        _check_sums(r, evaluate.waveform_sums(fields, fields), lost)
+        _check_sums(spectrum, stored["sums"], lost)
+        _check(spectrum["band_ghz"] == stored["band_ghz"], "band of the precise SSFM")
+        point = f"{FIBRES[plan.model.name]} {r['power_dbm']:g} dBm"
+        if lost:
+            _check(detection["model"] is None, "detection of a diverged model")
             for label in ("複素場", "振幅", "スペクトル", "搬送波を除くスペクトル"):
                 values[f"{point} {label}"] = None, lost
             continue
-        field, amplitude, power = errors
-        # An amplitude never differs by more than the complex field does.
-        _check(0 <= amplitude <= field * (1 + REPEATED) and 0 <= power < math.inf, "nMSE")
+        symbols = len(fields) * split.n_symbols
         wrong = [detection[system]["symbol_errors"] for system in ("model", "reference")]
-        _check(0 <= wrong[0] <= detection["symbols"], "symbol errors")
+        _check(
+            detection["symbols"] == symbols and all(0 <= n <= symbols for n in wrong),
+            "symbol errors",
+        )
         share, outside = spectrum["error_share_outside"], ""
         if share is not None:
             _check(0 <= share <= 1, "error outside the band")
             outside = f"場の誤差の{share:.0%}は、基準の電力の99 %を含む帯域の外"
+        others = "振幅では{amplitude_nmse:.3g}、電力では{power_nmse:.3g}".format(**r)
+        detected = "検波後の判定誤りはモデル{}個、精密SSFM {}個".format(*wrong)
         values |= {
-            f"{point} 複素場": _value(r, "nmse", f"振幅では{amplitude:.3g}、電力では{power:.3g}"),
-            f"{point} 振幅": _value(
-                r,
-                "amplitude_nmse",
-                "検波後の判定誤りはモデル{}個、精密SSFM {}個".format(*wrong)
-                + f"（{detection['symbols']:,}シンボル）",
-            ),
+            f"{point} 複素場": _value(r, "nmse", others),
+            f"{point} 振幅": _value(r, "amplitude_nmse", f"{detected}（{symbols:,}シンボル）"),
             f"{point} スペクトル": _value(spectrum, "nmse", outside),
             f"{point} 搬送波を除くスペクトル": _value(spectrum, "nmse_without_carrier", outside),
         }
@@ -1841,8 +1826,7 @@ run_id と dataset_id は計画上の識別子、git_commit は採用した実�
 集計は全候補・全検証時点の指標から選択スコアを再計算し、
 [追跡した manifest](../../../datasets/) と実行側の全分割・全電力の配列ハッシュを照合する。
 基準エネルギーは、test の HDF5 に電界がある研究では保存した電界から、送信電力を掃引する
-研究では電力比から、研究5では test の seed で作り直した送信場から確認する。研究1の記録は
-誤差の比だけなので、保存した電界を検波し直し、記録にある基準の検波結果と照合する。
+研究では電力比から、研究5では test の seed で作り直した送信場から確認する。
 重みの読込や推論は行わない。
 別ディレクトリに出し、キューの進行や版の違いを確認する。
 

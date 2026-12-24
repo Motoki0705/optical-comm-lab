@@ -54,6 +54,7 @@ COST = "real_mults_per_pol_symbol"
 # Validation metric that ranks the checkpoints. All other models use the span "nmse".
 SELECTION_METRICS = {
     "direct_bilstm": "received_nmse",
+    "direct_bilstm_sp": "received_nmse",
     "cgan": "abs_delta_snr_db",
     "cgan_sp": "received_power_nmse",
 }

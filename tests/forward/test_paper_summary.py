@@ -810,6 +810,10 @@ def bump(value):
 
 
 CDC_0 = ("transmission", "cdc", 0)
+RATIOS = [
+    *(((), key) for key in ("nmse", "amplitude_nmse", "power_nmse")),
+    *((("spectrum",), key) for key in ("nmse", "nmse_without_carrier")),
+]
 TAMPERED = [
     ("ssfm_fno", 0, assign(*CDC_0, "model_snr_db", value=bump), "pooled SNR"),
     ("ssfm_fno", 0, scaled(("chained", 0)), "study 12 reference energy span 10"),
@@ -856,9 +860,17 @@ TAMPERED = [
     ("ofdm_transformer", 4, assign("points", 3, "dbp", 0, "model_snr_db", value=bump), "pooled"),
     ("ofdm_transformer", 4, assign("published_count", "per_sample", value=bump), "count"),
     ("ofdm_transformer", None, assign("reload_check", "validation", "score", value=0), "score"),
-    ("direct_bilstm", 10, assign("direct_detection", "thresholds_w", 0, value=bump), "detection"),
+    ("direct_bilstm", 10, assign("direct_detection", "symbols", value=1), "symbol errors"),
     ("direct_bilstm", 10, assign("spectrum", "band_ghz", value=bump), "band of the precise"),
-    ("direct_bilstm", 0, assign("amplitude_nmse", value=lambda v: 100 * v), "nMSE"),
+    # A ratio alone, and both of its sums behind the same ratio.
+    *(
+        ("direct_bilstm", 0, assign(*at, key, value=bump), f"study 1 ratio {key}")
+        for at, key in RATIOS
+    ),
+    *(
+        ("direct_bilstm", 0, scaled((*at, "sums", key)), f"study 1 reference sum of {key}")
+        for at, key in RATIOS
+    ),
     ("direct_bilstm", 0, assign("dispersion_ps_per_nm_km", value=32), "study 1 fibre"),
     ("direct_bilstm", None, assign("best", "validation", "score", value=bump), "best validation"),
 ]
@@ -876,11 +888,11 @@ def test_reject_altered_new_run(new_records, name, power, change, reason):
 
 
 def test_record_of_another_power(new_records):
-    """The errors of study 1 have no energies. The detected precise SSFM names the power."""
+    """The reference sums of study 1 name the power of the fields behind them."""
     root = new_records("direct_bilstm")
     other = metrics(root, "direct_bilstm", 10)
     altered(root, "direct_bilstm", 5, lambda r: r.update(other, power_dbm=5.0))
-    assert_rejected(root, "direct_bilstm", "detection of the precise SSFM")
+    assert_rejected(root, "direct_bilstm", "study 1 reference sum of nmse")
 
 
 def test_a_finished_fibre_does_not_wait_for_the_others(new_records):
