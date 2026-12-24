@@ -174,7 +174,7 @@ def influence_figure(
     """Influence of every input position, and how much of the given context is used."""
     names = list(data)
     fig = Figure(figsize=(16, 0.48 * len(names) + 2.4), layout="constrained")
-    strip, reach, quality = fig.subplots(1, 3, width_ratios=[2.1, 1.15, 0.6])
+    strip, total, reach, quality = fig.subplots(1, 4, width_ratios=[2.0, 0.6, 1.0, 0.55])
     y = np.arange(len(names))[::-1]
     peak = max(float(d.share[d.offset != 0].max()) for d in data.values())
     norm = LogNorm(peak * 1e-5, peak)
@@ -202,6 +202,18 @@ def influence_figure(
     )
 
     for height, name in zip(y, names, strict=True):
+        percent = 100 * (1 - data[name].own)
+        total.plot([0, percent], [height] * 2, color=COLORS[0], lw=3, solid_capstyle="butt")
+        total.plot(percent, height, "o", ms=8, color=COLORS[0])
+        text = f"{percent:.1f}" if percent >= 0.05 else "0.05 未満"
+        total.annotate(
+            text, (percent, height), (8, 0), textcoords="offset points", va="center", color=TEXT
+        )
+    total.set_xlim(0, 1.45 * max(100 * (1 - d.own) for d in data.values()))
+    total.set_xlabel("前後のシンボルの割合 [%]", color=TEXT)
+    total.set_title("2. 前後から受ける影響の合計", fontsize=11, color=TEXT)
+
+    for height, name in zip(y, names, strict=True):
         d = data[name]
         given = max(int(-d.offset[0]), int(d.offset[-1]))
         reach.plot([1, given], [height] * 2, color="#dcdcdc", lw=9, solid_capstyle="butt")
@@ -214,15 +226,15 @@ def influence_figure(
     reach.set_xscale("log", base=2)
     reach.xaxis.set_major_formatter(StrMethodFormatter("{x:g}"))
     reach.set_xlabel("前後のシンボル数", color=TEXT)
-    reach.set_title("2. 渡した範囲と、実際に使っている範囲", fontsize=11, color=TEXT)
+    reach.set_title("3. 渡した範囲と、実際に使っている範囲", fontsize=11, color=TEXT)
     if spread is not None:
         reach.axvline(spread / 2, color=TEXT, lw=1, ls="--", label="分散による広がり（片側）")
     fig.legend(loc="outside lower right", ncols=4, frameon=False, fontsize=9.5)
     for height, name in zip(y, names, strict=True):
         quality.plot(q_db[name].q_db, height, "o", ms=8, color=TEXT)
     quality.set_xlabel("Q [dB]", color=TEXT)
-    quality.set_title("3. 精度", fontsize=11, color=TEXT)
-    for ax in (strip, reach, quality):
+    quality.set_title("4. 精度", fontsize=11, color=TEXT)
+    for ax in (strip, total, reach, quality):
         _style(ax)
         ax.set_yticks(y, [short(n) for n in names] if ax is strip else [""] * len(names))
         ax.tick_params(axis="y", length=0)
