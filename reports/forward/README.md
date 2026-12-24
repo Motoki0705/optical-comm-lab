@@ -211,7 +211,7 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 
 **照合結果（`c278d7d`）**　保存記録から再集計し、共通 CSV の 69 行は改行コードをそろえて一致し、論文 CSV の 74 行は収録版と完全に一致した。共通図は日時・描画 ID・行末空白を正規化して一致し、論文図と論文 README も一致した。§3 の全方式の計算量・差・秒数・停止理由、§4 の NMSE と停止時点、§5 の比較点を CSV と学習記録に照合した。`CUDA_VISIBLE_DEVICES="" python -m pytest -m "not gpu"` は 806 件合格、5 件選択外。
 
-全 15 研究の比較点を並べた現在の論文 CSV は 261 行で、うち 216 行は未実施の 10 件の比較点である。保存記録から再集計した CSV・図・README は、収録版（`5af22fd`）と完全に一致した。
+全 15 研究の比較点を並べた現在の論文 CSV は 261 行で、うち 216 行は未実施の 10 件の比較点である。保存記録から再集計した CSV・図・README は、収録版（`bf2fa4e`）と完全に一致した。
 
 ### 共通条件を空の出力先から実行する場合
 
@@ -317,4 +317,5 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#122](https://github.com/Motoki0705/optical-comm-lab/pull/122) | 2026-12-25 | forward: studies 6, 2 and 4, single-polarization plans (#78) | `650ade9` |
 | [#123](https://github.com/Motoki0705/optical-comm-lab/pull/123) | 2026-12-25 | forward: study 8, FDD-Transformer on 21 WDM channels with its baselines (#78) | `de6b9c4` |
 | [#124](https://github.com/Motoki0705/optical-comm-lab/pull/124) | 2026-12-25 | Forward: paper-condition plan for study 5 (single-polarization CO-OFDM) | `deb9d62` |
-| [#125](https://github.com/Motoki0705/optical-comm-lab/pull/125) | 未マージ（2026-12-25 確認） | Forward: paper-condition plans for study 1 (OOK and PAM4 with direct detection) | — |
+| [#125](https://github.com/Motoki0705/optical-comm-lab/pull/125) | 2026-12-25 | Forward: paper-condition plans for study 1 (OOK and PAM4 with direct detection) | `31c68a3` |
+| 本集計の PR | 未マージ | 全 15 研究の論文条件の集計と本報告の更新 | — |
