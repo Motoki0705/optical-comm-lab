@@ -1,10 +1,12 @@
 """Evaluation against the precise SSFM: limits, monotonicity, counting and the run record."""
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from optical_comm.experiments import runner as experiment_runner
 from optical_comm.forward import complexity, physics, runner
 from optical_comm.forward.data import ForwardDatasetConfig, SplitSpec, generate, load_span_split
 from optical_comm.forward.evaluate import (
@@ -112,6 +114,19 @@ def test_physics_cli_preserves_existing_q64_results(tmp_path, monkeypatch):
         runner.main(["--dataset", "waveform", "--methods", "linear", "--device", "cpu"])
     assert saved.read_bytes() == original
     assert list(method.iterdir()) == [saved.parent]
+
+
+def test_physics_cli_refuses_uncountable_frames_before_the_gpu(tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path))
+    monkeypatch.setattr(experiment_runner, "gpu_lock", lambda: pytest.fail("GPU lock"))
+    cfg = replace(CFG, splits={"test": SplitSpec(1, 15360, (0.0,))})
+    (tmp_path / "waveform").mkdir()
+    manifest = {"dataset_id": "waveform", "config": cfg.content()}
+    (tmp_path / "waveform/manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="15360 symbols .* power-of-two FFT length"):
+        runner.main(["--dataset", "waveform", "--methods", "linear", "--device", "cuda"])
+    assert not (tmp_path / "outputs").exists()
 
 
 def test_evaluation_preserves_result_created_during_computation(data, tmp_path):

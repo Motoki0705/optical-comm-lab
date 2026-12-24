@@ -10,7 +10,16 @@ import torch
 import yaml
 
 from optical_comm.data.storage import config_digest
-from optical_comm.forward import complexity, evaluate, link, paper, physics, runner, train
+from optical_comm.forward import (
+    complexity,
+    evaluate,
+    link,
+    paper,
+    paper_metrics,
+    physics,
+    runner,
+    train,
+)
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS, build_model
@@ -365,6 +374,38 @@ def test_reference_known_error_and_divergence(tiny):
     (gain,) = bad["improvement"]
     assert gain["status"] == "diverged"
     assert gain["nmse_reduction"] is gain["abs_snr_error_reduction_db"] is None
+    for reason in (gain["nmse_skipped"], gain["snr_skipped"]):
+        assert reason.startswith("model: non-finite model field") and "coarse" not in reason
+
+
+@pytest.mark.parametrize(("failing", "system"), [(2, "model"), (4, "coarse_ssfm")])
+def test_receiver_failure_keeps_the_field_comparison(tiny, monkeypatch, failing, system):
+    # Reference then model for the learned chain, then the same for the fixed step.
+    recover, calls = evaluate.recovered_symbols, 0
+
+    def receiver(*args):
+        nonlocal calls
+        calls += 1
+        if calls == failing:
+            raise FloatingPointError
+        return recover(*args)
+
+    monkeypatch.setattr(evaluate, "recovered_symbols", receiver)
+    monkeypatch.setattr(paper_metrics.timing, "measure", lambda *args: {"measured": True})
+    r = paper.STUDIES[11].evaluate(
+        tiny, "receiver", physics.coarse_ssfm(2), 0, device="cpu", count={}
+    )
+    assert calls == 4 and r["status"] == "diverged" and "receiver" in r["reason"]
+    lost, kept = (r, r["coarse_ssfm"]) if system == "model" else (r["coarse_ssfm"], r)
+    assert lost["transmission"]["cdc"][0]["abs_delta_snr_db"] is None
+    assert kept["transmission"]["cdc"][0]["abs_delta_snr_db"] is not None
+    # Both chains stayed finite, so their errors, difference and timing remain.
+    before, after = (rows["chained"][-1]["nmse"] for rows in (r["coarse_ssfm"], r))
+    (gain,) = r["improvement"]
+    assert gain["nmse_reduction"] == before - after != 0 and "nmse_skipped" not in gain
+    assert gain["abs_snr_error_reduction_db"] is None and gain["status"] == "diverged"
+    assert gain["snr_skipped"] == f"{system}: non-finite model receiver or CDC output"
+    assert r["timing"] == r["coarse_ssfm"]["timing"] == {"measured": True}
 
 
 MODEL_FILES = (
@@ -384,6 +425,9 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     keys = ("dataset_id", "channel_hash", "candidates", "training", "training_spans")
     plans = [paper.load_plan(name).resolved() for name in PLANS]
     assert config_digest([{k: plan[k] for k in keys} for plan in plans]) == "c47d94d26882"
+    # Study 11 as added after that, computed at b4be8ae.
+    plan = paper.load_plan(NAME).resolved()
+    assert config_digest([{k: plan[k] for k in keys}]) == "9c56e7b746c6"
 
     # The common Learned SSFM still learns from single spans, on synthetic pairs.
     spec = train.load_model_spec(NAME)
@@ -403,3 +447,31 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     pairs = train.Examples(x, y, cfg.powers_dbm)
     train._Trainer(spec, cfg, pairs, pairs, tmp_path, summary).fit()
     assert summary["best"]["validation"]["score"] == pytest.approx(0.27030297135837417, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("name", "score"),
+    [("seq2seq_fdd", -0.003510824514650799), ("param_seq2seq", -0.004753990932131852)],
+)
+def test_common_seq2seq_training_is_unchanged(name, score, tmp_path):
+    # Values computed at b4be8ae, before models had separate windows for stage 2.
+    spec = train.load_model_spec(name)
+    spec = replace(spec, config=dict(spec.config, block=32, hidden=8, layers=1), pads=[8])
+    cfg = replace(
+        train.load_training_config(),
+        batch_positions=128,
+        candidate_updates=2,
+        max_updates=12,
+        validation_interval=4,
+        transfer_min_updates=4,
+    )
+    generator = torch.Generator().manual_seed(1)
+    x = torch.randn(6, 256, 16, generator=generator)
+    y = x + 0.1 * torch.randn(6, 256, 16, generator=generator)
+    (tmp_path / "tmp").mkdir()
+    summary = dict(sps=4, candidates=[], stages=[], updates=0)
+    pairs = train.Examples(x, y, cfg.powers_dbm)
+    train._Trainer(spec, cfg, pairs, pairs, tmp_path, summary).fit()
+    stages = [(s["stage"], s["block"], s["updates"]) for s in summary["stages"]]
+    assert stages == [("main", 16, 8), ("transfer", 32, 4)]
+    assert summary["best"]["validation"]["score"] == pytest.approx(score, abs=1e-6)

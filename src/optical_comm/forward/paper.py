@@ -1,4 +1,4 @@
-"""Generate teachers or train and evaluate one original-paper plan (forward #78)."""
+"""Check the steps, generate teachers or train and evaluate one original-paper plan (#78)."""
 
 from __future__ import annotations
 
@@ -13,12 +13,18 @@ from typing import Any
 
 import torch
 
-from optical_comm.data.storage import load_config_mapping
+from optical_comm.data.storage import (
+    MANIFEST_NAME,
+    default_dataset_root,
+    load_config_mapping,
+    read_manifest,
+)
 from optical_comm.experiments.runner import gpu_lock
 from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
+from optical_comm.forward.teacher_steps import compare_steps, record_holds
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
 
@@ -80,18 +86,57 @@ def load_plan(name: str | Path) -> PaperPlan:
     spans = values["training_spans"]
     train.check_training_spans(spans, channel.fiber.n_spans)
     powers = tuple(training.powers_dbm)
+    # A study with its own test split checks that split itself.
+    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].own_test]
     if (
         set(dataset.splits) != set(data.SPLITS)
-        or any(not s.store_spans or s.powers_dbm != powers for s in dataset.splits.values())
+        or any(not s.store_spans or s.powers_dbm != powers for s in paired)
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
         raise ValueError("paper plans need span teachers at all training powers in each split")
+    if STUDIES[study].count_link and any(
+        s.symbols & (s.symbols - 1) for s in dataset.splits.values()
+    ):
+        raise ValueError(f"study {study} counts multiplications and needs power-of-two frames")
     plan = PaperPlan(study, channel, dataset, model, training, spans, values)
     STUDIES[study].check(plan)
     return plan
 
 
+def _lock(device: str) -> contextlib.AbstractContextManager[Any]:
+    return gpu_lock() if torch.device(device).type == "cuda" else contextlib.nullcontext()
+
+
+def check_steps(plan: PaperPlan, device: str) -> dict[str, Any]:
+    """Fail when the teacher's step error is not negligible for this study."""
+    rule = STUDIES[plan.study].step_rule
+    if rule is None:
+        raise ValueError(f"study {plan.study} has no teacher step check")
+    with _lock(device):
+        record = compare_steps(plan, rule, device)
+    print(json.dumps(record), flush=True)
+    if not record["passed"]:
+        raise RuntimeError(f"study {plan.study}: the teacher step error is above the limit")
+    return record
+
+
+def _step_check(plan: PaperPlan, device: str) -> dict[str, Any] | None:
+    """The passing record that these teachers need, from their manifest or from a new check."""
+    rule = STUDIES[plan.study].step_rule
+    if rule is None:
+        return None
+    directory = default_dataset_root() / plan.dataset_id
+    if (directory / MANIFEST_NAME).is_file():
+        record = read_manifest(directory).get("step_check")
+        if record_holds(plan, rule, record):
+            print(f"step check of {plan.dataset_id} already passed", flush=True)
+            return record
+    return check_steps(plan, device)
+
+
 def generate(plan: PaperPlan, device: str) -> str:
+    # Finish the check, and release its GPU lock, before any teacher file or directory.
+    step_check = _step_check(plan, device)
     source = shlex.quote(data._relative(plan.dataset.source))
     return data.generate(
         plan.dataset,
@@ -99,17 +144,21 @@ def generate(plan: PaperPlan, device: str) -> str:
         channel=plan.channel,
         regenerate=f"python -m optical_comm.forward.paper --plan {source} generate"
         f" --device {shlex.quote(device)}",
-        file_lock=gpu_lock if torch.device(device).type == "cuda" else contextlib.nullcontext,
+        file_lock=lambda: _lock(device),
+        step_check=step_check,
     )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, help="forward/paper name or YAML path")
-    parser.add_argument("action", choices=("generate", "train"))
+    parser.add_argument("action", choices=("check-steps", "generate", "train"))
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args(argv)
     plan = load_plan(args.plan)
+    if args.action == "check-steps":
+        check_steps(plan, args.device)
+        return
     if args.action == "generate":
         print(json.dumps({"dataset_id": generate(plan, args.device)}))
         return

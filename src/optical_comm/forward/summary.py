@@ -35,6 +35,7 @@ from optical_comm.forward.evaluate import (
     GUARD_SYMBOLS,
     PAPER_TARGET_BER,
     fixed_dbp,
+    loaded_q_status,
     paired_difference,
 )
 from optical_comm.forward.link import ForwardLink
@@ -227,13 +228,9 @@ def _receiver(t: Record, comparison: str, q: SplitSpec) -> Record:
     br = noise["ber_reference"]
     dq = noise["delta_q_db"]
     _check(0 <= br <= 1 and 0 <= noise["ber_model"] <= 1, "loaded BER")
-    if b["ber"] > target:
-        status = "reference_above_target"
-    elif abs(br - target) > 1 / b["bits"]:
-        status = "target_missed"
-    else:
+    status = loaded_q_status(noise, b)
+    if status in ("target_met", "undefined_q"):
         _check(dq == _difference(q_from_ber(noise["ber_model"]), q_from_ber(br)), "loaded Q")
-        status = "target_met" if dq is not None else "undefined_q"
     return dict(
         delta_snr_db=delta["delta_snr_db"],
         delta_q_db=delta["delta_q_db"],

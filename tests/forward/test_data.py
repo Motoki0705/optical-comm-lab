@@ -9,6 +9,7 @@ import pytest
 
 from optical_comm.data.generation import frame_seed
 from optical_comm.forward.data import (
+    SplitSpec,
     generate,
     load_forward_dataset_config,
     load_span_split,
@@ -32,6 +33,17 @@ def test_power_directory_names():
     assert [power_dir(p) for p in (0.0, 3.0, -3.0, 1.5, 0.25)] == [
         "p+0.0dBm", "p+3.0dBm", "p-3.0dBm", "p+1.5dBm", "p+0.25dBm",
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize("symbols", [1024, 1029, 1344, 1536, 15000, 16384, 16800])
+def test_frame_lengths_with_small_prime_factors(symbols):
+    assert SplitSpec(1, symbols, (0.0,)).symbols == symbols
+
+
+@pytest.mark.parametrize("symbols", [0, -1024, 960, 1023, 1025, 1100, 16384 * 11])
+def test_other_frame_lengths_are_rejected(symbols):
+    with pytest.raises(ValueError, match="symbols >= 1024"):
+        SplitSpec(1, symbols, (0.0,))
 
 
 def test_shapes_and_span_relation(tiny):

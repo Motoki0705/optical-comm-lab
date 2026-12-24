@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from optical_comm.data.storage import repo_root
+from optical_comm.data.storage import default_dataset_root, read_manifest, repo_root
 from optical_comm.experiments.spec import outputs_root as shared_outputs_root
 from optical_comm.forward import complexity, physics, timing
 from optical_comm.forward.data import SpanSplit, load_span_split, power_dir
@@ -445,6 +445,21 @@ def evaluate_method(
     return record
 
 
+def check_common_test(manifest: dict[str, Any], channel: ChannelConfig) -> None:
+    """Refuse a common dataset before any work when its test frames cannot be counted.
+
+    Every common method is compared by its multiplications, so this does not
+    depend on whether one model uses an FFT itself.
+    """
+    symbols = manifest["config"]["splits"]["test"]["symbols"]
+    n = symbols * channel.signal.sps_sim
+    if not complexity.countable_fft(n):
+        raise ValueError(
+            f"{manifest['dataset_id']}: test frames of {symbols} symbols need an FFT of length "
+            f"{n}, but the radix-2 counting rule requires a power-of-two FFT length"
+        )
+
+
 def physics_count(method: str, link: ForwardLink) -> dict[str, Any]:
     return complexity.ssfm_link_count(
         link.n_symbols,
@@ -468,6 +483,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     for method in args.methods:
         for power in args.powers:
             _new_metrics_path(args.track, method, power)
+    manifest = read_manifest(default_dataset_root() / args.dataset)
+    check_common_test(manifest, load_channel_config(manifest["config"]["channel"]))
     lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext
     if args.device.startswith("cuda"):
         from optical_comm.experiments.runner import gpu_lock

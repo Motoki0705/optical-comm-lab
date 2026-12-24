@@ -72,6 +72,16 @@ CONFIG_KIND = "forward/dataset"
 ARRAYS = ("x", "y", "x_rx", "tx_symbols", "tx_bits")
 
 
+def smooth_length(n: int) -> bool:
+    """Only the prime factors 2, 3, 5 and 7, so that every FFT of a frame stays fast."""
+    if n < 1:
+        return False
+    for prime in (2, 3, 5, 7):
+        while n % prime == 0:
+            n //= prime
+    return n == 1
+
+
 @dataclass(frozen=True)
 class SplitSpec:
     """Frames, frame length and launch powers of one split."""
@@ -85,8 +95,11 @@ class SplitSpec:
         powers = tuple(float(p) + 0.0 for p in self.powers_dbm)
         if not powers or len(set(powers)) != len(powers):
             raise ValueError("powers_dbm must be a non-empty list of distinct values")
-        if self.frames < 1 or self.symbols < 1024 or self.symbols & (self.symbols - 1):
-            raise ValueError("need frames >= 1 and a power-of-two symbols >= 1024")
+        # WDM needs N * spacing / rate to be an integer, which 2^k cannot give for every grid.
+        if self.frames < 1 or self.symbols < 1024 or not smooth_length(self.symbols):
+            raise ValueError(
+                "need frames >= 1 and symbols >= 1024 without prime factors other than 2, 3, 5, 7"
+            )
         object.__setattr__(self, "powers_dbm", powers)
 
 
@@ -369,11 +382,13 @@ def generate(
     channel: ChannelConfig | None = None,
     regenerate: str | None = None,
     file_lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
+    step_check: Mapping[str, Any] | None = None,
 ) -> str:
     """Generate, or verify and reuse, every file; return the dataset id.
 
     ``file_lock`` is entered around the propagation of each file (the shared GPU
-    lock for CUDA runs), so the GPU is released between files.
+    lock for CUDA runs), so the GPU is released between files. ``step_check`` is
+    the passing record of ``forward.teacher_steps``, stored before the first file.
     """
     if channel is None:
         channel = load_channel_config(cfg.channel)
@@ -409,6 +424,9 @@ def generate(
                 manifest["seed_rule"] += "; P=0 for all test powers (shared bits and ASE)"
             if cfg.test_root_seed is not None:
                 manifest["seed_rule"] += "; test only uses test_root_seed and P=0"
+        if step_check is not None and manifest.get("step_check") != step_check:
+            manifest["step_check"] = step_check
+            write_manifest(dataset_dir, manifest)
         for power, split in cfg.files():
             key = f"{power_dir(power)}/{split}.h5"
             path = dataset_dir / key

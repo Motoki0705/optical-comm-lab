@@ -14,9 +14,13 @@ from optical_comm.forward.models.base import SpanSurrogate
 from optical_comm.forward.models.bilstm import (
     BiLSTMConfig,
     BiLSTMSpan,
+    CodedSeq2SeqConfig,
+    CodedSeq2SeqSpan,
     ParamSeq2SeqSpan,
     Seq2SeqConfig,
     Seq2SeqSpan,
+    StagedSeq2SeqConfig,
+    StagedSeq2SeqSpan,
 )
 from optical_comm.forward.models.co_lstm import CoLSTMConfig, CoLSTMSpan
 from optical_comm.forward.models.deeponet import DeepONetConfig, DeepONetSpan
@@ -45,9 +49,11 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "cgan": (CGAN, CGANConfig),
     "ofdm_transformer": (OFDMTransformerSpan, OFDMTransformerConfig),
     "param_seq2seq": (ParamSeq2SeqSpan, Seq2SeqConfig),
+    "coded_seq2seq": (CodedSeq2SeqSpan, CodedSeq2SeqConfig),
     "seno": (SENOSpan, SENOConfig),
     "seno_samples": (SampleSENOSpan, SampleSENOConfig),
     "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),
+    "staged_seq2seq": (StagedSeq2SeqSpan, StagedSeq2SeqConfig),
     "transformer": (TransformerSpan, TransformerConfig),
     "learned_ssfm": (LearnedSSFMSpan, LearnedSSFMConfig),
     "learned_ssfm_link": (LinkSSFMSpan, LinkSSFMConfig),

@@ -25,7 +25,7 @@ model:
     - "Exclude the seven-channel case (10 km step, 0.01 km teacher): rate, spacing and power unconfirmed."
     - "Common Adam, budget and validation selection replace the unavailable training settings."
   assumptions:
-    - "80 km x 10 = 800 km, inside the reported range beyond 640 km. Span length and evaluated distance unconfirmed."
+    - "80 km x 10 = 800 km. The reported range beyond 640 km belongs to the speed-up. Span length and the distance of the SNR difference unconfirmed."
     - "DP-16QAM, 32 GBd, 4 sps, 0 dBm. Polarization, modulation, rate and power unconfirmed."
     - "Sharing rule unconfirmed. Compare independent coefficients per span with one set for all spans on validation only."
     - "Equation, learned list and tap count unavailable. Per step one dispersion length fraction, one normalized Manakov phase coefficient and 17 real taps on total DP intensity (±2 symbols). Fixed loss. Start at the fixed symmetric one-step SSFM."

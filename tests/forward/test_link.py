@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from optical_comm.baselines.dbp import DbpConfig, dbp_equalize
 from optical_comm.dsp.chain import common_dsp
 from optical_comm.forward.link import ForwardLink, reference_steps
 from optical_comm.simulation.config import load_channel_config
@@ -87,3 +88,35 @@ def test_precise_chain_matches_shared_propagate_link():
     shared = propagate_link(TEST, x0.cpu().numpy(), 5.0, seed, "cpu")
     ours = link.propagate(x0, seed).cpu().numpy().astype(np.complex128)
     assert np.array_equal(ours, shared.field)
+
+
+@pytest.mark.parametrize(
+    ("rate", "spacing", "rolloff", "n_symbols", "too_short"),
+    [(140.0, 150.0, 0.05, 1344, 1024), (30.0, 50.0, 0.1, 1536, 2048)],
+)
+def test_wdm_grids_on_lengths_that_are_not_powers_of_two(
+    rate, spacing, rolloff, n_symbols, too_short
+):
+    signal = dict(
+        symbol_rate_gbaud=rate, channel_spacing_ghz=spacing, rolloff=rolloff, n_channels=5
+    )
+    channel = TEST.with_overrides(
+        {"signal": {**signal, "sps_sim": 20}, "fiber": {"n_spans": 2}, "amplifier": {"ase": False}}
+    )
+    seed = np.random.SeedSequence(8)
+    with pytest.raises(ValueError, match="integer number of frequency bins"):
+        ForwardLink.build(channel, 2.0, too_short, "cpu").launch(seed)
+    # Transmitter, propagator, front end and DSP agree with the shared frame simulator.
+    link = ForwardLink.build(channel, 2.0, n_symbols, "cpu")
+    reference = simulate_frame(channel, 2.0, n_symbols, seed, device="cpu")
+    _, symbols, x = link.launch(seed)
+    received = link.propagate(x, seed)
+    assert np.array_equal(link.receive(received), reference.rx_predsp)
+    assert np.array_equal(symbols, reference.tx_symbols)
+    # Without Kerr effect both receivers undo the link of the centre channel exactly.
+    linear = channel.with_overrides({"fiber": {"gamma_per_w_km": 0.0}})
+    link = ForwardLink.build(linear, 2.0, n_symbols, "cpu")
+    rx = link.receive(link.propagate(x, seed))
+    dbp = dbp_equalize(rx, symbols, linear, DbpConfig(steps_per_span=3, sps=20), "cpu")
+    for recovered in (common_dsp(rx, symbols, linear), dbp):
+        assert np.abs(recovered.symbols - symbols).max() < 1e-4

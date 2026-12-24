@@ -9,10 +9,15 @@
   steps; a per-step linear head returns the ``k`` central symbols at once. The
   block length ``k`` can change between training stages (weights do not depend
   on it): the transfer schedule is set by the training configuration.
+* ``staged_seq2seq`` (same paper, original windows): the two training stages and
+  inference each have their own margins and block length.
+* ``coded_seq2seq`` (Shi et al. 2025, OE 33, 40851): staged windows and the four
+  link codes of the paper joined to every input step.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import torch
@@ -92,13 +97,17 @@ class Seq2SeqSpan(SpanSurrogate):
             raise ValueError("block must be >= 1")
         self.block = block
 
+    def start_stage(self, transfer: bool, initial_block: int) -> None:
+        """Set the training window of stage 1 or 2. Here both use the inference margins."""
+        self.set_block(self.config.block if transfer else initial_block)
+
     def context(self) -> SpanContext:
         out = self.block if self.training else self.config.block
         return SpanContext(self.config.pad, out, self.config.pad)
 
     def forward(self, x: Tensor) -> Tensor:
         h, _ = self.lstm(x)
-        pad = self.config.pad
+        pad = self.context().left
         return self.head(h[:, pad : h.shape[1] - pad])
 
     def op_count(self) -> WindowOps:
@@ -107,6 +116,36 @@ class Seq2SeqSpan(SpanSurrogate):
         mults, evals = lstm_ops(ctx.length, self.lstm.input_size, c.hidden, c.layers, True)
         mults += linear_ops(ctx.out, 2 * c.hidden, self.features)
         return WindowOps(mults, evals, self.n_params(), ctx.out, "block output")
+
+
+@dataclass(frozen=True)
+class StagedSeq2SeqConfig(Seq2SeqConfig):
+    """``pad`` and ``block`` describe inference and validation only. Stage 1 is
+    ``initial_pad`` around the training config's ``initial_block``."""
+
+    initial_pad: int = 20
+    transfer_block: int = 600
+    transfer_pad: int = 20
+
+
+class StagedSeq2SeqSpan(Seq2SeqSpan):
+    name = "staged_seq2seq"
+
+    def __init__(self, config: StagedSeq2SeqConfig, sps: int) -> None:
+        super().__init__(config, sps)
+        if min(config.pad, config.initial_pad, config.transfer_pad) < 0:
+            raise ValueError("margins must be non-negative")
+        self.start_stage(True, config.transfer_block)
+
+    def start_stage(self, transfer: bool, initial_block: int) -> None:
+        c = self.config
+        self.margin = c.transfer_pad if transfer else c.initial_pad
+        self.set_block(c.transfer_block if transfer else initial_block)
+
+    def context(self) -> SpanContext:
+        if not self.training:
+            return super().context()
+        return SpanContext(self.margin, self.block, self.margin)
 
 
 class ParamSeq2SeqSpan(Seq2SeqSpan):
@@ -134,4 +173,54 @@ class ParamSeq2SeqSpan(Seq2SeqSpan):
             ops,
             real_mults=ops.real_mults + linear_ops(1, 1, self.code_width),
             notes="One power projection per block, broadcast to all BiLSTM inputs.",
+        )
+
+
+@dataclass(frozen=True)
+class CodedSeq2SeqConfig(StagedSeq2SeqConfig):
+    """Codes that do not change with the launch power: span length / 80 km, sample
+    interval in ps and symbol rate / channel spacing."""
+
+    fixed_codes: Sequence[float] = (1.0, 5 / 3, 0.6)
+
+
+class CodedSeq2SeqSpan(StagedSeq2SeqSpan):
+    """Mean power per channel in mW and the three fixed codes, each expanded from 1 to 4.
+
+    Trained at one length, rate and spacing, the three fixed codes only shift the
+    LSTM inputs by a constant. They keep the paper's 96 inputs but teach nothing
+    about other lengths or rates.
+    """
+
+    name = "coded_seq2seq"
+    requires_power = True
+    codes = 4
+    code_width = 4 * codes
+
+    def __init__(self, config: CodedSeq2SeqConfig, sps: int) -> None:
+        super().__init__(config, sps)
+        if not config.fdd or len(config.fixed_codes) != self.codes - 1:
+            raise ValueError("coded_seq2seq requires FDD and three fixed codes")
+        self.encoders = nn.ModuleList(nn.Linear(1, 4) for _ in range(self.codes))
+        fixed = torch.tensor(config.fixed_codes, dtype=torch.float32)
+        self.register_buffer("fixed", fixed, persistent=False)
+
+    def code_vector(self, power_mw: Tensor) -> Tensor:
+        """``[B, 4]`` codes of the nominal powers ``[B, 1]``, in the order of the paper."""
+        return torch.cat((power_mw, self.fixed.expand(len(power_mw), -1)), dim=1)
+
+    def forward(self, x: Tensor) -> Tensor:
+        if x.shape[-1] != self.features + 1:
+            raise ValueError("expected waveform features and nominal launch power in mW")
+        codes = self.code_vector(x[:, 0, -1:]).split(1, dim=1)
+        expanded = torch.cat([f(c) for f, c in zip(self.encoders, codes, strict=True)], dim=1)
+        steps = expanded.unsqueeze(1).expand(-1, x.shape[1], -1)
+        return super().forward(torch.cat((x[..., :-1], steps), dim=-1))
+
+    def op_count(self) -> WindowOps:
+        ops = super().op_count()
+        return replace(
+            ops,
+            real_mults=ops.real_mults + linear_ops(self.codes, 1, 4),
+            notes="Four code projections per block, broadcast to all BiLSTM inputs.",
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from optical_comm.forward import evaluate, paper_metrics, runner
 from optical_comm.forward.physics import SpanFnFactory
 from optical_comm.forward.surrogate import SpanMap, chain_count
+from optical_comm.forward.teacher_steps import StepRule, longest_step_km
 
 if TYPE_CHECKING:
     from optical_comm.forward.paper import PaperPlan
@@ -22,6 +24,8 @@ class Study:
     evaluator: Callable[..., dict[str, Any]]
     status: str | None
     count_link: bool = True
+    step_rule: StepRule | None = None  # required before generating a wide-band teacher
+    own_test: bool = False  # the test split holds only seeds and symbols for a sweep
 
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model != self.model:
@@ -33,7 +37,8 @@ class Study:
     ) -> dict[str, Any]:
         # Also protect callers that construct/replace a plan without load_plan.
         self.check(plan)
-        if power not in plan.training.powers_dbm:
+        # Equal to the training powers unless the study keeps its own test split.
+        if power not in plan.dataset.splits["test"].powers_dbm:
             raise ValueError(f"unexpected test power {power} for study {plan.study}")
         if self.count_link and isinstance(factory, SpanMap):
             symbols = plan.dataset.splits["test"].symbols
@@ -122,6 +127,105 @@ def _learned_link(plan: PaperPlan) -> None:
         )
 
 
+def _wdm(
+    plan: PaperPlan,
+    *,
+    rate: float,
+    spacing: float,
+    rolloff: float,
+    spans: int,
+    powers: tuple[float, ...],
+) -> None:
+    """Five carriers with ASE, and every span of each training frame."""
+    ch, signal = plan.channel, plan.channel.signal
+    found = (
+        signal.n_channels,
+        signal.modulation_order,
+        signal.symbol_rate_gbaud,
+        signal.channel_spacing_ghz,
+        signal.rolloff,
+        signal.sps_sim,
+        signal.precompensation_fraction,
+        ch.fiber.n_spans,
+        ch.fiber.span_length_km,
+        ch.amplifier.ase,
+        ch.amplifier.noise_figure_db,
+    )
+    lengths = {s.symbols for s in plan.dataset.splits.values()}
+    total_mw = [5 * 10 ** (p / 10) for p in powers]
+    max_step_km = min(0.1, longest_step_km(ch))
+    if (
+        found != (5, 16, rate, spacing, rolloff, 20, 0, spans, 80, True, 5)
+        or ch.ssfm.max_step_km is None
+        or ch.ssfm.max_step_km > max_step_km
+        or ch.ssfm.max_nonlinear_phase_deg > 0.05
+        or tuple(plan.training.powers_dbm) != powers
+        or not all(map(math.isclose, plan.training.scale_powers_mw, total_mw))
+        or plan.training_spans != "all"
+        or len(lengths) != 1
+    ):
+        raise ValueError(
+            f"study {plan.study} requires 5 x {rate} GBd DP-16QAM on a {spacing} GHz grid at "
+            f"20 sps, roll-off {rolloff}, {spans} x 80 km with ASE and NF 5 dB, "
+            f"<={max_step_km:.4f} km and <=0.05 degree steps, all spans at {powers} dBm per "
+            "channel, the total power as scale and one frame length"
+        )
+    (symbols,) = lengths
+    if not float(symbols * spacing / rate).is_integer():
+        raise ValueError(f"study {plan.study}: {spacing} GHz is not on an FFT bin")
+    if symbols <= 2 * evaluate.GUARD_SYMBOLS:
+        raise ValueError(f"study {plan.study}: no symbols remain after guard removal")
+
+
+def _windows(plan: PaperPlan, inference: tuple[int, int], *stages: tuple[int, int]) -> None:
+    """(margin, block) of inference, stage 1 and stage 2, the margin on each side."""
+    config, fit = plan.model.config, plan.training
+    found = (
+        (*plan.model.pads, config.get("block")),
+        (config.get("initial_pad"), fit.initial_block),
+        (config.get("transfer_pad"), config.get("transfer_block")),
+    )
+    if found != (inference, *stages) or not config.get("fdd"):
+        raise ValueError(
+            f"study {plan.study} requires FDD and (margin, block) windows {inference} in "
+            f"inference and {stages} in the two training stages"
+        )
+    blocks = [block for _, block in stages]
+    if any(fit.batch_positions % b for b in blocks) or any(
+        s.symbols % inference[1] for s in plan.dataset.splits.values()
+    ):
+        raise ValueError(f"study {plan.study}: blocks must divide the batch and every frame")
+
+
+def _seq2seq(plan: PaperPlan) -> None:
+    _wdm(plan, rate=140, spacing=150, rolloff=0.05, spans=15, powers=(8.5,))
+    _windows(plan, (200, 600), (20, 20), (20, 600))
+    # Stage 2 runs for 4.5% of the updates of stage 1, without the common minimum.
+    if (plan.training.transfer_fraction, plan.training.transfer_min_updates) != (0.045, 1):
+        raise ValueError("study 10 requires 4.5% of stage 1's updates in stage 2")
+
+
+def _coded(plan: PaperPlan) -> None:
+    powers = paper_metrics.CODED_TRAINING_DBM
+    _wdm(plan, rate=30, spacing=50, rolloff=0.1, spans=10, powers=powers)
+    _windows(plan, (40, 1000), (20, 20), (40, 300))
+    test = plan.dataset.splits["test"]
+    codes = plan.model.config.get("fixed_codes", ())
+    expected = paper_metrics.fixed_link_codes(plan.channel)
+    if len(codes) != 3 or not all(map(math.isclose, codes, expected)):
+        raise ValueError(f"study 14 requires the fixed codes {expected} of its channel")
+    if (
+        test.powers_dbm != (3.5,)
+        or test.store_spans
+        or plan.dataset.test_root_seed != 780314
+        or plan.dataset.root_seed == plan.dataset.test_root_seed
+    ):
+        raise ValueError(
+            "study 14 requires a test split of seeds and symbols only, stored at 3.5 dBm with "
+            "its own root seed. The evaluation launches it at every test power"
+        )
+
+
 STUDIES = {
     3: Study(
         "bilstm",
@@ -135,6 +239,19 @@ STUDIES = {
         lambda p: runner.check_distance_cdc(p.channel),
         runner.evaluate_distance_cdc,
         "distance_cdc_snr",
+    ),
+    10: Study(
+        "staged_seq2seq",
+        _seq2seq,
+        paper_metrics.evaluate_seq2seq,
+        "full_band_nmse_and_cdc",
+        count_link=False,
+        step_rule=StepRule(
+            power_dbm=8.5,
+            fine_step_km=0.005,
+            max_nmse=0.0037 / 100,
+            basis="1/100 of the reported NMSE 0.0037 at 1200 km",
+        ),
     ),
     13: Study("kno", lambda p: None, partial(runner.evaluate_method, track="paper"), None),
     12: Study(
@@ -154,6 +271,22 @@ STUDIES = {
         partial(_single, rate=28, spans=10, powers=(-3, 0, 3), ase=True),
         paper_metrics.evaluate_deeponet,
         "span_nmse_and_cdc",
+    ),
+    14: Study(
+        "coded_seq2seq",
+        _coded,
+        paper_metrics.evaluate_coded,
+        "power_sweep_q",
+        count_link=False,
+        step_rule=StepRule(
+            power_dbm=7.0,
+            fine_step_km=0.01,
+            max_nmse=0.0037 / 100,
+            basis="0.004 dB = 1/10 of the smallest reported mean Q error. NMSE limit of study 10",
+            max_snr_db=0.004,
+            receivers=tuple(paper_metrics.CODED_RECEIVERS),
+        ),
+        own_test=True,
     ),
     15: Study("seno_samples", _seno, paper_metrics.evaluate_seno, "seno_nmse", count_link=False),
 }

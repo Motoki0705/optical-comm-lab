@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 import pytest
 import torch
 
+from optical_comm.data.storage import write_manifest
 from optical_comm.forward import data, train
 from optical_comm.forward.evaluate import one_step_errors
 from optical_comm.forward.link import ForwardLink
@@ -290,6 +291,79 @@ def test_cli_evaluate_after_reload_with_q_dataset(teachers, tmp_path, monkeypatc
         assert metrics["provenance"]["validation"] == summary["best"]["validation"]
         assert metrics["complexity"]["windows_per_span"] == 4096 // 32
         assert len(metrics["chained"]) == 3 and "dbp" in metrics["transmission"]
+
+
+class Loading(Exception):
+    """The examples were requested, after every check of the frame lengths."""
+
+
+@pytest.fixture
+def lengths(tmp_path, monkeypatch):
+    """Common runs on manifests with the given test and Q frame lengths, stopped at loading."""
+    tiny = data.load_forward_dataset_config("tiny")
+    channel = load_channel_config(tiny.channel)
+
+    def dataset(**symbols):
+        splits = {k: data.SplitSpec(1, n, POWERS) for k, n in symbols.items()}
+        cfg = replace(tiny, splits=splits)
+        dataset_id = data.dataset_id_for(cfg, channel)
+        manifest = {"dataset_id": dataset_id, "config": cfg.content(), "files": {}}
+        (tmp_path / "datasets" / dataset_id).mkdir(parents=True, exist_ok=True)
+        write_manifest(tmp_path / "datasets" / dataset_id, manifest)
+        return dataset_id
+
+    def loading(*args, **kwargs):
+        raise Loading
+
+    monkeypatch.setattr(train, "load_examples", loading)
+    monkeypatch.setattr(train._Trainer, "fit", lambda self: pytest.fail("unexpected training"))
+
+    def run(name, test, q=None, *, evaluate=True):
+        train.run_training(
+            small_spec(name),
+            TINY,
+            dataset(train=1024, val=1024, test=test),
+            q_dataset_id=dataset(test=q) if q else None,
+            device="cpu",
+            root=tmp_path / "runs",
+            dataset_root=tmp_path / "datasets",
+            evaluate=evaluate,
+        )
+
+    return run
+
+
+@pytest.mark.parametrize("name", ["fdd_bilstm", "bilstm", "fno"])
+def test_uncountable_test_frames_stop_a_common_run_before_training(lengths, tmp_path, name):
+    message = r"15360 symbols .* length 61440, .* counting rule requires a power-of-two FFT length"
+    with pytest.raises(ValueError, match=message):
+        lengths(name, 15360)
+    out = tmp_path / "runs/common" / name
+    assert json.loads((out / "run_status.json").read_text())["status"] == "failed"
+    summary = json.loads((out / "train_summary.json").read_text())
+    assert summary["updates"] == 0 and not summary["candidates"]
+    assert "61440" in summary["exception"]
+
+
+@pytest.mark.parametrize(
+    "name,test,q,evaluate",
+    [
+        ("fdd_bilstm", 4096, None, True),
+        ("fdd_bilstm", 15360, None, False),  # nothing is counted
+        ("seq2seq_fdd", 4096, 15360, True),  # 480 blocks of 32
+        ("fdd_bilstm", 4096, 3000, True),  # one output symbol per window
+        ("fno", 4096, 3000, True),  # whole frames
+    ],
+)
+def test_other_frame_lengths_reach_the_examples(lengths, name, test, q, evaluate):
+    with pytest.raises(Loading):
+        lengths(name, test, q, evaluate=evaluate)
+
+
+@pytest.mark.parametrize("name", ["seq2seq_fdd", "co_lstm"])
+def test_q_frames_that_the_blocks_cannot_tile_stop_before_training(lengths, name):
+    with pytest.raises(ValueError, match=r"Q frames of 3000 symbols .* output block \[32\]"):
+        lengths(name, 4096, 3000)
 
 
 @pytest.mark.parametrize("stop", ["early_stopping", "time_limit"])

@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
 type TrainingSpans = Literal["all"] | list[int]
 
-SEQ_MODELS = ("seq2seq", "param_seq2seq")
+SEQ_MODELS = ("seq2seq", "param_seq2seq", "staged_seq2seq", "coded_seq2seq")
 # Their configs carry the fibre constants and scale of the channel they are trained on.
 PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino")
 
@@ -586,7 +586,7 @@ class _Trainer:
         candidate = stage == "candidate"
         model.train()
         if isinstance(model, Seq2SeqSpan):
-            model.set_block(model.config.block if stage == "transfer" else cfg.initial_block)
+            model.start_stage(stage == "transfer", cfg.initial_block)
         ctx = model.context()
         power_mw = (
             self.train.power_mw()
@@ -721,7 +721,13 @@ class _Trainer:
         budget = cfg.first_stage_budget() if seq else cfg.max_updates
         if seq:
             block = self.spec.config["block"]
-            if block < 1 or cfg.batch_positions % block or self.val.n_symbols % block:
+            # Stage 2 trains on the inference block unless the model names its own.
+            trained = self.spec.config.get("transfer_block", block)
+            if (
+                min(block, trained) < 1
+                or cfg.batch_positions % trained
+                or self.val.n_symbols % block
+            ):
                 raise ValueError("Seq2Seq block must divide batch_positions and validation length")
         for config in self.spec.candidates():
             for rate in cfg.learning_rates:
@@ -786,6 +792,19 @@ class _Trainer:
         if not matches:
             raise RuntimeError("reloaded best disagrees with recorded validation")
         return loaded
+
+
+def check_q_blocks(spec: ModelSpec, manifest: dict[str, Any], sps: int) -> None:
+    """Q frames are not counted, but the windows of the model must tile them exactly."""
+    symbols = manifest["config"]["splits"]["test"]["symbols"]
+    with torch.random.fork_rng(devices=[]):  # only the layout matters, not the weights
+        models = [build_model(spec.model, config, sps).eval() for config in spec.candidates()]
+    blocks = {model.context().out for model in models if model.kind != "field"}
+    if any(symbols % block for block in blocks):
+        raise ValueError(
+            f"{manifest['dataset_id']}: Q frames of {symbols} symbols are not a multiple of the "
+            f"output block {sorted(blocks)} of {spec.name}"
+        )
 
 
 @contextlib.contextmanager
@@ -874,6 +893,8 @@ def run_training(
             manifest = read_manifest((dataset_root or default_dataset_root()) / dataset_id)
             if paper is None:
                 channel = load_channel_config(manifest["config"]["channel"])
+                if evaluate:
+                    runner.check_common_test(manifest, channel)
             else:
                 channel = paper.channel
                 if (
@@ -886,6 +907,9 @@ def run_training(
             if spec.model in PHYSICS_MODELS:
                 params = span_parameters(channel, cfg.scale)
                 spec = replace(spec, config=dict(spec.config, physics=params))
+            if q_dataset_id is not None:
+                q_manifest = read_manifest((dataset_root or default_dataset_root()) / q_dataset_id)
+                check_q_blocks(spec, q_manifest, channel.signal.sps_sim)
             train: Examples | Launches | TerminalFrames
             val: Examples | LinkValidation | TerminalFrames
             if spec.model == "pino":
@@ -947,7 +971,8 @@ def run_training(
                 if paper is not None:
                     study = STUDIES[paper.study]
                     span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
-                    for power in cfg.powers_dbm:
+                    # Same as the training powers unless a study keeps its own test split.
+                    for power in paper.dataset.splits["test"].powers_dbm:
                         study.evaluate(
                             paper,
                             name,
