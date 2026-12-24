@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -25,7 +25,8 @@ class Study:
     status: str | None
     count_link: bool = True
     step_rule: StepRule | None = None  # required before generating a wide-band teacher
-    own_test: bool = False  # the test split holds only seeds and symbols for a sweep
+    # Launch powers of a test split without span fields, relaunched from its seeds at each one.
+    test_sweep: Callable[[PaperPlan], Sequence[float]] | None = None
     link_teacher: bool = False  # the model maps the whole link and needs no span fields
     unpaired: bool = False  # trained on launch signals only, without a training teacher
 
@@ -310,13 +311,12 @@ STUDIES = {
         paper_metrics.evaluate_cgan,
         "power_nmse_and_snr",
         step_rule=StepRule(
-            power_dbm=4.5,
             fine_step_km=0.01,
             max_nmse=0.0009 / 100,
             basis="1/100 of the smallest reported normalized MSE 0.0009, against the paper's "
             "fixed step of 0.01 km",
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.CGAN_LINKS[p.model.name].tested,
         link_teacher=True,
     ),
     3: Study(
@@ -332,13 +332,12 @@ STUDIES = {
         paper_metrics.evaluate_pino,
         "symbol_mse_and_snr",
         step_rule=StepRule(
-            power_dbm=3.0,
             fine_step_km=0.1,
             max_nmse=5e-4 / 100,
             basis="1/100 of the reported symbol error 5e-4. The paper's step is unknown, so the "
             "reference is the 0.1 km of the other single-carrier studies",
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.PINO_DBM,
         unpaired=True,
     ),
     6: Study(
@@ -347,13 +346,12 @@ STUDIES = {
         paper_metrics.evaluate_fno,
         "power_sweep_nmse_and_snr",
         step_rule=StepRule(
-            power_dbm=5.0,
             fine_step_km=0.1,
             max_nmse=0.002 / 100,
             basis="1/100 of the reported MSE 0.002. The paper's step is unknown, so the "
             "reference is the 0.1 km of the other single-carrier studies",
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.FNO_TEST_DBM,
     ),
     9: Study(
         "co_lstm",
@@ -368,7 +366,6 @@ STUDIES = {
         "full_band_nmse_and_cdc",
         count_link=False,
         step_rule=StepRule(
-            power_dbm=8.5,
             fine_step_km=0.005,
             max_nmse=0.0037 / 100,
             basis="1/100 of the reported NMSE 0.0037 at 1200 km",
@@ -400,14 +397,13 @@ STUDIES = {
         "power_sweep_q",
         count_link=False,
         step_rule=StepRule(
-            power_dbm=7.0,
             fine_step_km=0.01,
             max_nmse=0.0037 / 100,
             basis="0.004 dB = 1/10 of the smallest reported mean Q error. NMSE limit of study 10",
             max_snr_db=0.004,
             receivers=tuple(paper_metrics.CODED_RECEIVERS),
         ),
-        own_test=True,
+        test_sweep=lambda p: paper_metrics.CODED_TEST_DBM,
     ),
     15: Study("seno_samples", _seno, paper_metrics.evaluate_seno, "seno_nmse", count_link=False),
 }

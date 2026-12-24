@@ -47,6 +47,14 @@ class PaperPlan:
     def dataset_id(self) -> str:
         return data.dataset_id_for(self.dataset, self.channel)
 
+    @property
+    def step_check_powers(self) -> tuple[float, ...]:
+        """Lowest and highest power of the precise SSFM, in teachers and the evaluation."""
+        used = [p for split in self.dataset.splits.values() for p in split.powers_dbm]
+        if (sweep := STUDIES[self.study].test_sweep) is not None:
+            used += sweep(self)
+        return tuple(sorted({min(used), max(used)}))
+
     def resolved(self) -> dict[str, Any]:
         """Keep the base/override choices as well as all defaults used for this run."""
         config_type = MODELS[self.model.model][1]
@@ -93,7 +101,7 @@ def load_plan(name: str | Path) -> PaperPlan:
     train.check_training_spans(spans, channel.fiber.n_spans)
     powers = tuple(training.powers_dbm)
     # A study with its own test split checks that split itself.
-    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].own_test]
+    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].test_sweep]
     stored = not STUDIES[study].link_teacher
     needed = set(data.SPLITS) - ({"train"} if STUDIES[study].unpaired else set())
     if (
@@ -127,7 +135,10 @@ def check_steps(plan: PaperPlan, device: str) -> dict[str, Any]:
         record = compare_steps(plan, rule, device)
     print(json.dumps(record), flush=True)
     if not record["passed"]:
-        raise RuntimeError(f"study {plan.study}: the teacher step error is above the limit")
+        failed = [point["power_dbm"] for point in record["points"] if not point["passed"]]
+        raise RuntimeError(
+            f"study {plan.study}: the teacher step error is above the limit at {failed} dBm"
+        )
     return record
 
 

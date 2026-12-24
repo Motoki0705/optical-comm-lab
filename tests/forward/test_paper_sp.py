@@ -10,6 +10,7 @@ import pytest
 import torch
 import yaml
 
+from optical_comm.data.storage import default_dataset_root, repo_root
 from optical_comm.forward import evaluate, link, paper, paper_metrics, physics, runner, train
 from optical_comm.forward.data import load_span_split, power_dir
 from optical_comm.forward.link import ForwardLink
@@ -20,6 +21,7 @@ from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.single_polarization import Y_SKIPPED, SinglePolarizationChannel
 from optical_comm.forward.surrogate import LinkMap
+from optical_comm.forward.teacher_steps import record_holds
 
 FNO = "fno"
 CGAN = {"cgan": 4, "cgan_1000km": 20}  # spans
@@ -147,6 +149,10 @@ def run_once(plan, name, monkeypatch):
         (out / power_dir(0) / "metrics.json").read_text(), parse_constant=pytest.fail
     )
     assert record["provenance"]["validation"] == summary["reload_check"]["validation"]
+    # The step check of the teachers covers every power that the evaluation propagates.
+    manifest = json.loads((default_dataset_root() / plan.dataset_id / "manifest.json").read_text())
+    used = {p["power_dbm"] for p in record["points"]} | set(plan.training.powers_dbm)
+    assert manifest["step_check"]["powers_dbm"] == sorted({min(used), max(used)})
     assert record["y_skipped"] == Y_SKIPPED and "both polarizations" not in json.dumps(record)
     return summary, record
 
@@ -235,30 +241,78 @@ def test_scalar_plan_keeps_its_own_gamma(tmp_path):
         paper.load_plan(path)
 
 
-def test_scalar_step_rules_are_negligible():
-    """1/100 of each reported error, at the largest test power, against the declared grid."""
+# ------------------------------------------------------------------ teacher step check
+CHECKED = {
+    "cgan_1000km": (0.0,),
+    "cgan": (-2.0, 4.5),
+    FNO: (-5.0, 5.0),
+    PINO: (-3.0, 3.0),
+    "param_seq2seq": (-2.0, 7.0),
+    "seq2seq_fdd": (8.5,),
+}
+
+
+def test_step_check_powers_follow_the_plan():
+    """The ends of all powers in teachers and evaluation, with the limits of each study."""
+    plans = {name: paper.load_plan(name) for name in CHECKED}
+    assert {name: p.step_check_powers for name, p in plans.items()} == CHECKED
+    files = sorted((repo_root() / "configs/forward/paper").glob("*.yaml"))
+    ruled = {q.stem for q in files if paper.STUDIES[paper.load_plan(q).study].step_rule}
+    assert ruled == set(CHECKED)
     rules = {study: paper.STUDIES[study].step_rule for study in (2, 4, 6)}
-    powers = {
-        2: max(p for row in paper_metrics.CGAN_LINKS.values() for p in row.tested),
-        4: max(paper_metrics.PINO_DBM),
-        6: max(paper_metrics.FNO_TEST_DBM),
-    }
-    assert {study: rule.power_dbm for study, rule in rules.items()} == powers
     limits = {2: 0.0009 / 100, 4: 5e-4 / 100, 6: 0.002 / 100}
     assert {study: rule.max_nmse for study, rule in rules.items()} == limits
     assert rules[2].fine_step_km == 0.01  # the paper's own step
-    rule, plan = rules[6], paper.load_plan(FNO)
+
+
+def short_link(name, spans, **ssfm):
+    """The plan's own step rule on fewer spans and symbols."""
+    plan = paper.load_plan(name)
     splits = {k: replace(s, symbols=1024) for k, s in plan.dataset.splits.items()}
-    short = replace(
-        plan,
-        channel=plan.channel.with_overrides({"fiber": {"n_spans": 2}}),
-        dataset=replace(plan.dataset, splits=splits),
-    )
-    record = paper.compare_steps(short, rule, "cpu")
-    assert record["passed"] and record["fine_steps_per_span"] == 800
-    assert record["teacher_steps_per_span"] < 150 and record["nmse_link"] < 1e-8
+    channel = plan.channel.with_overrides({"fiber": {"n_spans": spans}, "ssfm": ssfm})
+    return replace(plan, channel=channel, dataset=replace(plan.dataset, splits=splits))
 
 
+@pytest.mark.parametrize(("name", "spans", "fine"), [("cgan_1000km", 1, 5000), (FNO, 2, 800)])
+def test_step_check_uses_the_grid_of_each_power(name, spans, fine):
+    plan = short_link(name, spans)
+    rule = paper.STUDIES[plan.study].step_rule
+    record = json.loads(json.dumps(paper.compare_steps(plan, rule, "cpu")))
+    points = record["points"]
+    assert record["passed"] and record_holds(plan, rule, record)
+    assert [p["power_dbm"] for p in points] == record["powers_dbm"] == list(CHECKED[name])
+    for point in points:
+        teacher = link.reference_steps(plan.channel, point["power_dbm"])
+        assert point["teacher_steps_per_span"] == len(teacher) < 150
+        assert point["fine_steps_per_span"] == fine and point["nmse_link"] < 1e-8
+
+
+def test_failure_at_the_low_end_alone_stops_the_generation(tmp_path, monkeypatch, capsys):
+    """At 0.05 degrees the steps grow as the power falls. Only the cap keeps them short."""
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "fresh"))
+    monkeypatch.setattr(paper.data, "generate", lambda *a, **k: pytest.fail("teacher generation"))
+    plan = short_link(FNO, 2, max_step_km=20.0)
+    study = paper.STUDIES[6]
+    rule = replace(study.step_rule, max_nmse=5e-8)
+    monkeypatch.setitem(paper.STUDIES, 6, replace(study, step_rule=rule))
+    with pytest.raises(RuntimeError, match=r"study 6: the teacher step error .* at \[-5.0\] dBm"):
+        paper.generate(plan, "cpu")
+    assert not (tmp_path / "fresh").exists()
+    record = json.loads(capsys.readouterr().out)
+    low, high = record["points"]
+    assert not record["passed"] and not low["passed"] and high["passed"]
+    assert low["nmse_link"] > 3 * rule.max_nmse and high["nmse_link"] < rule.max_nmse / 3
+
+    # A record of the high end alone, or with a bad low end, does not answer for the plan.
+    good = dict(low, nmse_by_span=high["nmse_by_span"])
+    passed = record | {"passed": True}
+    assert record_holds(plan, rule, passed | {"points": [good, high]})
+    for points in ([low, high], [high], [good], [high, good], [good, dict(high, power_dbm=3.0)]):
+        assert not record_holds(plan, rule, passed | {"points": points})
+    assert not record_holds(plan, rule, passed | {"powers_dbm": [5.0], "points": [high]})
+
+
+# ------------------------------------------------------------------ study 6, tiny runs
 def tiny_fno(tiny, monkeypatch, powers=(-5.0, 0.0, 1.0)):
     monkeypatch.setattr(paper_metrics, "FNO_TEST_DBM", powers)
     config = dict(width=4, layers=1, block=64, pad=8)
