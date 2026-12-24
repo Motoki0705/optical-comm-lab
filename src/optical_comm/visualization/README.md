@@ -13,6 +13,8 @@
 | `power-map` | 最初の数スパンの瞬時電力（時間×距離）と、平均・上位 1% の電力 | 専用 seed のシミュレーション |
 | `spectrum` | 距離ごとのスペクトル（ASE あり・なし）と、信号の帯域の外に出た電力 | 専用 seed のシミュレーション |
 | `receiver` | 共通 DSP の各段の星座図と波形の振幅 | 固定データの val の1フレーム |
+| `forward-growth` | 順伝播モデルの誤差が増える原因。1スパンの誤差、つないだときの増幅、雑音の影響 | 順方向の共通比較の保存済みの評価 |
+| `forward-models` | 順伝播モデルと精密 SSFM の比較3枚。波形と星座図（`forward-waveform`）、周波数ごとの誤差（`forward-spectrum`）、非線形の歪みの再現度（`forward-distortion`） | 順方向の共通比較の重みと、その固定データの val |
 | `explorer` | 距離・送信電力・残す原因を操作し、星座図・SNR・スペクトルを連動して見る HTML | 専用 seed のシミュレーション |
 
 ```bash
@@ -26,16 +28,23 @@ nlc visualize patterns                                # 比べる手法は compe
 nlc visualize power-map --spans 1 --shown 24
 nlc visualize spectrum --power 6
 nlc visualize receiver --power 0
+nlc visualize forward-growth --power 6
+nlc visualize forward-models                          # 3枚を1回の計算でまとめて作る
+nlc visualize forward-models --method seno --method fno   # 色を付けて比べる方式（5つまで）
 nlc visualize explorer                                # -3〜+7 dBm、GPU で約5分
 ```
 
 - `link.py`（距離と原因）、`signal.py`（波形とスペクトル）、`residual.py`（誤差）、`patterns.py`（判定の誤りと並び）、`methods.py`（補償した出力）、`explorer.py`（HTML 用の集計と書き出し）が計算、`figures.py` が描画、`runs.py` がデータの読込と保存を担当します。伝搬と DSP は `forward.link.ForwardLink` と `dsp.chain` をそのまま使います。
+- 順伝播モデルの図は、`forward_models.py` が計算、`forward_figures.py` が描画、`forward_runs.py` がデータの読込と保存を担当します。方式の定義と評価の規約は [docs/forward](../../../docs/forward/README.md) にあります。
 - 保存先は `outputs/visualization/<図の種類>-<名前>-<条件のハッシュ>/` です。`figure.png`（`explorer` は `explorer.html`）、`data.json`（条件・数値・由来）、`run_status.json` を書き、`distance`・`power-map`・`spectrum` は描いた配列も `arrays.npz` に残します。条件が同じなら上書き、違えば別の場所になります。
 - `causes` の3条件は同じビットと同じ ASE の乱数を使います。ASE のみと Kerr のみの割合の和は、両者の相互作用の分だけ 100% からずれます。
 - 途中の距離では、そこまでに累積した分散（送信側の事前補償を差し引いた分）だけを CDC で戻します。
 - `compensation` と `patterns` は `outputs/<track>/<実行名>/` の重み・DBP の設定・利得補正を読み、学習も調整もしません。計算し直した SNR が、その実行の `metrics/val.json` と 0.01 dB を超えて違えばエラーになります。
 - 誤差電力（SNR）だけで手法を比べないでください。平均二乗誤差で学習したモデルは出力が星座点に張り付くことがあり、間違った点に張り付いた分が残っていても誤差電力は小さくなります。`compensation` は Q と、判定の境界を越えたずれの割合を並べて示します。誤りが 0 個のときの Q は下限で、「≥」を付けます。
 - `patterns` の誤差棒は、シンボルどうしが独立だとみなした 95% の範囲です。DSP only の誤りを基準にするため、DSP only に誤りがない条件ではエラーになります。16QAM だけに対応します。
+- `forward-growth` は計算をやり直さず、`outputs/forward/common/` にある報告済みの評価（test）を読むだけです。「増幅」は、つないだ後の誤差を、正しい電界を毎回入力したときの誤差の合計で割った値です。スパンごとの誤差がばらばらな向きなら 1、毎回同じ向きならスパン数になり、それを超えると誤差が次の誤差を増やしています。1 より小さくなる理由は方式で違います。BiLSTM と SENO は、たまった ASE の一部を毎回落とすため、1スパンの誤差の合計では同じ雑音を何度も数えます。PINO は信号そのものを失い、つないだ後の誤差が信号の電力と同じ大きさで頭打ちになります。
+- `forward-models` は、[固定した重みの一覧](../../../configs/forward/generalization_checkpoints.yaml) の SHA-256 と一致する重みだけを使います。どの方式にも、精密 SSFM と同じ送信信号と同じ ASE を与えます。独自の雑音を作る CGAN は、同じ時刻どうしで比べられないため対象外です。
+- `forward-distortion` の歪みは、非線形係数を 0 にして同じ ASE で伝搬した場合との差です。両方に共通する ASE を除かないと、再現度が高く見えます。「再現できなかった割合」は、歪みの差の電力を精密 SSFM の歪みの電力で割った値で、非線形をまったく計算しない「線形」は、定義どおり 100% になります。
 - `explorer.html` は1ファイルで完結し、サーバーもネットワークも使わずに開けます。見た目と操作はひな形の `explorer.html`、数値と画像の埋め込みは `explorer.py` にあります。最終距離の SNR は、同じ条件の `causes` と一致します。
 - `receiver` の SNR は、偏波ごとに最適な複素利得を1つ掛けてから計算します。位相と振幅をそろえる前の段も比べられます。
 - `distance`、`causes`、`power-map`、`spectrum`、`receiver`、`explorer` は単一キャリアの伝送路だけに対応します。GPU を使うときは `outputs/.gpu.lock` を待ちます。

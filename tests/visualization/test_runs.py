@@ -189,5 +189,6 @@ def test_explorer_repeats_the_cause_split():
 
 def test_cli_offers_every_view():
     result = CliRunner().invoke(app, ["visualize", "--help"])
-    for name in ("compensation", "patterns", "power-map", "spectrum", "receiver", "explorer"):
+    names = ("compensation", "patterns", "power-map", "spectrum", "receiver", "explorer")
+    for name in (*names, "forward-growth", "forward-models"):
         assert name in result.output

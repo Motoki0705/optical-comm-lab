@@ -324,5 +324,29 @@ def visualize_explorer(
     )
 
 
+Chosen = Annotated[
+    list[str] | None, typer.Option(help="method drawn in colour (1 to 5, the rest is grey)")
+]
+
+
+@visualize.command("forward-growth")
+def visualize_forward_growth(power: Power = 3.0, method: Chosen = None, out: Out = None) -> None:
+    """Why the error of a forward model grows along the link (from stored evaluations)."""
+    from optical_comm.visualization.forward_runs import CHOSEN, run_forward_growth
+
+    typer.echo(run_forward_growth(power, chosen=method or CHOSEN, out=out))
+
+
+@visualize.command("forward-models")
+def visualize_forward_models(
+    power: Power = 3.0, method: Chosen = None, device: str = "auto", out: Out = None
+) -> None:
+    """Waveform, error spectrum and Kerr distortion of the forward models (three views)."""
+    from optical_comm.visualization.forward_runs import CHOSEN, run_forward_models
+
+    for path in run_forward_models(power, chosen=method or CHOSEN, device=device, out=out):
+        typer.echo(path)
+
+
 if __name__ == "__main__":
     app()
