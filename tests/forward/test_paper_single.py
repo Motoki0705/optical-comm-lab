@@ -16,7 +16,6 @@ from optical_comm.forward import (
     link,
     paper,
     paper_metrics,
-    paper_summary,
     physics,
     runner,
     train,
@@ -43,13 +42,22 @@ from optical_comm.simulation import pipeline
             "f5313c1a316c",
             "49ea4bf3cd1b6c8a21d55e767550508f62881eb3f23ae09e2247e9c55eac4fd2",
         ),
+        (
+            "ssfm_fno",
+            "2348a3d5e9d8",
+            "1a88d653a53061fb839dc06dd05c77f485f8b8a7880484675964a7629f192746",
+        ),
+        (
+            "deeponet",
+            "47897ffb8edd",
+            "3374ae9e4a091ae14fde9f9123a5a754f1b44b9754694f4253df87f56c0cb847",
+        ),
     ],
 )
 def test_published_plans(name, suffix, channel_hash):
     plan = paper.load_plan(name)
     assert plan.dataset_id == f"fwd_paper_{name}-{suffix}"
     assert plan.channel.config_hash() == channel_hash
-    assert set(paper_summary.PLANS) == {3, 9, 13}
 
 
 @pytest.mark.parametrize(

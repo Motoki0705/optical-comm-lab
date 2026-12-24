@@ -366,7 +366,7 @@ def test_no_partial_results(records):
     group = {r["run_id"]: r for r in paper_summary.collect(records) if r.get("run_id")}
     assert not any(r["measured"] for r in paper_summary.collect(records))
     assert {
-        n: (group[n]["status"], group[n]["run_reason"]) for n in paper_summary.PLANS.values()
+        n: (group[n]["status"], group[n]["run_reason"]) for n in ("kno", "co_lstm", "fdd_bilstm")
     } == {
         "kno": ("未完了", "記録欠落 metrics.json"),
         "co_lstm": ("未完了", "run_status=running"),
@@ -568,8 +568,10 @@ def test_missing_tracked_manifest(records):
 
 def test_every_study_has_what_the_report_needs():
     """A new study is one entry, one measure and the rules of its ledger rows."""
-    assert set(paper_summary.PLANS.items()) == {
-        (n, s.plans[0]) for n, s in paper_summary.STUDIES.items() if s.plans[0] in OLD
+    assert {n: paper_summary.STUDIES[n].plans for n in (3, 9, 13)} == {
+        3: ("fdd_bilstm",),
+        9: ("co_lstm",),
+        13: ("kno",),
     }
     series = {}
     extra = {key: (rule,) for key, (_, rule) in paper_summary.EXTRA.items()}

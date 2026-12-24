@@ -30,8 +30,6 @@ from optical_comm.forward.teacher_steps import record_holds
 # A record that breaks any of these is excluded with its reason. Nothing else is caught.
 INVALID = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ArithmeticError)
 
-# The first report (F11). tests/forward/test_paper_single.py pins these three plans.
-PLANS = {13: "kno", 9: "co_lstm", 3: "fdd_bilstm"}
 DBM = (-3, 0, 3, 6)
 MW = (0.1, 0.25, 0.5, 1, 2)
 KM = (800, 1600)
@@ -1226,7 +1224,7 @@ STUDIES = {
         "式(7)が電力か振幅かは未確定。モデルと基準のASEは別の実現値",
     ),
     3: Study(
-        (PLANS[3],),
+        ("fdd_bilstm",),
         _bilstm,
         ("400 km 全帯域NMSE",),
         "ASEなし。波長間隔を近似、PMDを省略、損失と学習量を変更",
@@ -1256,7 +1254,7 @@ STUDIES = {
         "総説は定義・距離・比較相手の学習スパンを示さない",
     ),
     9: Study(
-        (PLANS[9],),
+        ("co_lstm",),
         _co_lstm,
         ("CDC後のSNR差",),
         "総説の複数変調の目安に対し、16QAMだけを評価",
@@ -1280,7 +1278,7 @@ STUDIES = {
         "変調・電力・SNRの定義が未確認。21波は対象外",
     ),
     13: Study(
-        (PLANS[13],),
+        ("kno",),
         _kno,
         ("1600 km 累積NMSE",),
         "MSEの分母・観測点・ASEの扱いが未確認",
