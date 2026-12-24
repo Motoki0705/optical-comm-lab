@@ -27,9 +27,14 @@ COMPLEX_MULT = 4
 REAL_TIMES_COMPLEX = 2
 
 
+def countable_fft(n: int) -> bool:
+    """The radix-2 rule covers powers of two only."""
+    return n >= 2 and not n & (n - 1)
+
+
 def fft_real_mults(n: int) -> float:
     """Real multiplications of one length-``n`` complex FFT (radix-2 count)."""
-    if n < 2 or n & (n - 1):
+    if not countable_fft(n):
         raise ValueError("the counting rule assumes a power-of-two FFT length")
     return COMPLEX_MULT * (n / 2) * math.log2(n)
 

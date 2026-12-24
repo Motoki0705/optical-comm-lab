@@ -794,6 +794,19 @@ class _Trainer:
         return loaded
 
 
+def check_q_blocks(spec: ModelSpec, manifest: dict[str, Any], sps: int) -> None:
+    """Q frames are not counted, but the windows of the model must tile them exactly."""
+    symbols = manifest["config"]["splits"]["test"]["symbols"]
+    with torch.random.fork_rng(devices=[]):  # only the layout matters, not the weights
+        models = [build_model(spec.model, config, sps).eval() for config in spec.candidates()]
+    blocks = {model.context().out for model in models if model.kind != "field"}
+    if any(symbols % block for block in blocks):
+        raise ValueError(
+            f"{manifest['dataset_id']}: Q frames of {symbols} symbols are not a multiple of the "
+            f"output block {sorted(blocks)} of {spec.name}"
+        )
+
+
 @contextlib.contextmanager
 def _training_run(directory: Path, *, track: str | None = None) -> Iterator[None]:
     """Keep the hourly mirror out until setup, training and optional evaluation finish."""
@@ -880,6 +893,8 @@ def run_training(
             manifest = read_manifest((dataset_root or default_dataset_root()) / dataset_id)
             if paper is None:
                 channel = load_channel_config(manifest["config"]["channel"])
+                if evaluate:
+                    runner.check_common_test(manifest, channel)
             else:
                 channel = paper.channel
                 if (
@@ -892,6 +907,9 @@ def run_training(
             if spec.model in PHYSICS_MODELS:
                 params = span_parameters(channel, cfg.scale)
                 spec = replace(spec, config=dict(spec.config, physics=params))
+            if q_dataset_id is not None:
+                q_manifest = read_manifest((dataset_root or default_dataset_root()) / q_dataset_id)
+                check_q_blocks(spec, q_manifest, channel.signal.sps_sim)
             train: Examples | Launches | TerminalFrames
             val: Examples | LinkValidation | TerminalFrames
             if spec.model == "pino":
