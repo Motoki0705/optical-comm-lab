@@ -411,3 +411,160 @@ def test_seno_sample_tiling_and_checkpoint_gradients(steps):
     x = torch.randn(1, model.context().length, 16)
     model(x).square().mean().backward()
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters())
+
+
+def test_deeponet_linear_control_and_first_span_error(tiny):
+    p = tiny("deeponet")
+
+    def run(label, factory):
+        return paper.STUDIES[7].evaluate(
+            p, label, factory, 0, device="cpu", measure_time=False, count={}
+        )
+
+    control = run("linear", physics.linear_span)
+    for row in control["one_step"]:
+        assert row["sum_sq_nonlinear"] > 0
+        assert row["sum_sq_error"] == pytest.approx(row["sum_sq_nonlinear"])
+        assert not row["nl_residual_withheld"] and row["nl_residual_nmse"] == pytest.approx(1)
+    for row in control["chained"]:
+        assert "sum_sq_nonlinear" not in row and row["nl_residual_skipped"]
+
+    def first_only(test):
+        def span(x, k):
+            y = test.reference_span(x, k)
+            return -y if k == 0 else y
+
+        return span
+
+    inverted = run("inverted", first_only)
+    assert [r["nmse"] for r in inverted["one_step"]] == pytest.approx([4] + [0] * 9)
+    assert inverted["chained"][0]["nmse"] == pytest.approx(4)
+    # Matched ASE breaks exact sign symmetry after the first amplification.
+    assert all(r["nmse"] > 0 for r in inverted["chained"][1:])
+
+
+def _saved_divergence(plan, factory, power):
+    options = {} if plan.study == 15 else {"count": {}}
+    paper.STUDIES[plan.study].evaluate(
+        plan, "unstable", factory, power, device="cpu", measure_time=True, **options
+    )
+    path = runner.outputs_root() / "paper" / "unstable" / power_dir(power) / "metrics.json"
+    result = json.loads(path.read_text(), parse_constant=pytest.fail)
+    assert result["status"] == "diverged" and result["reason"]
+    return result
+
+
+def test_seno_divergence_does_not_hide_worst_or_lose_finite_points(tiny, monkeypatch):
+    plan = tiny("seno")
+
+    def factory(test):
+        def span(x, k):
+            if test.channel.fiber.span_length_km == 120:
+                return torch.full_like(x, math.nan)
+            if test.launch_power_dbm == 5 and test.n_spans == 5 and k == 1:
+                return torch.full_like(x, math.inf)
+            assert torch.isfinite(x).all()
+            return test.reference_span(x, k) * 1.01
+
+        return span
+
+    def time_finite(factory, test, seed):
+        assert test.channel.fiber.span_length_km != 120 and test.n_spans == 1
+        return {"n_spans": test.n_spans}
+
+    monkeypatch.setattr(paper_metrics.timing, "measure", time_finite)
+    result = _saved_divergence(plan, factory, 5)
+    assert result["first_diverged_point"] == {"power_dbm": 5, "distance_km": 400}
+    assert result["first_diverged_span"] == 2
+    distance = result["distance"]
+    ok, bad = distance["points"][-2:]
+    assert ok["distance_km"] == 100 and ok["nmse"] == pytest.approx(1e-4)
+    assert bad["distance_km"] == 120 and bad["status"] == "diverged"
+    assert bad["nmse"] is bad["sum_sq_error"] is bad["nmse_db"] is None
+    assert bad["timing_skipped"] and "zero" not in bad["nmse_db_skipped"]
+    assert bad["change_from_training_condition_db"] is None and bad["change_status"] == "diverged"
+    assert distance["worst_beyond_80_km_nmse_db"] is None
+    assert distance["worst_beyond_80_km_status"] == "diverged"
+    power = result["power"]
+    assert power["anchor"]["status"] == "diverged" and power["timing_skipped"]
+    assert power["points"][5]["first_diverged_span"] == 2
+    assert power["points"][6]["nmse"] > 0 and power["points"][6]["change_status"] == "diverged"
+
+
+@pytest.mark.parametrize(
+    ("name", "index", "bad"), [("deeponet", 3, math.inf), ("ssfm_fno", 12, 1e200)]
+)
+def test_cdc_divergence_skips_invalid_dsp_and_timing(tiny, name, index, bad):
+    plan = tiny(name)
+
+    def factory(test):
+        def span(x, k):
+            assert torch.isfinite(x).all()
+            y = test.reference_span(x, k)
+            if k == index:
+                y[0] = bad  # One polarization invalidates the pooled result.
+            return y
+
+        return span
+
+    result = _saved_divergence(plan, factory, 0)
+    assert result["timing_skipped"] and result["first_diverged_span"] == index + 1
+    assert result["chained"][-1]["status"] == "diverged"
+    assert result["chained"][-1]["nmse"] is None
+    points = result["transmission"]["cdc"]
+    for point in points:
+        assert math.isfinite(point["reference_snr_db"])
+        if point["span"] <= index:
+            assert point["abs_delta_snr_db"] == 0
+            continue
+        assert point["model_snr_db"] is point["abs_delta_snr_db"] is None
+        assert point["status"] == "diverged" and "zero" not in point["snr_skipped"]
+        assert all(pol["model"]["snr_db"] is None for pol in point["polarizations"].values())
+    if name == "deeponet":
+        assert result["one_step"][index]["nl_residual_nmse"] is None
+        assert result["one_step"][index]["status"] == "diverged"
+        assert result["one_step"][index + 1]["nmse"] == 0
+    else:
+        first, *rest = result["improvement"]
+        assert first["nmse_reduction"] > 0 and first["abs_snr_error_reduction_db"] is not None
+        for row in rest:
+            assert row["status"] == "diverged"
+            assert row["nmse_reduction"] is row["abs_snr_error_reduction_db"] is None
+
+
+def test_nonfinite_reference_fails_run(tiny, monkeypatch):
+    p = tiny("seno_d120")
+
+    def invalid(self, x, k):
+        return torch.full_like(x, math.nan)
+
+    monkeypatch.setattr(link.ForwardLink, "reference_span", invalid)
+    with pytest.raises(ValueError, match="non-finite reference"):
+        train.run_training(
+            p.model,
+            p.training,
+            p.dataset_id,
+            track="paper",
+            device="cpu",
+            paper=p,
+            evaluate=True,
+            measure_time=False,
+        )
+    out = runner.outputs_root() / "paper" / p.model.name
+    assert json.loads((out / "run_status.json").read_text())["status"] == "failed"
+    assert not list(out.rglob("metrics.json"))
+
+
+def test_nonfinite_launch_fails_before_comparison(tiny, monkeypatch):
+    p = tiny("deeponet")
+    read = runner.load_span_split
+
+    def corrupt(*args, **kwargs):
+        split = read(*args, **kwargs)
+        x = split.x.copy()
+        x[0, 0, 0, 0] = np.inf
+        return replace(split, x=x)
+
+    monkeypatch.setattr(runner, "load_span_split", corrupt)
+    with pytest.raises(ValueError, match="non-finite test launch"):
+        paper.STUDIES[7].evaluate(p, "invalid", physics.precise, 0, device="cpu", count={})
