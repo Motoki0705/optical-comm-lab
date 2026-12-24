@@ -38,11 +38,11 @@ model:
     - "Yang 2021 (arXiv:2002.12648v2). Confirmed there: single-polarization 16QAM, 30 GBd, 4 samples, 50 km spans, Table I fibre, NF 5 dB with ASE, whole link in one pass, five symbols per span on each side, power in mW, latent 10, one symbol out, Fig. 6 layers with BN and leaky ReLU, He initialization, zero biases, Eq. (6) input and output scaling, minimax loss plus L1, labels in [0.7,1.2] and [0,0.3], Adam 0.0005 for both networks, batch 500."
     - "Teacher steps of at most 0.05 degrees and 1 km. The paper's fixed step is 0.01 km. The step check compares both before the first teacher."
     - "1000 km at 0 dBm only."
-    - "Random windows with replacement instead of epochs. 40,000 updates cover 4.8 times the training symbols."
+    - "Random windows with replacement instead of epochs. 160,000 updates cover 19 times the training symbols."
     - "Common gradient-norm limit of 1 for both networks. The paper gives none."
   assumptions:
     - "One example is one output symbol with its window, because 20 epochs of 2000 batches of 500 give 10^6 examples per epoch. The paper uses 4x10^6 examples for 1000 km."
-    - "40,000 updates, which the paper states for (50 km, 10 dBm) with 10^6 examples. 20 epochs of 4x10^6 would be 160,000. The paper does not say which applies here."
+    - "160,000 updates, which are 20 epochs of 4x10^6 examples. The paper states 20 epochs of 2000 batches for (50 km, 10 dBm) with 10^6 examples. That the 20 epochs carry over to 1000 km is assumed. The paper does not say so."
     - "Loss as in the text, log(1 - D(G)) plus the summed absolute error of the 8 outputs with weight 1. The weight and the sum are not stated."
     - "One D then one G update on the same batch. D sees real and generated examples in one batch, G sees D with fixed statistics. Leaky slope 0.2. The sigmoid of D is part of the loss."
     - "One scale, the root mean launch power over the training powers, for input and output. Eq. (6) uses the RMS of each."
@@ -58,6 +58,7 @@ training:
     batch_positions: 500
     learning_rates: [5.0e-4]
     candidate_updates: 1  # one candidate, nothing to select
-    max_updates: 40000
-    patience: 40
+    max_updates: 160000  # 20 epochs of 4x10^6 examples, the epoch count is assumed
+    time_limit_s: 5400  # the estimate is 0.2 to 1.0 h
+    patience: 160  # no early stop
 training_spans: all

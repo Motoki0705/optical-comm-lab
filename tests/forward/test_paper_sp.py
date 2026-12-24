@@ -370,7 +370,8 @@ def test_cgan_plan(name):
     slope = 75.0 + 2 * 16.75e-6 / wavelength  # s/m^3
     beta3 = (wavelength**2 / (2 * math.pi * c)) ** 2 * slope * 1e39
     assert ch.fiber.beta3_ps3_per_km == pytest.approx(beta3, rel=1e-6)
-    assert (fit.batch_positions, fit.max_updates, fit.learning_rates) == (500, 40000, [0.0005])
+    updates = {4: 40000, 20: 160000}[spans]
+    assert (fit.batch_positions, fit.max_updates, fit.learning_rates) == (500, updates, [0.0005])
     assert fit.scale**2 == pytest.approx(1e-3 * np.mean([10 ** (x / 10) for x in fit.powers_dbm]))
     splits = p.dataset.splits
     assert not any(s.store_spans for s in splits.values())
