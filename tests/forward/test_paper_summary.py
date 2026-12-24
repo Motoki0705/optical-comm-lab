@@ -6,52 +6,69 @@ import math
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 import yaml
 
-from optical_comm.data.storage import default_dataset_root, load_config_mapping, repo_root
-from optical_comm.forward import paper, paper_summary, runner, train
+from optical_comm.data.storage import default_dataset_root, repo_root
+from optical_comm.forward import link, paper, paper_summary, runner, train
 from optical_comm.forward.data import power_dir
+from optical_comm.simulation import pipeline
 
 COMMIT = "1" * 40
+QUEUE = "fwd78-paper-queue.json"
+
+
+# Frame length, model settings and training batch of every plan. One rate and two updates suffice.
+LSTM = dict(hidden=4, layers=1)
+TINY = {
+    "kno": (1024, dict(width=4, layers=1, block=64, pad=8), 128),
+    "co_lstm": (4096, LSTM, 128),
+    "fdd_bilstm": (1024, LSTM, 128),
+}
+
+
+def shrink(name):
+    symbols, model, batch = TINY[name]
+    cfg, _ = paper.read_plan(name)
+    cfg["model"]["config"].update(model)
+    if name == "fdd_bilstm":
+        cfg["channel"]["overrides"]["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
+    for spec in cfg["dataset"]["splits"].values():
+        spec.update(symbols=symbols, frames=1)
+    cfg["training"]["overrides"].update(
+        batch_positions=batch,
+        learning_rates=[0.001, 0.003],
+        max_updates=2,
+        candidate_updates=1,
+        validation_interval=1,
+    )
+    return cfg
 
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     root = tmp_path_factory.mktemp("paper")
-    plans = {}
+    plans, cap = {}, {}
+
+    def grid(span, power_w, max_phase_rad, max_step):  # one teacher step per span
+        return np.full(round(cap["m"] / max_step), span.length * max_step / cap["m"])
+
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("NLC_OUTPUTS_ROOT", str(root / "outputs"))
         patch.setenv("NLC_DATASET_ROOT", str(root / "datasets"))
         patch.setattr(runner, "_git", lambda: dict(git_commit=COMMIT, git_dirty_src=False))
+        patch.setattr(link, "nonlinear_phase_steps", grid)
+        patch.setattr(pipeline, "nonlinear_phase_steps", grid)
         threads = torch.get_num_threads()
         torch.set_num_threads(1)
         try:
-            for name in paper_summary.PLANS.values():
-                cfg, _ = load_config_mapping(name, "forward/paper")
-                ch = cfg["channel"]["overrides"]
-                ch["ssfm"].update(max_step_km=80.0, max_nonlinear_phase_deg=5.0)
-                model = cfg["model"]["config"]
-                if name == "kno":
-                    model.update(width=4, layers=1, block=64, pad=8)
-                else:
-                    model.update(hidden=4, layers=1)
-                if name == "fdd_bilstm":
-                    ch["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
-                for split, spec in cfg["dataset"]["splits"].items():
-                    symbols = 4096 if name == "co_lstm" and split == "test" else 1024
-                    spec.update(symbols=symbols, frames=1)
-                cfg["training"]["overrides"].update(
-                    batch_positions=128,
-                    learning_rates=[0.001, 0.003],
-                    max_updates=2,
-                    candidate_updates=1,
-                    validation_interval=1,
-                )
+            for name in TINY:
                 path = root / f"{name}.yaml"
-                path.write_text(yaml.safe_dump(cfg))
+                path.write_text(yaml.safe_dump(shrink(name)))
                 plan = plans[name] = paper.load_plan(path)
+                cap["m"] = 1000 * plan.channel.ssfm.max_step_km
                 paper.generate(plan, "cpu")
                 train.run_training(
                     plan.model,
@@ -65,7 +82,31 @@ def runs(tmp_path_factory):
                 )
         finally:
             torch.set_num_threads(threads)
-    return plans, root / "outputs/forward/paper"
+        yield plans, root / "outputs/forward/paper"
+
+
+def row(plan, action, status="complete", minute=0, **changes):
+    """One row of a queue record. Rows are ordered by their start, not by their file."""
+    return (
+        dict(
+            study=plan.study,
+            name=plan.model.name,
+            action=action,
+            status=status,
+            exit_code={"running": None, "complete": 0, "skipped_complete": 0}.get(status, 1),
+            git_commit=COMMIT,
+            started=f"2026-12-25T{minute // 60:02}:{minute % 60:02}:00Z",
+            dataset_dir=str(default_dataset_root() / plan.dataset_id),
+            run_dir=str(runner.outputs_root() / "paper" / plan.model.name),
+        )
+        | changes
+    )
+
+
+def write_queue(rows, name=QUEUE):
+    path = runner.outputs_root().parent / "logs" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(rows))
 
 
 @pytest.fixture
@@ -78,15 +119,17 @@ def records(runs, tmp_path, monkeypatch):
     tracked = tmp_path / "tracked"
     monkeypatch.setattr(paper_summary.summary, "DATASETS", tracked)
     for plan in plans.values():
-        (tracked / plan.dataset_id).mkdir(parents=True)
+        (tracked / plan.dataset_id).mkdir(parents=True, exist_ok=True)
         shutil.copyfile(
             datasets / plan.dataset_id / "manifest.json",
             tracked / plan.dataset_id / "manifest.json",
         )
     # Deliberately leave behind all checkpoints.
-    return shutil.copytree(
+    copied = shutil.copytree(
         root, runner.outputs_root() / "paper", ignore=shutil.ignore_patterns("*.pt")
     )
+    write_queue([row(p, action) for p in plans.values() for action in ("generate", "train")])
+    return copied
 
 
 def read(path: Path):
@@ -193,55 +236,107 @@ def test_no_partial_results(records):
     status = records / "co_lstm/run_status.json"
     status.write_text(json.dumps(dict(read(status), status="running")))
     (records / "kno" / power_dir(6) / "metrics.json").unlink()
-    for row in paper_summary.collect(records):
-        assert not row["measured"]
-        if row.get("run_id"):
-            assert row["status"] == ("未実施" if row["study_id"] == "3" else "未完了")
-            assert row["run_reason"]
-    queue = records.parents[1] / "logs/fwd78-paper-queue.json"
-    queue.parent.mkdir()
-    queue.write_text(
-        json.dumps(
-            [
-                dict(
-                    study=3,
-                    name="fdd_bilstm",
-                    action="generate",
-                    status="running",
-                    run_dir=str(records / "fdd_bilstm"),
-                )
-            ]
+    write_queue([row(paper.load_plan(n), "train") for n in ("kno", "co_lstm")])
+    group = {r["run_id"]: r for r in paper_summary.collect(records) if r.get("run_id")}
+    assert not any(r["measured"] for r in paper_summary.collect(records))
+    assert {
+        n: (group[n]["status"], group[n]["run_reason"]) for n in paper_summary.PLANS.values()
+    } == {
+        "kno": ("未完了", "記録欠落 metrics.json"),
+        "co_lstm": ("未完了", "run_status=running"),
+        "fdd_bilstm": ("未実施", "run・キュー記録なし"),
+    }
+
+
+def state(records, name="kno"):
+    """Status, reason and whether numbers are shown, the same in every row of one plan."""
+    rows = [r for r in paper_summary.collect(records) if r.get("run_id") == name]
+    ((status, reason),) = {(r["status"], r["run_reason"]) for r in rows}
+    assert (status == "完了") == any(r["measured"] is not None for r in rows)
+    return status, reason
+
+
+# The rows of one plan as (action, status), oldest first, with the resulting state.
+QUEUES = {
+    "skipped rows confirm a completed training": (
+        ["generate complete", "train complete", "generate skipped_complete"]
+        + ["train skipped_complete"],
+        ("完了", ""),
+    ),
+    "a later attempt that completed": (
+        ["generate complete", "train failed", "generate skipped_complete", "train complete"],
+        ("完了", ""),
+    ),
+    "nothing but a skipped row": (
+        ["generate skipped_complete", "train skipped_complete"],
+        ("未完了", "キュー train=skipped_complete、complete の記録なし"),
+    ),
+    "a later failure": (
+        ["generate complete", "train complete", "train failed"],
+        ("未完了", "キュー train=failed"),
+    ),
+    "a repeated job in its first stage": (
+        ["generate complete", "train complete", "generate running"],
+        ("未完了", "キュー generate=running"),
+    ),
+    **{
+        status: (["generate complete", f"train {status}"], ("未完了", f"キュー train={status}"))
+        for status in (
+            "running",
+            "lost",
+            "cancelled",
+            "time_limit",
+            "incomplete",
+            "existing_incomplete",
+            "checkout_changed",
+            "gpu_lock_wait_timeout",
         )
-    )
-    assert all(
-        r["status"] == "未完了" for r in paper_summary.collect(records) if r["study_id"] == "3"
-    )
+    },
+    "no row at all": ([], ("未完了", "キュー記録なし")),
+}
 
 
-@pytest.mark.parametrize("bad", ["git_commit", "run_dir", None])
-def test_train_queue(records, bad):
-    queue = records.parents[1] / "logs/fwd78-paper-queue.json"
-    queue.parent.mkdir()
-    job = dict(
-        study=13,
-        name="kno",
-        action="train",
-        status="complete",
-        exit_code=0,
-        git_commit=COMMIT,
-        dataset_dir=str(default_dataset_root() / paper.load_plan("kno").dataset_id),
-        run_dir=str(records / "kno"),
-    )
-    if bad == "git_commit":
-        job[bad] = "b" * 40
-    elif bad == "run_dir":
-        job[bad] = str(records.parent / "another" / "kno")
-    queue.write_text(json.dumps([job]))
-    rows = [r for r in paper_summary.collect(records) if r["study_id"] == "13"]
-    if bad:
-        assert all(r["status"] == "除外" and "queue" in r["run_reason"] for r in rows)
-    else:
-        assert all(r["status"] == "完了" for r in rows)
+@pytest.mark.parametrize(("rows", "expected"), QUEUES.values(), ids=QUEUES)
+def test_queue_states(records, rows, expected):
+    plan = paper.load_plan("kno")
+    rows = [row(plan, *r.split(), minute=i) for i, r in enumerate(rows)]
+    # The newest row decides, whichever file and position it has.
+    write_queue(rows[1::2][::-1])
+    write_queue(rows[::2], "fwd78-paper-a.json")
+    assert state(records) == expected
+
+
+def test_queue_before_the_run_exists(records):
+    plan = paper.load_plan("kno")
+    shutil.rmtree(records / "kno")
+    write_queue([row(plan, "generate", "step_check_failed")], "fwd78-paper-gpu4.json")
+    write_queue([])
+    assert state(records) == ("未完了", "キュー generate=step_check_failed、run未作成")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(git_commit="b" * 40),
+        dict(run_dir="/another/kno"),
+        dict(dataset_dir="/another/data"),
+        dict(exit_code=5),
+        dict(started=None),
+    ],
+    ids=lambda bad: next(iter(bad)),
+)
+def test_queue_row_of_another_run(records, bad):
+    write_queue([row(paper.load_plan("kno"), "train", **bad)])
+    status, reason = state(records)
+    assert status == "除外" and reason.startswith("記録不整合")
+
+
+def test_skipped_row_of_a_later_commit(records):
+    """The skipping job ran from a newer base. The commit of the training row counts."""
+    plan = paper.load_plan("kno")
+    later = row(plan, "train", "skipped_complete", 1, git_commit="b" * 40)
+    write_queue([row(plan, "train"), later])
+    assert state(records) == ("完了", "")
 
 
 def test_relations():
@@ -250,6 +345,9 @@ def test_relations():
     assert paper_summary._range("=", 0.5, 0.5) == "範囲内"
     assert paper_summary._range("=", 0.499999, 0.5) == "範囲外"
     assert paper_summary._range("≈", 0.49, 0.5) == "許容幅不明"
+    assert paper_summary._range("≤", 0.5, 0.5) == "範囲内"
+    assert paper_summary._range("≤", 0.51, 0.5) == "範囲外"
+    assert paper_summary._range(">", 95, 95) == "範囲外"
 
 
 def assert_rejected(records, run, reason):
