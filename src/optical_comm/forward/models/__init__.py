@@ -14,6 +14,8 @@ from optical_comm.forward.models.base import SpanSurrogate
 from optical_comm.forward.models.bilstm import (
     BiLSTMConfig,
     BiLSTMSpan,
+    CodedSeq2SeqConfig,
+    CodedSeq2SeqSpan,
     ParamSeq2SeqSpan,
     Seq2SeqConfig,
     Seq2SeqSpan,
@@ -47,6 +49,7 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "cgan": (CGAN, CGANConfig),
     "ofdm_transformer": (OFDMTransformerSpan, OFDMTransformerConfig),
     "param_seq2seq": (ParamSeq2SeqSpan, Seq2SeqConfig),
+    "coded_seq2seq": (CodedSeq2SeqSpan, CodedSeq2SeqConfig),
     "seno": (SENOSpan, SENOConfig),
     "seno_samples": (SampleSENOSpan, SampleSENOConfig),
     "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),

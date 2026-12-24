@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
 type TrainingSpans = Literal["all"] | list[int]
 
-SEQ_MODELS = ("seq2seq", "param_seq2seq", "staged_seq2seq")
+SEQ_MODELS = ("seq2seq", "param_seq2seq", "staged_seq2seq", "coded_seq2seq")
 # Their configs carry the fibre constants and scale of the channel they are trained on.
 PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino")
 
@@ -953,7 +953,8 @@ def run_training(
                 if paper is not None:
                     study = STUDIES[paper.study]
                     span_factory = surrogate_factory(model, cfg.scale, cfg.batch_positions)
-                    for power in cfg.powers_dbm:
+                    # Same as the training powers unless a study keeps its own test split.
+                    for power in paper.dataset.splits["test"].powers_dbm:
                         study.evaluate(
                             paper,
                             name,

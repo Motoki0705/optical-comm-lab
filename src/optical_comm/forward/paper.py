@@ -81,9 +81,11 @@ def load_plan(name: str | Path) -> PaperPlan:
     spans = values["training_spans"]
     train.check_training_spans(spans, channel.fiber.n_spans)
     powers = tuple(training.powers_dbm)
+    # A study with its own test split checks that split itself.
+    paired = [s for k, s in dataset.splits.items() if k != "test" or not STUDIES[study].own_test]
     if (
         set(dataset.splits) != set(data.SPLITS)
-        or any(not s.store_spans or s.powers_dbm != powers for s in dataset.splits.values())
+        or any(not s.store_spans or s.powers_dbm != powers for s in paired)
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
         raise ValueError("paper plans need span teachers at all training powers in each split")

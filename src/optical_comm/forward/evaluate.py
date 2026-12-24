@@ -206,12 +206,16 @@ def eval_positions(n_symbols: int, guard: int = GUARD_SYMBOLS) -> slice:
 def recovered_symbols(
     received: np.ndarray, tx_symbols: np.ndarray, link: ForwardLink, receiver: str
 ) -> np.ndarray:
-    """Symbols ``[2, N]`` after the shared front-end and ``receiver`` ('dbp' or 'cdc')."""
+    """Symbols ``[2, N]`` after the shared front-end and ``receiver``: 'cdc', the fixed 'dbp'
+    or 'dbp<K>' with K equal-phase steps per span at the simulation rate and xi = 1."""
     rx_predsp = link.receive(received)
     if receiver == "cdc":
         return common_dsp(rx_predsp, tx_symbols, link.channel).symbols
-    if receiver == "dbp":
+    steps = receiver.removeprefix("dbp")
+    if receiver == "dbp" or (steps != receiver and steps.isdecimal()):
         config = fixed_dbp(link.channel, link.launch_power_dbm)
+        if steps:
+            config = replace(config, steps_per_span=int(steps))
         return dbp_equalize(rx_predsp, tx_symbols, link.channel, config, str(link.device)).symbols
     raise ValueError(f"unknown receiver {receiver!r}")
 

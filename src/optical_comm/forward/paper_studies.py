@@ -25,6 +25,7 @@ class Study:
     status: str | None
     count_link: bool = True
     step_rule: StepRule | None = None  # required before generating a wide-band teacher
+    own_test: bool = False  # the test split holds only seeds and symbols for a sweep
 
     def check(self, plan: PaperPlan) -> None:
         if plan.model.model != self.model:
@@ -36,7 +37,8 @@ class Study:
     ) -> dict[str, Any]:
         # Also protect callers that construct/replace a plan without load_plan.
         self.check(plan)
-        if power not in plan.training.powers_dbm:
+        # Equal to the training powers unless the study keeps its own test split.
+        if power not in plan.dataset.splits["test"].powers_dbm:
             raise ValueError(f"unexpected test power {power} for study {plan.study}")
         if self.count_link and isinstance(factory, SpanMap):
             symbols = plan.dataset.splits["test"].symbols
@@ -203,6 +205,27 @@ def _seq2seq(plan: PaperPlan) -> None:
         raise ValueError("study 10 requires 4.5% of stage 1's updates in stage 2")
 
 
+def _coded(plan: PaperPlan) -> None:
+    powers = paper_metrics.CODED_TRAINING_DBM
+    _wdm(plan, rate=30, spacing=50, rolloff=0.1, spans=10, powers=powers)
+    _windows(plan, (40, 1000), (20, 20), (40, 300))
+    test = plan.dataset.splits["test"]
+    codes = plan.model.config.get("fixed_codes", ())
+    expected = paper_metrics.fixed_link_codes(plan.channel)
+    if len(codes) != 3 or not all(map(math.isclose, codes, expected)):
+        raise ValueError(f"study 14 requires the fixed codes {expected} of its channel")
+    if (
+        test.powers_dbm != (3.5,)
+        or test.store_spans
+        or plan.dataset.test_root_seed != 780314
+        or plan.dataset.root_seed == plan.dataset.test_root_seed
+    ):
+        raise ValueError(
+            "study 14 requires a test split of seeds and symbols only, stored at 3.5 dBm with "
+            "its own root seed. The evaluation launches it at every test power"
+        )
+
+
 STUDIES = {
     3: Study(
         "bilstm",
@@ -248,6 +271,22 @@ STUDIES = {
         partial(_single, rate=28, spans=10, powers=(-3, 0, 3), ase=True),
         paper_metrics.evaluate_deeponet,
         "span_nmse_and_cdc",
+    ),
+    14: Study(
+        "coded_seq2seq",
+        _coded,
+        paper_metrics.evaluate_coded,
+        "power_sweep_q",
+        count_link=False,
+        step_rule=StepRule(
+            power_dbm=7.0,
+            fine_step_km=0.01,
+            max_nmse=0.0037 / 100,
+            basis="0.004 dB = 1/10 of the smallest reported mean Q error. NMSE limit of study 10",
+            max_snr_db=0.004,
+            receivers=tuple(paper_metrics.CODED_RECEIVERS),
+        ),
+        own_test=True,
     ),
     15: Study("seno_samples", _seno, paper_metrics.evaluate_seno, "seno_nmse", count_link=False),
 }

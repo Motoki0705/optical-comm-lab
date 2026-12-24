@@ -67,8 +67,11 @@ def test_paper_plan(path: Path) -> None:
     assert data.channel == link.name and data.name == f"fwd_{name}"
     assert set(data.splits) == {"train", "val", "test"}
     assert len({power_dir(p) for p in cfg.powers_dbm}) == len(cfg.powers_dbm)
-    for split in data.splits.values():
-        assert split.powers_dbm == tuple(cfg.powers_dbm)
+    for role, split in data.splits.items():
+        # Study 14 stores only seeds and symbols for its test sweep, under one power key.
+        own_test = role == "test" and path.stem == "param_seq2seq"
+        assert split.powers_dbm == ((3.5,) if own_test else tuple(cfg.powers_dbm))
+        assert split.store_spans is not own_test
         if link.signal.n_channels > 1:
             bins = split.symbols * link.signal.channel_spacing_ghz / link.signal.symbol_rate_gbaud
             assert math.isclose(bins, round(bins), abs_tol=1e-9)
@@ -87,6 +90,11 @@ def test_paper_plan(path: Path) -> None:
         steps = reference_steps(link, power)
         if path.stem == "seno_p10":
             assert len(steps) == 810 and 0 < steps.min() < steps.max() <= 100
+            assert steps.sum() == pytest.approx(80000)
+            continue
+        if path.stem == "param_seq2seq" and power > 1.5:
+            # Above 1.5 dBm the phase limit also shortens the first steps of the span.
+            assert 800 < len(steps) < 950 and steps.max() <= 100 + 1e-9
             assert steps.sum() == pytest.approx(80000)
             continue
         assert len(steps) == round(link.fiber.span_length_km / step)

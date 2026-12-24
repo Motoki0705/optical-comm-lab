@@ -1,4 +1,4 @@
-"""Study 10: five-carrier plan on tiny CPU links only, no real teacher or checkpoint."""
+"""Studies 10 and 14: five-carrier plans on tiny CPU links only, no real teacher or checkpoint."""
 
 import json
 import math
@@ -11,16 +11,18 @@ import torch
 import yaml
 
 from optical_comm.data.generation import frame_seed
+from optical_comm.evaluation.metrics import q_from_ber
 from optical_comm.forward import evaluate, link, paper, paper_metrics, physics, runner, train
-from optical_comm.forward.data import power_dir
+from optical_comm.forward.data import SpanSplit, power_dir
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
 from optical_comm.forward.models.base import SpanContext
-from optical_comm.forward.surrogate import predict_steps
+from optical_comm.forward.surrogate import launch_powers_mw, predict_steps
 from optical_comm.forward.teacher_steps import StepRule, compare_steps, longest_step_km
 from optical_comm.simulation import pipeline
+from optical_comm.simulation.transmitter.modulation import bits_to_symbols, symbols_to_bits
 
-SEQ = "seq2seq_fdd"
+SEQ, CODED = "seq2seq_fdd", "param_seq2seq"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -140,6 +142,15 @@ def rejected(name, study, section, change, tmp_path, monkeypatch):
     elif section == "training":
         invalid = replace(plan, training=replace(plan.training, **change))
         values["training"]["overrides"].update(change)
+    elif section in ("test", "dataset"):
+        dataset, source = plan.dataset, values["dataset"]
+        if section == "test":
+            splits = dict(dataset.splits, test=replace(dataset.splits["test"], **change))
+            invalid = replace(plan, dataset=replace(dataset, splits=splits))
+            source["splits"]["test"].update(change)
+        else:
+            invalid = replace(plan, dataset=replace(dataset, **change))
+            source.update(change)
     elif section == "training_spans":
         invalid = replace(plan, training_spans=change)
         values["training_spans"] = change
@@ -165,26 +176,142 @@ def test_wrong_seq2seq_plan_before_test(section, change, tmp_path, monkeypatch):
     rejected(SEQ, 10, section, change, tmp_path, monkeypatch)
 
 
+# ------------------------------------------------------------------ study 14
+def test_coded_plan():
+    p = paper.load_plan(CODED)
+    ch, fit = p.channel, p.training
+    assert p.study == 14 and p.model.assumptions and p.model.changes_from_paper
+    assert ch.link_length == 800_000 and ch.amplifier.ase
+    powers = [1.5, 3.54, 4.68, 5.19, 5.64, 6.05]
+    assert fit.powers_dbm == powers == list(paper_metrics.CODED_TRAINING_DBM)
+    assert fit.scale_powers_mw == [pytest.approx(5 * 10 ** (x / 10)) for x in powers]
+    assert fit == replace(
+        train.load_training_config(),
+        powers_dbm=fit.powers_dbm,
+        scale_powers_mw=fit.scale_powers_mw,
+        batch_positions=4200,
+        initial_block=20,
+    )
+    train_split, val, test = (p.dataset.splits[s] for s in ("train", "val", "test"))
+    assert (train_split.frames, val.frames, test.frames) == (2, 1, 4)
+    assert {s.symbols for s in p.dataset.splits.values()} == {15000} and 15000 * 50 / 30 == 25000
+    assert train_split.frames * ch.fiber.n_spans * 15000 == 300_000  # symbols per power
+    assert ch.cd_memory_symbols() + 2 * evaluate.GUARD_SYMBOLS < 15000
+    # The test frames share one power key and come from a separate root seed.
+    assert test.powers_dbm == (3.5,) and not test.store_spans
+    assert p.dataset.seed_root("test") == 780314 != p.dataset.seed_root("train")
+    assert p.dataset.seed_root("train") == p.dataset.seed_root("val") == 780014
+
+    (config,) = p.resolved()["candidates"]
+    model = build_model(p.model.model, config, 20)
+    # 80 waveform features and four codes expanded to four values each.
+    assert model.lstm.input_size == 96
+    assert model.n_params() == lstm_params(96, 80, 3, 80) + 4 * 8 == 436592
+    model.train()
+    windows = []
+    for transfer in (False, True):
+        model.start_stage(transfer, fit.initial_block)
+        windows.append(model.context())
+    assert windows == [SpanContext(20, 20, 20), SpanContext(40, 300, 40)]
+    assert model.eval().context() == SpanContext(40, 1000, 40)
+
+
+def test_power_roles_of_the_paper_sweep():
+    powers = paper_metrics.CODED_TEST_DBM
+    assert len(powers) == 19 and (powers[0], powers[-1]) == (-2, 7)
+    roles = {
+        role: [p for p in powers if paper_metrics.power_role(p) == role]
+        for role in ("trained", "interpolation", "extrapolation")
+    }
+    assert roles["trained"] == [1.5]
+    assert roles["interpolation"] == [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
+    assert roles["extrapolation"] == [-2, -1.5, -1, -0.5, 0, 0.5, 1, 6.5, 7]
+    assert paper_metrics.power_role(6.05) == "trained"
+
+
+def test_code_vector_and_its_expansion():
+    p = paper.load_plan(CODED)
+    codes = paper_metrics.fixed_link_codes(p.channel)
+    # 80 km / 80, 1 / (30 GBd x 20) in ps and 30 GBd / 50 GHz.
+    assert codes == pytest.approx((1.0, 1.0 / 0.6, 0.6)) == p.model.config["fixed_codes"]
+    config = dict(hidden=3, layers=1, pad=1, block=4, fixed_codes=codes)
+    model = build_model("coded_seq2seq", config, 20).eval()
+    power = launch_powers_mw([3.54], torch.device("cpu"))
+    vector = model.code_vector(power[:, None])
+    assert vector.tolist()[0] == pytest.approx([10**0.354, 1.0, 5 / 3, 0.6], rel=1e-6)
+    assert vector[0, 0] == pytest.approx(2.259436, rel=1e-6)
+    with torch.no_grad():
+        for i, encoder in enumerate(model.encoders):
+            encoder.weight[:] = torch.tensor([[1.0], [2.0], [3.0], [4.0]]) * (i + 1)
+            encoder.bias[:] = 0.5
+    seen = []
+    model.lstm.register_forward_pre_hook(lambda module, args: seen.append(args[0]))
+    x = torch.randn(1, 6, 81)
+    x[..., -1] = power
+    model(x)
+    expected = [
+        (i + 1) * w * code + 0.5
+        for i, code in enumerate((10**0.354, 1.0, 5 / 3, 0.6))
+        for w in (1, 2, 3, 4)
+    ]
+    assert torch.equal(seen[0][..., :80], x[..., :80])
+    for step in seen[0][0, :, 80:]:
+        assert step.tolist() == pytest.approx(expected, rel=1e-6)
+    with pytest.raises(ValueError, match="nominal launch power"):
+        model(x[..., :-1])
+    with pytest.raises(ValueError, match="three fixed codes"):
+        build_model("coded_seq2seq", dict(config, fixed_codes=[1.0]), 20)
+
+
+WRONG_CODED = [
+    ("fiber", {"n_spans": 9}),
+    ("fiber", {"span_length_km": 50}),
+    ("ssfm", {"max_step_km": 0.12}),
+    ("signal", {"symbol_rate_gbaud": 25.0}),
+    ("signal", {"channel_spacing_ghz": 40.0}),
+    ("signal", {"modulation_order": 64}),
+    ("config", {"block": 300}),
+    ("config", {"initial_pad": 40}),
+    ("config", {"transfer_pad": 20}),
+    ("config", {"fixed_codes": [1.0, 1.0, 1.0]}),
+    ("config", {"fixed_codes": []}),
+    ("model", {"pads": [40, 20]}),
+    ("training", {"batch_positions": 4000}),
+    ("test", {"store_spans": True}),
+    ("test", {"powers_dbm": [7.0]}),
+    ("dataset", {"test_root_seed": None}),
+    ("dataset", {"root_seed": 780314}),
+    ("symbols", 15360),
+]
+
+
+@pytest.mark.parametrize(("section", "change"), WRONG_CODED)
+def test_wrong_coded_plan_before_test(section, change, tmp_path, monkeypatch):
+    rejected(CODED, 14, section, change, tmp_path, monkeypatch)
+
+
 # ------------------------------------------------------------------ teacher step check
 def test_longest_step_is_the_first_spurious_resonance():
-    channel = paper.load_plan(SEQ).channel
-    step = 1000 * longest_step_km(channel)
-    assert step == pytest.approx(13.15, abs=0.05)
-    # Phase mismatch of the widest mixing product over one step.
-    assert abs(channel.beta2) * (2 * math.pi * 747e9) ** 2 * step == pytest.approx(2 * math.pi)
-    assert 1000 * channel.ssfm.max_step_km < step
+    for name, band, metres in ((SEQ, 747e9, 13.15), (CODED, 233e9, 135.2)):
+        channel = paper.load_plan(name).channel
+        step = 1000 * longest_step_km(channel)
+        assert step == pytest.approx(metres, abs=0.05)
+        # Phase mismatch of the widest mixing product over one step.
+        assert abs(channel.beta2) * (2 * math.pi * band) ** 2 * step == pytest.approx(2 * math.pi)
+        assert 1000 * channel.ssfm.max_step_km < step
 
 
-def short_plan(max_step_km):
+def short_plan(max_step_km, name=SEQ):
     """Two spans and steps of kilometres. The step check itself never validates the plan."""
-    plan = paper.load_plan(SEQ)
+    plan = paper.load_plan(name)
     channel = plan.channel.with_overrides(
         {
             "fiber": {"n_spans": 2},
             "ssfm": {"max_step_km": max_step_km, "max_nonlinear_phase_deg": 100.0},
         }
     )
-    splits = {k: replace(s, symbols=1344) for k, s in plan.dataset.splits.items()}
+    symbols = 1344 if name == SEQ else 1536
+    splits = {k: replace(s, symbols=symbols) for k, s in plan.dataset.splits.items()}
     return replace(plan, channel=channel, dataset=replace(plan.dataset, splits=splits))
 
 
@@ -210,6 +337,19 @@ def test_step_check_compares_the_same_launch_and_ase():
     assert 0 < record["nmse_one_span"] < record["nmse_link"] and record["passed"]
     with pytest.raises(ValueError, match="twice the teacher"):
         compare_steps(plan, replace(rule, fine_step_km=7.0), "cpu")
+
+
+def test_step_check_also_limits_the_receiver_snr(monkeypatch):
+    monkeypatch.setattr(evaluate, "GUARD_SYMBOLS", 128)
+    plan, real = short_plan(8.0, CODED), paper.STUDIES[14].step_rule
+    assert (real.power_dbm, real.fine_step_km, real.max_snr_db) == (7.0, 0.01, 0.004)
+    assert real.power_dbm == max(paper_metrics.CODED_TEST_DBM)
+    rule = replace(real, fine_step_km=2.0, max_nmse=1.0, max_snr_db=100.0)
+    record = compare_steps(plan, rule, "cpu")
+    assert record["passed"] and set(record["delta_snr_db"]) == {"cdc", "dbp3", "dbp10"}
+    limit = max(map(abs, record["delta_snr_db"].values()))
+    assert limit > 0
+    assert not compare_steps(plan, replace(rule, max_snr_db=0.9 * limit), "cpu")["passed"]
 
 
 def test_step_check_command_fails_loudly(monkeypatch, capsys):
@@ -268,6 +408,18 @@ def tiny(tmp_path, teachers, monkeypatch):
         return plan
 
     return make
+
+
+def tiny_coded(tiny, monkeypatch, powers):
+    equalize = evaluate.dbp_equalize
+
+    def one_step(rx, tx, channel, config, device):
+        # The step counts have their own test.
+        return equalize(rx, tx, channel, replace(config, steps_per_span=1), device)
+
+    monkeypatch.setattr(evaluate, "dbp_equalize", one_step)
+    monkeypatch.setattr(paper_metrics, "CODED_TEST_DBM", powers)
+    return tiny(CODED, 3000, 300)
 
 
 def run_once(plan, name, monkeypatch):
@@ -366,3 +518,169 @@ def test_full_band_error_sees_every_carrier(tiny):
     assert lost["full_band_nmse"]["nmse"] is None
     assert lost["full_band_nmse"]["status"] == lost["status"] == "diverged"
     assert lost["full_band_nmse"]["first_diverged_span"] == 8 and lost["timing_skipped"]
+
+
+def test_coded_run_reload_and_evaluate_once(tiny, monkeypatch):
+    p = tiny_coded(tiny, monkeypatch, (1.5, 3.5, 7.0))
+    # Keep both stages affordable: the common minimum of stage 2 is 500 updates.
+    fit = replace(p.training, transfer_min_updates=1)
+    summary, r = run_once(replace(p, training=fit), CODED, monkeypatch)
+    assert [(s["stage"], s["block"]) for s in summary["stages"]] == [
+        ("main", 20),
+        ("transfer", 300),
+    ]
+    assert summary["best"]["context"] == dict(left=40, out=1000, right=40)
+    assert set(summary["best"]["validation"]["nmse"]) == set(map(str, fit.powers_dbm))
+    assert summary["evaluation_status"] == "power_sweep_q"
+    assert r["study_id"] == 14 and r["power_dbm"] == 3.5 and "status" not in r
+    reported = {k: row["value"] for k, row in r["reported_values"].items()}
+    assert reported == {"cdc": 0.06, "dbp3": 0.04, "dbp10": 0.04}
+    assert [point["power_dbm"] for point in r["points"]] == [1.5, 3.5, 7]
+    assert [point["role"] for point in r["points"]] == [
+        "trained",
+        "interpolation",
+        "extrapolation",
+    ]
+    assert len({point["launch_sha256"] for point in r["points"]}) == 3
+    for point in r["points"]:
+        assert point["distance_km"] == 800 and point["nmse"] == point["chained"][-1]["nmse"] > 0
+        assert set(point["receivers"]) == {"cdc", "dbp3", "dbp10"}
+    assert r["timing"]["n_spans"] == 10 and r["complexity"] is None and r["complexity_skipped"]
+    for metrics in r["mean_error"].values():
+        rows = metrics["q_noise_loaded"]
+        assert [rows[k]["n_points"] for k in ("all", "trained", "interpolation")] == [3, 1, 1]
+        assert rows["all"]["mean_abs_db"] > 0
+
+    # Test frames share no symbol sequence with training or validation.
+    seen = {}
+    for split, power in (("train", 1.5), ("val", 1.5), ("test", 3.5)):
+        frames = train.data.load_span_split(p.dataset_id, power, split, arrays=("tx_symbols",))
+        seen[split] = frames.tx_symbols.tobytes()
+    assert len(set(seen.values())) == 3
+
+
+def test_coded_reference_and_divergence(tiny, monkeypatch):
+    p = tiny_coded(tiny, monkeypatch, (-2.0, 1.5, 3.5, 7.0))
+    recover = evaluate.recovered_symbols
+
+    def receiver(field, tx, test, name):
+        # Only the 10-step receiver of the model fails, at 1.5 dBm.
+        if name == "dbp10" and test.launch_power_dbm == 1.5 and marked["model"]:
+            raise FloatingPointError
+        marked["model"] = not marked["model"]
+        return recover(field, tx, test, name)
+
+    marked = {"model": False}
+
+    def broken(test):
+        def span(x, k):
+            y = test.reference_span(x, k)
+            return y * math.nan if test.launch_power_dbm == 7 and k == 4 else y
+
+        return span
+
+    monkeypatch.setattr(evaluate, "recovered_symbols", receiver)
+    r = measure(p, "broken", broken)
+    assert r["status"] == "diverged" and r["first_diverged_point"] == {"power_dbm": 1.5}
+    low, trained, stored, high = r["points"]
+    # The precise SSFM against itself, wherever nothing was broken.
+    for point in (low, stored):
+        assert "status" not in point and all(row["nmse"] == 0 for row in point["chained"])
+        for row in point["receivers"].values():
+            assert row["error_db"]["snr"] == row["error_db"]["q_noise_loaded"] == 0
+            errors = row["reference"]["ber"]["errors"]
+            status = "measured" if errors >= 100 else "too_few_errors"
+            assert row["error_status"]["q"] == (status if errors else "zero_errors_lower_bound")
+    assert trained["nmse"] == 0 and trained["receivers"]["cdc"]["error_db"]["snr"] == 0
+    assert trained["receivers"]["dbp10"]["status"] == "diverged"
+    assert high["nmse"] is None and high["first_diverged_span"] == 5
+    for row in high["receivers"].values():
+        assert row["model"] is None and row["reference"]["snr_db"] is not None
+        assert set(row["error_status"].values()) == {"diverged"}
+    means = r["mean_error"]
+    for name in ("cdc", "dbp3", "dbp10"):
+        for role in ("all", "extrapolation"):
+            row = means[name]["snr"][role]
+            assert row["mean_abs_db"] is None and row["status"] == "diverged" and row["skipped"]
+        assert means[name]["snr"]["interpolation"]["mean_abs_db"] == 0
+    assert means["dbp3"]["snr"]["trained"]["mean_abs_db"] == 0
+    assert means["dbp10"]["snr"]["trained"]["status"] == "diverged"
+
+
+def test_q_error_from_known_bit_errors(monkeypatch):
+    """Hand-counted bit errors: a sparse or bounded Q never enters a mean unmarked."""
+    monkeypatch.setattr(evaluate, "GUARD_SYMBOLS", 0)
+    monkeypatch.setattr(
+        evaluate, "recovered_symbols", lambda field, tx, test, name: field.reshape(2, -1)
+    )
+    bits = np.random.default_rng(3).integers(0, 2, (1, 2, 4096, 4), dtype=np.uint8)
+    tx = bits_to_symbols(bits[0], 16)[None]
+    split = SpanSplit(tx, tx, tx, tx, bits, {"n_frames": 1})
+
+    def received(errors):
+        """Flip one bit in each of the first symbols and move all others by a little."""
+        wrong = bits[0].copy()
+        wrong.reshape(-1, 4)[:errors, 1] ^= 1
+        symbols = bits_to_symbols(wrong, 16)
+        assert int((symbols_to_bits(symbols, 16) != bits[0]).sum()) == errors
+        return [torch.from_numpy(symbols + 0.01)]
+
+    def point(reference, model):
+        row = paper_metrics._receiver_errors(
+            "cdc", received(reference), received(model), {}, split, None
+        )
+        return dict(power_dbm=float(reference), receivers={"cdc": row})
+
+    total = 2 * 4096 * 4
+    good, sparse, empty = point(200, 150), point(200, 99), point(100, 0)
+    row = good["receivers"]["cdc"]
+    expected = q_from_ber(150 / total) - q_from_ber(200 / total)
+    assert row["error_db"]["q"] == pytest.approx(expected) and expected > 0
+    assert row["error_status"]["q"] == "measured"
+    energy = [np.sum(np.abs(received(n)[0].numpy() - tx[0]) ** 2) for n in (200, 150)]
+    assert row["error_db"]["snr"] == pytest.approx(10 * math.log10(energy[0] / energy[1]))
+    assert sparse["receivers"]["cdc"]["error_status"]["q"] == "too_few_errors"
+    assert empty["receivers"]["cdc"]["error_db"]["q"] is None
+    assert empty["receivers"]["cdc"]["error_status"]["q"] == "zero_errors_lower_bound"
+
+    worse = point(150, 200)
+    mean = paper_metrics._mean_error([good, sparse, empty, worse], "cdc", "q")
+    # The two usable errors have opposite signs and the same size.
+    assert mean["mean_abs_db"] == pytest.approx(expected)
+    assert (mean["n_points"], mean["n_used"]) == (4, 2)
+    assert mean["left_out"] == [
+        dict(power_dbm=200.0, status="too_few_errors"),
+        dict(power_dbm=100.0, status="zero_errors_lower_bound"),
+    ]
+    # 200 errors in 32768 bits need more noise for 4e-2, 1500 are already above it.
+    noisy = point(1500, 1510)
+    loaded = paper_metrics._mean_error([good, noisy], "cdc", "q_noise_loaded")
+    assert good["receivers"]["cdc"]["noise_loaded"]["ber_reference"] == pytest.approx(
+        4e-2, rel=0.01
+    )
+    assert loaded["n_used"] == 2 and loaded["without_added_noise_dbm"] == [1500.0]
+    row = noisy["receivers"]["cdc"]["error_db"]
+    assert row["q_noise_loaded"] == pytest.approx(row["q"]) and row["q"] < 0
+    alone = paper_metrics._mean_error([empty], "cdc", "q")
+    assert alone["mean_abs_db"] is None and alone["skipped"] == "no usable value at these powers"
+
+
+def test_numbered_dbp_receivers(monkeypatch):
+    channel = paper.load_plan(CODED).channel.with_overrides({"fiber": {"n_spans": 1}})
+    test = ForwardLink.build(channel, 7.0, 1536, "cpu")
+    used = []
+    equalize = evaluate.dbp_equalize
+
+    def spy(rx, tx, ch, config, device):
+        used.append(config)
+        return equalize(rx, tx, ch, config, device)
+
+    monkeypatch.setattr(evaluate, "dbp_equalize", spy)
+    _, tx, x = test.launch(np.random.SeedSequence(2))
+    linear = test.propagator.run(x, [channel.span_length], []).numpy() * test.amplitude_gain
+    for name in ("dbp3", "dbp10"):
+        assert evaluate.recovered_symbols(linear, tx, test, name).shape == tx.shape
+    assert [(c.steps_per_span, c.xi, c.sps) for c in used] == [(3, 1.0, 20), (10, 1.0, 20)]
+    for name in ("dbp-3", "dbpx", "ffe", "3"):
+        with pytest.raises(ValueError, match="unknown receiver"):
+            evaluate.recovered_symbols(linear, tx, test, name)
