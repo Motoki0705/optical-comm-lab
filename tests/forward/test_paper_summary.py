@@ -24,6 +24,7 @@ from optical_comm.forward import (
     train,
 )
 from optical_comm.forward.data import power_dir
+from optical_comm.forward.single_polarization import intensity_levels
 from optical_comm.simulation import pipeline
 
 COMMIT = "1" * 40
@@ -55,7 +56,13 @@ NEW = {
     "fdd_transformer": (1050, dict(width=4, ffn=4, heads=1, layers=1), 210),
     "fdd_transformer_bilstm": (1050, LSTM, 210),
     "fdd_transformer_bilstm_span1": (1050, LSTM, 210),
+    "ofdm_transformer": (7680, {}, 1000),
+    # Two of the six fibres of study 1, one of each format.
+    "direct_bilstm": (1024, LSTM, 64),
+    "direct_bilstm_pam4_d32": (1024, LSTM, 64),
 }
+# No test launches the frames of the test seeds of these plans.
+TEST_SEEDS = {"ofdm_transformer": 905, "direct_bilstm": 901, "direct_bilstm_pam4_d32": 901}
 WINDOWS = {"deeponet": [3], **dict.fromkeys(paper_studies.TRANSFORMER_PLANS, [3, 5])}
 
 
@@ -67,6 +74,8 @@ def shrink(name):
         cfg["model"]["windows"] = WINDOWS[name]
     if name == "fdd_bilstm":
         cfg["channel"]["overrides"]["signal"]["channel_spacing_ghz"] = 1707 * 30 / 1024
+    if name in TEST_SEEDS:
+        cfg["dataset"]["test_root_seed"] = TEST_SEEDS[name]
     for spec in cfg["dataset"]["splits"].values():
         spec.update(symbols=symbols, frames=1)
     cfg["training"]["overrides"].update(
@@ -78,6 +87,8 @@ def shrink(name):
     )
     if name == "pino":
         cfg["training"]["overrides"]["transfer_fraction"] = 1.0
+    if name == "ofdm_transformer":  # its width is fixed, so validate once
+        cfg["training"]["overrides"]["validation_interval"] = 2
     return cfg
 
 
@@ -87,23 +98,46 @@ def loosen(patch):
     patch.setattr(paper_metrics, "CODED_TEST_DBM", (1.5, 3.5))
     patch.setattr(paper_metrics, "FNO_TEST_DBM", (-5.0, 0.0, 1.0))
     patch.setattr(paper_studies, "TRANSFORMER_WINDOWS", (3, 5))
+    patch.setattr(paper_studies, "IMDD_TEST_SEED", TEST_SEEDS["direct_bilstm"])
+    patch.setattr(paper_metrics, "OFDM_DBP_SPANS", (1, 2))
+    check = paper_studies._relaunched_test
+    patch.setattr(
+        paper_studies,
+        "_relaunched_test",
+        lambda p, power, seed: check(p, power, TEST_SEEDS.get(p.model.name, seed)),
+    )
     for number, study in list(paper.STUDIES.items()):
         if study.step_rule:
             # Uncorrelated fields of equal power have NMSE 2.
             limits = dict(max_nmse=2.1, max_snr_db=study.step_rule.max_snr_db and 40.0)
+            if study.ofdm:
+                ends = [paper_metrics.ofdm_test(n, ase=False) for n in (256, 2048)]
+                limits.update(n_symbols=7680, channels=ends)
             rule = replace(study.step_rule, **limits)
             patch.setitem(paper.STUDIES, number, replace(study, step_rule=rule))
 
 
 # These plans are also evaluated with a link that diverges, at this power of their test file.
-DIVERGED = {"ssfm_fno": 0, "deeponet": 0, "seno": 5, "fno": 0, "param_seq2seq": 3.5}
+DIVERGED = {
+    "ssfm_fno": 0,
+    "deeponet": 0,
+    "seno": 5,
+    "fno": 0,
+    "param_seq2seq": 3.5,
+    "ofdm_transformer": 4,
+    "direct_bilstm": 5,
+}
 
 
 def broken_link(test):
     """The precise SSFM, except for infinity after one span of some conditions."""
     km, dbm, spans = test.channel.fiber.span_length_km, test.launch_power_dbm, test.n_spans
-    at = {30: 12, 15: 3, 10: 3, 5: 1, 1: 0}[spans]
+    at = {30: 12, 15: 3, 10: 3, 5: 1, 2: 1, 1: 0}[spans]
     lost = {15: dbm == 1, 5: dbm == 10, 1: km == 120}.get(spans, True)
+    if spans == 2:  # study 5, at one of its eight conditions
+        lost = test.channel.ofdm.fft_size == 2048 and test.channel.amplifier.ase
+    if intensity_levels(test.channel):
+        lost = True
 
     def span(x, k):
         y = test.reference_span(x, k)
@@ -186,7 +220,7 @@ def runs(tmp_path_factory, unrun):
     root = tmp_path_factory.mktemp("paper")
     with pytest.MonkeyPatch.context() as patch:
         plans = train_all(root, OLD, patch)
-        yield unrun | plans, root / "outputs/forward/paper"
+    return unrun | plans, root / "outputs/forward/paper"
 
 
 @pytest.fixture(scope="module")
@@ -350,7 +384,7 @@ def test_reject_entire_run(records, run, file, keys, bad):
     target[keys[-1]] = bad
     (path / file).write_text(json.dumps(blob))
     rows = paper_summary.collect(records)
-    group = [r for r in rows if r.get("run_id") == run]
+    group = [r for r in rows if r["run_id"] == run]
     assert group and all(
         r["status"] == "除外" and r["run_reason"] and not r["measured"] for r in group
     )
@@ -363,7 +397,7 @@ def test_no_partial_results(records):
     status.write_text(json.dumps(dict(read(status), status="running")))
     (records / "kno" / power_dir(6) / "metrics.json").unlink()
     write_queue([row(paper.load_plan(n), "train") for n in ("kno", "co_lstm")])
-    group = {r["run_id"]: r for r in paper_summary.collect(records) if r.get("run_id")}
+    group = {r["run_id"]: r for r in paper_summary.collect(records) if r["run_id"]}
     assert not any(r["measured"] for r in paper_summary.collect(records))
     assert {
         n: (group[n]["status"], group[n]["run_reason"]) for n in ("kno", "co_lstm", "fdd_bilstm")
@@ -376,7 +410,7 @@ def test_no_partial_results(records):
 
 def state(records, name="kno"):
     """Status, reason and whether numbers are shown, the same in every row of one plan."""
-    rows = [r for r in paper_summary.collect(records) if r.get("run_id") == name]
+    rows = [r for r in paper_summary.collect(records) if r["run_id"] == name]
     ((status, reason),) = {(r["status"], r["run_reason"]) for r in rows}
     assert (status == "完了") == any(r["measured"] is not None for r in rows)
     return status, reason
@@ -477,7 +511,7 @@ def test_relations():
 
 
 def assert_rejected(records, run, reason):
-    rows = [r for r in paper_summary.collect(records) if r.get("run_id") == run]
+    rows = [r for r in paper_summary.collect(records) if r["run_id"] == run]
     assert rows and all(
         r["status"] == "除外" and reason in r["run_reason"] and r["measured"] is None for r in rows
     )
@@ -559,7 +593,7 @@ def test_manifest_hashes(records, split):
 def test_missing_tracked_manifest(records):
     path = paper_summary.summary.DATASETS / paper.load_plan("co_lstm").dataset_id / "manifest.json"
     path.unlink()
-    rows = [r for r in paper_summary.collect(records) if r.get("run_id") == "co_lstm"]
+    rows = [r for r in paper_summary.collect(records) if r["run_id"] == "co_lstm"]
     assert all(
         r["status"] == "未完了" and "manifest.json" in r["run_reason"] and r["measured"] is None
         for r in rows
@@ -677,6 +711,33 @@ def recorded(root):
         value = change["q_error_reduction"]["dbp10"]["q"]["value_db"]
         points[f"10段DBP後 直接Q BiLSTM（{label}）比"] = value
     yield "fdd_transformer", r, points
+    r = metrics(root, "ofdm_transformer", 4)
+    quiet, noisy = (r["points"][i]["chained"][-1] for i in (6, 7))  # 2048 subcarriers
+    snr = [abs(d["model_snr_db"] - d["reference_snr_db"]) for d in r["points"][1]["dbp"]]
+    evm = [100 * math.sqrt(e["sum_sq_error"] / e["sum_sq_signal"]) for e in (quiet, noisy)]
+    yield (
+        "ofdm_transformer",
+        r,
+        {
+            "2048副搬送波 ASEなし": evm[0],
+            "2048副搬送波 ASEあり": evm[1],
+            "256副搬送波 4距離の最小": min(snr),
+            "256副搬送波 4距離の最大": max(snr),
+            "重み行列": 679_936 * 64_000 * 20,
+        },
+    )
+    for name, fibre in (
+        ("direct_bilstm", "OOK 80 km D17"),
+        ("direct_bilstm_pam4_d32", "PAM4 80 km D32"),
+    ):
+        r = metrics(root, name, 15)
+        points = {
+            f"{fibre} 15 dBm 複素場": r["nmse"],
+            f"{fibre} 15 dBm 振幅": r["amplitude_nmse"],
+            f"{fibre} 15 dBm スペクトル": r["spectrum"]["nmse"],
+            f"{fibre} 15 dBm 搬送波を除くスペクトル": r["spectrum"]["nmse_without_carrier"],
+        }
+        yield name, r, points
 
 
 @pytest.mark.filterwarnings("ignore:Glyph .*:UserWarning")
@@ -688,7 +749,7 @@ def test_new_studies(new_records, tmp_path, monkeypatch):
     with (repo_root() / "docs/forward/reported_values.csv").open() as stream:
         for ref in csv.DictReader(stream):
             assert any(ref.items() <= r.items() for r in rows)
-    ours = [r for r in rows if set(r.get("run_id", "").split(" + ")) & set(NEW)]
+    ours = [r for r in rows if set(r["run_id"].split(" + ")) & set(NEW)]
     assert {r["status"] for r in ours} == {"完了"} and not any(r["run_reason"] for r in ours)
     found = {(r["run_id"].split(" + ")[0], r["point"], r["metric"]): r for r in ours if r["point"]}
     for name, record, points in recorded(root):
@@ -706,9 +767,11 @@ def test_new_studies(new_records, tmp_path, monkeypatch):
             if r["study_id"] == "15":  # both in dB
                 ratio = 10 ** (measured / 10) / 10 ** (reported / 10)
             assert r["ratio"] == pytest.approx(ratio)
-    # Percentages, counts and SNR levels have no place on the axis of error ratios.
+    # Shares, counts and SNR levels have no place on the axis of error ratios.
     assert {r["study_id"] for r in ours if r["ratio"] is None} >= {"2", "4", "7", "8"}
-    assert not any(r["ratio"] for r in ours if r["unit"] in ("%", "回", "s"))
+    assert not any(
+        r["ratio"] for r in ours if r["unit"] in ("%", "回", "s") and r["metric"] != "EVM"
+    )
     text = (tmp_path / "report/README.md").read_text()
     lines = [line for line in text.splitlines() if line.startswith("| ")][1:]
     assert [line.split()[1] for line in lines[1:]] == [str(n) for n in range(1, 16)]
@@ -778,6 +841,26 @@ TAMPERED = [
     ("pino", None, assign("spans", 2, "best", "validation", "score", value=bump), "validation"),
     ("pino", None, assign("spans", 3, "stages", 0, "learning_rate", value=0.1), "main log"),
     ("pino", None, assign("best", "validation", "nmse_span2", value={}), "assembled link"),
+    ("ofdm_transformer", 4, assign("ase", value=False), "study/ASE"),
+    ("ofdm_transformer", 4, assign("points", 7, "evm_percent", value=bump), "study 5 test"),
+    ("ofdm_transformer", 4, assign("points", 5, "chained", 1, "evm_percent", value=bump), "1024"),
+    # The launch, without ASE after every span and with ASE after the first.
+    ("ofdm_transformer", 4, scaled(("points", 2, "chained", 1)), "study 5 reference energy at 512"),
+    (
+        "ofdm_transformer",
+        4,
+        scaled(("points", 7, "chained", 0)),
+        "study 5 reference energy at 2048",
+    ),
+    ("ofdm_transformer", 4, assign("points", 1, "dbp", 1, "delta_snr_db", value=bump), "DBP"),
+    ("ofdm_transformer", 4, assign("points", 3, "dbp", 0, "model_snr_db", value=bump), "pooled"),
+    ("ofdm_transformer", 4, assign("published_count", "per_sample", value=bump), "count"),
+    ("ofdm_transformer", None, assign("reload_check", "validation", "score", value=0), "score"),
+    ("direct_bilstm", 10, assign("direct_detection", "thresholds_w", 0, value=bump), "detection"),
+    ("direct_bilstm", 10, assign("spectrum", "band_ghz", value=bump), "band of the precise"),
+    ("direct_bilstm", 0, assign("amplitude_nmse", value=lambda v: 100 * v), "nMSE"),
+    ("direct_bilstm", 0, assign("dispersion_ps_per_nm_km", value=32), "study 1 fibre"),
+    ("direct_bilstm", None, assign("best", "validation", "score", value=bump), "best validation"),
 ]
 
 
@@ -787,11 +870,28 @@ TAMPERED = [
 def test_reject_altered_new_run(new_records, name, power, change, reason):
     names = [name] if name != "fdd_transformer" else [name, *paper_summary.BASELINES]
     root = new_records(*names)
-    assert all(
-        r["status"] == "完了" for r in paper_summary.collect(root) if r.get("run_id") == name
-    )
+    assert all(r["status"] == "完了" for r in paper_summary.collect(root) if r["run_id"] == name)
     altered(root, name, power, change)
     assert_rejected(root, name, reason)
+
+
+def test_record_of_another_power(new_records):
+    """The errors of study 1 have no energies. The detected precise SSFM names the power."""
+    root = new_records("direct_bilstm")
+    other = metrics(root, "direct_bilstm", 10)
+    altered(root, "direct_bilstm", 5, lambda r: r.update(other, power_dbm=5.0))
+    assert_rejected(root, "direct_bilstm", "detection of the precise SSFM")
+
+
+def test_a_finished_fibre_does_not_wait_for_the_others(new_records):
+    rows = paper_summary.collect(new_records("direct_bilstm_pam4_d32"))
+    rows = [r for r in rows if r["study_id"] == "1"]
+    states = {r["run_id"]: r["status"] for r in rows}
+    assert states.pop("direct_bilstm_pam4_d32") == "完了" and set(states.values()) == {"未実施"}
+    assert len(states) == 5 and [r["measured"] for r in rows].count(None) < len(rows)
+    line = next(x for x in paper_summary._readme(rows).splitlines() if x.startswith("| 1 "))
+    assert "direct_bilstm_pam4_d32: 完了" in line and "OOK 振幅nMSE ― ／ <0.008" in line
+    assert "、未実施 8点 ／ <0.005（比が1以下 0/12点）" in line
 
 
 def test_penalty_needs_both_runs_on_one_test(new_records):
@@ -817,9 +917,12 @@ def test_diverged_models_have_a_reason_and_no_number(new_runs, new_records):
     for name, power in DIVERGED.items():
         broken = metrics(broken_runs, name, power)
         whole = metrics(root, name, power)
-        broken.update(method=name, provenance=whole["provenance"])
+        # The precise SSFM stands in for the model, without a count or a checkpoint of its own.
+        kept = ("method", "provenance", "published_count")
+        broken.update({key: whole[key] for key in kept if key in whole})
         altered(root, name, power, lambda record, new=broken: (record.clear(), record.update(new)))
-    rows = [r for r in paper_summary.collect(root) if r.get("run_id") in DIVERGED and r["point"]]
+    everything = paper_summary.collect(root)
+    rows = [r for r in everything if r["run_id"] in DIVERGED and r["point"]]
     assert {r["status"] for r in rows} == {"完了"}
     lost = {(r["run_id"], r["point"]) for r in rows if r["judgment"] == "発散"}
     assert lost == {
@@ -832,6 +935,14 @@ def test_diverged_models_have_a_reason_and_no_number(new_runs, new_records):
             for receiver in ("CDC", "3段DBP", "10段DBP")
             for q in ("直接Q", "雑音負荷Q")
         ),
+        *(
+            ("ofdm_transformer", f"2048副搬送波 {part}")
+            for part in ("ASEあり", "4距離の最小", "4距離の最大")
+        ),
+        *(
+            ("direct_bilstm", f"OOK 80 km D17 5 dBm {part}")
+            for part in ("複素場", "振幅", "スペクトル", "搬送波を除くスペクトル")
+        ),
     }
     for r in rows:
         if r["judgment"] == "発散":
@@ -839,6 +950,6 @@ def test_diverged_models_have_a_reason_and_no_number(new_runs, new_records):
     # The precise SSFM in place of a model has zero error, which a logarithmic axis cannot hold.
     zero = next(r for r in rows if (r["run_id"], r["point"]) == ("fno", "学習電力の最大NMSE"))
     assert zero["measured"] == 0 and not zero["ratio"] and zero["numeric_range"] == "範囲内"
-    assert "発散 1点" in paper_summary._readme(rows)
-    lines = {title.split()[0]: text for title, text, group in paper_summary._lines(rows) if title}
+    assert "発散 1点" in paper_summary._readme(everything)
+    lines = {title.split()[0]: text for title, text, _ in paper_summary._lines(rows) if title}
     assert lines["14"] == "発散"
