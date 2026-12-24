@@ -444,7 +444,7 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     # Study 5 as added after that. Only its step check names channels.
     added = paper.load_plan("ofdm_transformer")
     plan = added.resolved()
-    assert config_digest([{k: plan[k] for k in keys}]) == "389d1962949e"
+    assert config_digest([{k: plan[k] for k in keys}]) == "7594d522af54"
     conditions = _conditions(added, paper.STUDIES[5].step_rule)
     assert config_digest([conditions]) == "34869d9d9eec" and "channels" in conditions
 

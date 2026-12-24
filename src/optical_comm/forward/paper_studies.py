@@ -209,7 +209,7 @@ def _ofdm(plan: PaperPlan) -> None:
             f"dB in the evaluation, training spans {training_spans}, window 11, width 256, FFN "
             f"1024, batches of 1000 and frames of whole {longest}-sample OFDM symbols"
         )
-    _relaunched_test(plan, 4, 780305)
+    _relaunched_test(plan, 4, 780505)
 
 
 # Each name identifies the training power and length of one teacher fibre.

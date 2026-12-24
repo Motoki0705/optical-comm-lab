@@ -12,7 +12,7 @@ import yaml
 
 from optical_comm.data.generation import frame_seed
 from optical_comm.data.storage import read_manifest
-from optical_comm.forward import link, paper, paper_metrics, physics, runner, train
+from optical_comm.forward import link, paper, paper_metrics, paper_studies, physics, runner, train
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
@@ -22,6 +22,7 @@ from optical_comm.forward.teacher_steps import record_holds
 
 NAME = "ofdm_transformer"
 SPANS = [1, 3, 5, 7, 9]  # spans 2, 4, 6, 8 and 10 of the paper
+TINY_TEST_SEED = 905  # no test launches the frames of the plan's own test seed
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -119,7 +120,7 @@ def test_plan():
     # The rate starts at 1e-4 and only decays.
     schedule = train.WarmupCosine(1e-4, round(fit.max_updates * fit.warmup_fraction), 768_000)
     assert list(fit.learning_rates) == [1e-4] and schedule.lr_at(0) == 1e-4 > schedule.lr_at(1000)
-    assert not splits["test"].store_spans and p.dataset.seed_root("test") == 780305
+    assert not splits["test"].store_spans and p.dataset.seed_root("test") == 780505
     assert splits["val"].store_spans is True
 
     # Every tested signal fills the test frames with whole OFDM symbols.
@@ -156,7 +157,7 @@ WRONG = [
     ("training", {"scale_powers_mw": [5.0]}),
     ("test", {"powers_dbm": [3.0]}),
     ("test", {"symbols": 62720}),
-    ("dataset", {"root_seed": 780305}),
+    ("dataset", {"root_seed": 780505}),
 ]
 
 
@@ -273,6 +274,11 @@ def tiny(tmp_path, teachers, monkeypatch):
     rule = replace(study.step_rule, max_nmse=2.1, n_symbols=7680, channels=channels)
     monkeypatch.setitem(paper.STUDIES, 5, replace(study, step_rule=rule))
     values = paper.load_plan(NAME).source
+    values["dataset"]["test_root_seed"] = TINY_TEST_SEED
+    check = paper_studies._relaunched_test
+    monkeypatch.setattr(
+        paper_studies, "_relaunched_test", lambda p, power, seed: check(p, power, TINY_TEST_SEED)
+    )
     for spec in values["dataset"]["splits"].values():
         spec.update(frames=1, symbols=7680)
     values["training"]["overrides"].update(max_updates=2, validation_interval=2)

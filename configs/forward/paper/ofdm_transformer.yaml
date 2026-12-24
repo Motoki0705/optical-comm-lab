@@ -26,7 +26,7 @@ dataset:
   name: fwd_paper_ofdm_transformer
   channel: paper_ofdm_transformer
   root_seed: 780005
-  test_root_seed: 780305
+  test_root_seed: 780505
   splits:
     # symbols counts DAC samples: 200 OFDM symbols of 256 + 64 in every frame.
     # 12,000 OFDM symbols. Only the five spans of the training are kept.
