@@ -17,9 +17,9 @@ from optical_comm.data.storage import load_config_mapping
 from optical_comm.experiments.runner import gpu_lock
 from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
+from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.paper_studies import STUDIES
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
-
-STUDIES = {3: "bilstm", 9: "co_lstm", 13: "kno"}
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,10 @@ class PaperPlan:
     def resolved(self) -> dict[str, Any]:
         """Keep the base/override choices as well as all defaults used for this run."""
         config_type = MODELS[self.model.model][1]
+        candidates = self.model.candidates()
+        if self.model.model == "ssfm_fno":
+            for candidate in candidates:
+                candidate["physics"] = span_parameters(self.channel, self.training.scale)
         return {
             "track": "paper",
             "study": self.study,
@@ -51,7 +55,7 @@ class PaperPlan:
             "dataset": self.dataset.content(),
             "dataset_id": self.dataset_id,
             "model": asdict(self.model),
-            "candidates": [asdict(config_type(**cfg)) for cfg in self.model.candidates()],
+            "candidates": [asdict(config_type(**cfg)) for cfg in candidates],
             "training": asdict(self.training),
             "training_spans": self.training_spans,
             "source": self.source,
@@ -62,7 +66,7 @@ def load_plan(name: str | Path) -> PaperPlan:
     values, path = load_config_mapping(name, "forward/paper")
     study = values["study"]
     model = train.ModelSpec(**values["model"])
-    if values["track"] != "paper" or STUDIES.get(study) != model.model:
+    if values["track"] != "paper" or study not in STUDIES or STUDIES[study].model != model.model:
         raise ValueError("unsupported paper track, study or model")
     runner.check_run_path("paper", model.name)
     dataset = data.ForwardDatasetConfig.from_mapping(values["dataset"], source=str(path))
@@ -82,7 +86,9 @@ def load_plan(name: str | Path) -> PaperPlan:
         or len({data.power_dir(p) for p in powers}) != len(powers)
     ):
         raise ValueError("paper plans need span teachers at all training powers in each split")
-    return PaperPlan(study, channel, dataset, model, training, spans, values)
+    plan = PaperPlan(study, channel, dataset, model, training, spans, values)
+    STUDIES[study].check(plan)
+    return plan
 
 
 def generate(plan: PaperPlan, device: str) -> str:

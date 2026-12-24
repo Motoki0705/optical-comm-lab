@@ -241,9 +241,29 @@ def polarization_snr(
     return results
 
 
+class SpanErrors:
+    """Compare pre-EDFA fields in the same precision and ASE replay as CDC."""
+
+    def __init__(self, spans: Sequence[int], *, one_step: bool = False) -> None:
+        self.chained = {k: ErrorSums() for k in spans}
+        self.one_step = {k: ErrorSums() for k in spans} if one_step else {}
+
+    def report(self) -> dict[str, Any]:
+        return {
+            name: [{"span": k, **s.report()} for k, s in sums.items()]
+            for name, sums in (("chained", self.chained), ("one_step", self.one_step))
+            if sums
+        }
+
+
 @torch.no_grad()
 def cdc_by_distance(
-    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, spans: Sequence[int]
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    spans: Sequence[int],
+    *,
+    errors: SpanErrors | None = None,
 ) -> list[dict[str, Any]]:
     """Continue both post-EDFA fields at each checkpoint. CDC sees only the distance so far."""
     span_fn = factory(link)
@@ -253,13 +273,43 @@ def cdc_by_distance(
     }
     reference = {k: np.empty_like(split.tx_symbols) for k in spans}
     model = {k: np.empty_like(split.tx_symbols) for k in spans}
+    # Replay the precise trajectory from x_0. Stored complex64 teachers would
+    # leave a quantization floor even when evaluating the reference against itself.
+    targets: dict[int, torch.Tensor] = {}
+
+    def capture(k: int, x: torch.Tensor, y: torch.Tensor) -> None:
+        assert errors is not None
+        if k + 1 in errors.chained:
+            targets[k] = y
+        if k + 1 in errors.one_step:
+            errors.one_step[k + 1].add(_sum_sq(span_fn(x, k) - y), _sum_sq(y))
+
+    def compare(k: int, x: torch.Tensor, y: torch.Tensor) -> None:
+        assert errors is not None
+        if k in targets:
+            target = targets.pop(k)
+            errors.chained[k + 1].add(_sum_sq(y - target), _sum_sq(target))
+
     for frame, seed in enumerate(split.frame_seeds()):
         tx = split.tx_symbols[frame]
         x_ref = x_model = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
         first = 0
         for k, rx in receivers.items():
-            x_ref = link.propagate(x_ref, seed, n_spans=k - first, first_span=first)
-            x_model = link.propagate(x_model, seed, span_fn, n_spans=k - first, first_span=first)
+            x_ref = link.propagate(
+                x_ref,
+                seed,
+                n_spans=k - first,
+                first_span=first,
+                on_span=capture if errors else None,
+            )
+            x_model = link.propagate(
+                x_model,
+                seed,
+                span_fn,
+                n_spans=k - first,
+                first_span=first,
+                on_span=compare if errors else None,
+            )
             first = k
             reference[k][frame] = recovered_symbols(x_ref.cpu().numpy(), tx, rx, "cdc")
             model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
@@ -268,7 +318,9 @@ def cdc_by_distance(
             "span": k,
             "distance_km": rx.channel.link_length / 1000,
             "guard_symbols": GUARD_SYMBOLS,
-            "polarizations": polarization_snr(split.tx_symbols, reference[k], model[k]),
+            "polarizations": polarization_snr(
+                split.tx_symbols, reference[k], model[k], guard=GUARD_SYMBOLS
+            ),
         }
         for k, rx in receivers.items()
     ]

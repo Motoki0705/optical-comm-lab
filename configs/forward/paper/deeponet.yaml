@@ -1,0 +1,37 @@
+study: 7
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal: {symbol_rate_gbaud: 28.0}
+    fiber: {n_spans: 10}
+    amplifier: {ase: true}
+    ssfm: {max_step_km: 0.1}
+dataset:
+  name: fwd_paper_deeponet
+  channel: paper_deeponet
+  root_seed: 780007
+  splits:
+    train: {frames: 4, symbols: 16384, powers_dbm: &powers [-3.0, 0.0, 3.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: *powers}
+    test:  {frames: 2, symbols: 16384, powers_dbm: *powers}
+model:
+  name: deeponet
+  model: deeponet
+  config: {fdd: false, layers: 5, trunk_width: 256}
+  windows: [13, 25]
+  changes_from_paper:
+    - "X. Zhang 2023 abstract, unstacked single carrier. R §3.7 for DP-16QAM, 10 spans and powers. Journal/conference mapping unconfirmed."
+    - "No variable distance inside the last span, no wideband loading."
+  assumptions:
+    - "Single-carrier rate unconfirmed, assume 28 GBd. ASE on, 0.1 km SSFM. Pooled post-CDC SNR, field NMSE distinct from abstract MSE."
+    - "Shared span weights and nominal mean power scale. Windows 13/25, five GELU hidden layers, halving branch widths (minimum 16), trunk width 256."
+    - "Dot four branch vectors with the time basis at t=j/4 and fixed z=1 span."
+    - "Other channel settings from common including 4 sps, RRC 0.1, 1550 nm, no precompensation, loss 0.2 dB/km, D 17, beta3 zero, gamma 1.3, NF 5 dB, phase cap 0.05 degrees."
+    - "Frame counts, length and seeds above. Common Adam, normalized MSE, validation selection, seed 0 and common budget."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [0.5, 1.0, 2.0]
+training_spans: all

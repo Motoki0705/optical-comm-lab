@@ -174,6 +174,13 @@ def _test_record(
     return link, record
 
 
+def check_full_band(channel: ChannelConfig) -> None:
+    if channel.amplifier.ase or channel.signal.n_channels != 5:
+        raise ValueError("study 3 requires five channels and ASE disabled")
+    if channel.fiber.n_spans != 5 or channel.fiber.span_length_km != 80:
+        raise ValueError("study 3 Fig. 3(b) requires 5 spans of 80 km")
+
+
 def evaluate_full_band(
     name: str,
     factory: SpanFnFactory,
@@ -188,10 +195,7 @@ def evaluate_full_band(
     dataset_root: Path | None = None,
 ) -> dict[str, Any]:
     """Yang 2022 Fig. 3(b): final pre-EDFA field of all carriers, before the receiver."""
-    if channel.amplifier.ase or channel.signal.n_channels != 5:
-        raise ValueError("study 3 requires five channels and ASE disabled")
-    if channel.fiber.n_spans != 5 or channel.fiber.span_length_km != 80:
-        raise ValueError("study 3 Fig. 3(b) requires 5 spans of 80 km")
+    check_full_band(channel)
     out = _new_metrics_path("paper", name, power_dbm, root)
     started = time.perf_counter()
     split = load_span_split(
@@ -228,6 +232,16 @@ def evaluate_full_band(
     return record
 
 
+def check_distance_cdc(channel: ChannelConfig) -> None:
+    if (
+        channel.fiber.n_spans != 20
+        or channel.fiber.span_length_km != 80
+        or not channel.amplifier.ase
+        or channel.signal.precompensation_fraction != 0
+    ):
+        raise ValueError("study 9 requires 20 spans of 80 km, ASE and no pre-compensation")
+
+
 def evaluate_distance_cdc(
     name: str,
     factory: SpanFnFactory,
@@ -244,13 +258,7 @@ def evaluate_distance_cdc(
 ) -> dict[str, Any]:
     """Zheng 2024: compare post-CDC constellation SNR and separate noiseless field NMSE."""
     spans = (10, 20)
-    if (
-        channel.fiber.n_spans != spans[-1]
-        or channel.fiber.span_length_km != 80
-        or not channel.amplifier.ase
-        or channel.signal.precompensation_fraction != 0
-    ):
-        raise ValueError("study 9 requires 20 spans of 80 km, ASE and no pre-compensation")
+    check_distance_cdc(channel)
     out = _new_metrics_path("paper", name, power_dbm, root)
     started = time.perf_counter()
     split = load_span_split(
