@@ -466,6 +466,7 @@ def physics_count(method: str, link: ForwardLink) -> dict[str, Any]:
         link.channel.signal.sps_sim,
         physics.steps_per_span(method, link),
         link.n_spans,
+        link.polarizations,
     )
 
 

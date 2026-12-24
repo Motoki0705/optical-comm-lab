@@ -8,6 +8,10 @@ frame (the reference is periodic) and never cross frames or splits. For
 ``requires_power`` models only, append one nominal launch power in mW per
 time step to the input. Outputs always contain only the waveform.
 
+Classes with ``polarizations = 1`` see and return X only: ``[1, n]`` fields and
+``2 sps`` real features per symbol. The wrappers in ``forward.surrogate`` drop and
+restore the empty Y of the link.
+
 Coordinates (both in units of the fixed scale ``s = sqrt(P̄/2)``):
 
 * ``fdd = False`` (pure data-driven): target ``sqrt(G) y_k / s``;
@@ -77,6 +81,7 @@ class SpanSurrogate(nn.Module):
     name: ClassVar[str] = ""
     requires_power: ClassVar[bool] = False
     input_dtype: ClassVar[torch.dtype] = torch.complex64
+    polarizations: ClassVar[int] = 2
 
     def __init__(self, config: Any, sps: int) -> None:
         super().__init__()
@@ -85,7 +90,7 @@ class SpanSurrogate(nn.Module):
 
     @property
     def features(self) -> int:
-        return 4 * self.sps
+        return 2 * self.polarizations * self.sps
 
     @property
     def fdd(self) -> bool:
@@ -148,32 +153,25 @@ class FieldSpan(SpanSurrogate):
 def field_to_steps(field: Tensor, sps: int) -> Tensor:
     """Complex ``[..., 2, N sps]`` -> real ``[..., N, 4 sps]``.
 
-    Per symbol: ``sps`` samples x (Re X, Im X, Re Y, Im Y), sample-major.
+    Per symbol: ``sps`` samples x (Re X, Im X, Re Y, Im Y), sample-major. A field with
+    one row (X only) gives ``[..., N, 2 sps]``.
     """
     *lead, pols, n = field.shape
-    if pols != 2 or n % sps:
-        raise ValueError("field must be [..., 2, N * sps]")
-    parts = torch.stack(
-        (
-            field[..., 0, :].real,
-            field[..., 0, :].imag,
-            field[..., 1, :].real,
-            field[..., 1, :].imag,
-        ),
-        dim=-1,
-    )  # [..., N sps, 4]
-    return parts.reshape(*lead, n // sps, 4 * sps)
+    if pols not in (1, 2) or n % sps:
+        raise ValueError("field must be [..., 2, N * sps], or [..., 1, N * sps] for X only")
+    rows = [part for p in range(pols) for part in (field[..., p, :].real, field[..., p, :].imag)]
+    parts = torch.stack(rows, dim=-1)  # [..., N sps, 2 pols]
+    return parts.reshape(*lead, n // sps, 2 * pols * sps)
 
 
 def steps_to_field(steps: Tensor, sps: int) -> Tensor:
     """Inverse of :func:`field_to_steps` (complex64 for float32 input)."""
     *lead, n_sym, feat = steps.shape
-    if feat != 4 * sps:
-        raise ValueError("last dimension must be 4 * sps")
-    parts = steps.reshape(*lead, n_sym * sps, 4)
-    x = torch.complex(parts[..., 0], parts[..., 1])
-    y = torch.complex(parts[..., 2], parts[..., 3])
-    return torch.stack((x, y), dim=-2)
+    if feat not in (2 * sps, 4 * sps):
+        raise ValueError("last dimension must be 4 * sps, or 2 * sps for X only")
+    parts = steps.reshape(*lead, n_sym * sps, feat // sps)
+    rows = [torch.complex(parts[..., i], parts[..., i + 1]) for i in range(0, parts.shape[-1], 2)]
+    return torch.stack(rows, dim=-2)
 
 
 def cyclic_windows(

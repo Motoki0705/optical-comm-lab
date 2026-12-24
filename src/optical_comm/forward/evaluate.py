@@ -24,12 +24,13 @@ from typing import Any
 import numpy as np
 import torch
 
-from optical_comm.baselines.dbp import DbpConfig, dbp_equalize
-from optical_comm.dsp.chain import common_dsp
+from optical_comm.baselines.dbp import DbpConfig, backpropagate, dbp_equalize
+from optical_comm.dsp.chain import common_dsp, recover_symbols
 from optical_comm.evaluation.metrics import ber_report, q_from_ber, snr_db
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink, SpanFn, reference_steps
 from optical_comm.forward.physics import SpanFnFactory, linear_span
+from optical_comm.forward.single_polarization import Y_SKIPPED
 from optical_comm.forward.surrogate import LinkMap
 from optical_comm.simulation.config import ChannelConfig
 from optical_comm.simulation.transmitter.modulation import symbols_to_bits
@@ -207,15 +208,23 @@ def recovered_symbols(
     received: np.ndarray, tx_symbols: np.ndarray, link: ForwardLink, receiver: str
 ) -> np.ndarray:
     """Symbols ``[2, N]`` after the shared front-end and ``receiver``: 'cdc', the fixed 'dbp'
-    or 'dbp<K>' with K equal-phase steps per span at the simulation rate and xi = 1."""
+    or 'dbp<K>' with K equal-phase steps per span at the simulation rate and xi = 1.
+
+    Single-polarization links give ``[1, N]``: the blind phase and amplitude estimates
+    of the shared DSP are undefined for the empty Y, so only X reaches them."""
     rx_predsp = link.receive(received)
+    scalar = link.polarizations == 1
     if receiver == "cdc":
-        return common_dsp(rx_predsp, tx_symbols, link.channel).symbols
+        rx = rx_predsp[:1] if scalar else rx_predsp
+        return common_dsp(rx, tx_symbols, link.channel).symbols
     steps = receiver.removeprefix("dbp")
     if receiver == "dbp" or (steps != receiver and steps.isdecimal()):
         config = fixed_dbp(link.channel, link.launch_power_dbm)
         if steps:
             config = replace(config, steps_per_span=int(steps))
+        if scalar:
+            field = backpropagate(rx_predsp, link.channel, config, str(link.device))
+            return recover_symbols(field[:1], tx_symbols, link.channel).symbols
         return dbp_equalize(rx_predsp, tx_symbols, link.channel, config, str(link.device)).symbols
     raise ValueError(f"unknown receiver {receiver!r}")
 
@@ -223,11 +232,13 @@ def recovered_symbols(
 def polarization_snr(
     tx: np.ndarray, reference: np.ndarray, model: np.ndarray | None, guard: int = GUARD_SYMBOLS
 ) -> dict[str, Any]:
-    """Pool [frame, polarization, symbol] energies before taking any logarithms."""
+    """Pool [frame, polarization, symbol] energies before taking any logarithms.
+
+    The polarizations are those of ``tx``: X and Y, or X only."""
     window = eval_positions(tx.shape[-1], guard)
     target = tx[:, :, window].astype(np.complex128)
     signal = np.sum(np.abs(target) ** 2, axis=(0, 2))
-    results: dict[str, Any] = {"X": {}, "Y": {}}
+    results: dict[str, Any] = {name: {} for name in ("X", "Y")[: tx.shape[1]]}
     for system, recovered in (("reference", reference), ("model", model)):
         if recovered is None:
             for row in results.values():
@@ -409,6 +420,7 @@ def cdc_by_distance(
                 "distance_km": rx.channel.link_length / 1000,
                 "guard_symbols": GUARD_SYMBOLS,
                 "polarizations": pols,
+                **({"y_skipped": Y_SKIPPED} if link.polarizations == 1 else {}),
                 **failures.get(k, {}),
             }
         )

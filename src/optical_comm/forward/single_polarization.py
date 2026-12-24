@@ -1,0 +1,125 @@
+"""Single-polarization channels for the scalar NLSE papers (studies 2, 4 and 6).
+
+The shared propagator integrates the Manakov equation, whose Kerr term is
+``(8/9) gamma (|X|² + |Y|²)``. With ``Y = 0`` and ``gamma = (9/8) gamma_SP`` this is
+exactly ``gamma_SP |X|²``, the scalar NLSE. A channel of this kind therefore keeps
+the shared simulator as it is and changes only what enters it:
+
+* the whole launch power is in X, Y is zero;
+* every amplifier adds ASE to X only, with the density per polarization that a
+  scalar model uses, ``(F G - 1) h nu / 2``;
+* bits, symbols and every receiver result cover X only (first axis of length 1).
+
+``to_dict`` carries ``gamma_SP`` and the conversion next to the converted
+``fiber.gamma_per_w_km``, so both are part of the manifest and the channel hash.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from typing import Any
+
+import numpy as np
+
+from optical_comm.simulation.amplifier.edfa import ase_noise
+from optical_comm.simulation.config import MANAKOV_FACTOR, SPEED_OF_LIGHT, ChannelConfig
+from optical_comm.simulation.pipeline import stream_seed
+
+SECTION = "single_polarization"
+CONVERSION = (
+    "fiber.gamma_per_w_km = 9/8 gamma_sp_per_w_km. With Y = 0 the shared Manakov term "
+    "(8/9) gamma (|X|^2 + |Y|^2) is then gamma_sp |X|^2"
+)
+Y_SKIPPED = "single-polarization channel: Y carries neither signal nor ASE and stays zero"
+STREAM_LAUNCH_NOISE = 4  # 0 to 2 belong to the simulator, 3 is the CGAN latent
+OSNR_BANDWIDTH_NM = 0.1
+
+
+@dataclass(frozen=True)
+class SinglePolarizationChannel(ChannelConfig):
+    gamma_sp_per_w_km: float = 0.0
+    launch_osnr_db: float | None = None  # signal over X-only noise in 0.1 nm at the transmitter
+
+    def __post_init__(self) -> None:
+        if self.signal.n_channels != 1:
+            raise ValueError("single-polarization channels have one carrier")
+        if not math.isclose(MANAKOV_FACTOR * self.fiber.gamma_per_w_km, self.gamma_sp_per_w_km):
+            raise ValueError("fiber.gamma_per_w_km must be 9/8 of gamma_sp_per_w_km")
+        if self.launch_osnr_db is not None and not math.isfinite(self.launch_osnr_db):
+            raise ValueError("launch_osnr_db must be finite or null")
+
+    @classmethod
+    def wrap(cls, channel: ChannelConfig, values: Mapping[str, Any]) -> SinglePolarizationChannel:
+        """Convert ``gamma_sp_per_w_km``. The fibre's own gamma is replaced."""
+        known = {"gamma_sp_per_w_km", "launch_osnr_db"}
+        if set(values) - known or "gamma_sp_per_w_km" not in values:
+            raise ValueError(f"{SECTION} needs gamma_sp_per_w_km, and may only add launch_osnr_db")
+        gamma, osnr = float(values["gamma_sp_per_w_km"]), values.get("launch_osnr_db")
+        osnr = None if osnr is None else float(osnr)
+        converted = channel.with_overrides({"fiber": {"gamma_per_w_km": gamma / MANAKOV_FACTOR}})
+        return cls(**_parts(converted), gamma_sp_per_w_km=gamma, launch_osnr_db=osnr)
+
+    def _section(self) -> dict[str, Any]:
+        return {
+            "gamma_sp_per_w_km": self.gamma_sp_per_w_km,
+            "launch_osnr_db": self.launch_osnr_db,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), SECTION: {**self._section(), "conversion": CONVERSION}}
+
+    def with_overrides(
+        self, overrides: dict[str, dict[str, Any]], name: str | None = None
+    ) -> SinglePolarizationChannel:
+        if "gamma_per_w_km" in overrides.get("fiber", {}):
+            raise ValueError("the fibre gamma of a single-polarization channel is derived")
+        return self.wrap(
+            ChannelConfig(**_parts(self)).with_overrides(overrides, name), self._section()
+        )
+
+
+def _parts(channel: ChannelConfig) -> dict[str, Any]:
+    return {f.name: getattr(channel, f.name) for f in fields(ChannelConfig)}
+
+
+def channel_from_dict(values: Mapping[str, Any]) -> ChannelConfig:
+    """The channel of a manifest, with or without the single-polarization section."""
+    values = dict(values)
+    section = values.pop(SECTION, None)
+    channel = ChannelConfig.from_dict(values)
+    if section is None:
+        return channel
+    section = {k: v for k, v in section.items() if k != "conversion"}
+    return SinglePolarizationChannel(**_parts(channel), **section)
+
+
+def polarizations(channel: ChannelConfig) -> int:
+    return 1 if isinstance(channel, SinglePolarizationChannel) else 2
+
+
+def launch_noise_psd(channel: SinglePolarizationChannel, power_w: float) -> float:
+    """Density [W/Hz] of the transmitter noise in X, zero without ``launch_osnr_db``."""
+    if channel.launch_osnr_db is None:
+        return 0.0
+    bandwidth = SPEED_OF_LIGHT * OSNR_BANDWIDTH_NM * 1e-9 / (channel.wavelength_nm * 1e-9) ** 2
+    return power_w / (10.0 ** (channel.launch_osnr_db / 10.0) * bandwidth)
+
+
+def scalar_launch(
+    channel: SinglePolarizationChannel,
+    launch: tuple[np.ndarray, np.ndarray, np.ndarray],
+    power_w: float,
+    seed: np.random.SeedSequence,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Turn a dual-polarization launch into its X part at the whole power, with Y = 0."""
+    bits, symbols, field = launch
+    scalar = np.zeros_like(field)
+    scalar[0] = math.sqrt(2.0) * field[0]  # the transmitter gave each polarization P/2
+    psd = launch_noise_psd(channel, power_w)
+    if psd:
+        generator = np.random.default_rng(stream_seed(seed, STREAM_LAUNCH_NOISE))
+        rate = channel.signal.sps_sim * channel.symbol_rate
+        scalar[0] += ase_noise(field.shape[-1], rate, psd, [generator])[0]
+    return bits[:1], symbols[:1], scalar

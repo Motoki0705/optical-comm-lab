@@ -24,6 +24,7 @@ from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
+from optical_comm.forward.single_polarization import SECTION, SinglePolarizationChannel
 from optical_comm.forward.teacher_steps import compare_steps, record_holds
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
@@ -83,6 +84,11 @@ def load_plan(name: str | Path) -> PaperPlan:
     # The common channel description refers to its original rate, grid and length.
     channel = replace(channel, description="")
     training = replace(train.load_training_config(fit["base"]), **fit["overrides"])
+    if SECTION in ch:
+        if "gamma_per_w_km" in ch["overrides"].get("fiber", {}):
+            raise ValueError(f"{SECTION} derives the fibre gamma. Do not override it as well")
+        channel = SinglePolarizationChannel.wrap(channel, ch[SECTION])
+        training = train.ScalarTrainingConfig(**vars(training))
     spans = values["training_spans"]
     train.check_training_spans(spans, channel.fiber.n_spans)
     powers = tuple(training.powers_dbm)

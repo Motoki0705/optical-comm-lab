@@ -23,6 +23,9 @@ Layout: ``datasets/<dataset_id>/p<power>/<split>.h5`` with
 * ``x``, ``y``: complex64 ``[F, S, 2, n]`` (``S`` spans, ``n = N * sps_sim``), sqrt(W)
 * ``x_rx``: complex64 ``[F, 2, n]`` after the last EDFA and its ASE
 * ``tx_symbols``: complex128 ``[F, 2, N]``; ``tx_bits``: uint8 ``[F, 2, N, b]``
+
+Single-polarization channels store zeros in Y of the fields and one row of
+symbols and bits, ``[F, 1, N]`` and ``[F, 1, N, b]``.
 """
 
 from __future__ import annotations
@@ -63,6 +66,7 @@ from optical_comm.data.storage import (
     write_manifest,
 )
 from optical_comm.forward.link import ForwardLink
+from optical_comm.forward.single_polarization import channel_from_dict
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 from optical_comm.simulation.pipeline import simulate_frame
 
@@ -312,10 +316,33 @@ def _simulate_file(
             arrays[name][index] = part[name]
         del part
         frames.append({"frame": index, "seed": _seed_record(seed)})
-    # Cross-check frame 0 against the shared frame simulator (same seed, same device).
-    seed0 = frame_seed(cfg.seed_root(split), split, cfg.seed_power(power, split), 0)
-    reference = simulate_frame(channel, power, spec.symbols, seed0, device=device)
     link = ForwardLink.build(channel, power, spec.symbols, device)
+    seed0 = frame_seed(cfg.seed_root(split), split, cfg.seed_power(power, split), 0)
+    check = _check_frame(link, seed0, arrays, f"{split} {power} dBm")
+    info = {
+        "frames": frames,
+        "steps_per_span": int(link.steps.size),
+        "simulate_frame_check": check,
+        "runtime_s": time.perf_counter() - started,
+    }
+    return arrays, frames, info
+
+
+def _check_frame(
+    link: ForwardLink, seed: np.random.SeedSequence, arrays: dict[str, np.ndarray], where: str
+) -> dict[str, Any]:
+    """Cross-check frame 0 against the shared frame simulator (same seed, same device)."""
+    if link.polarizations == 1:
+        if any(np.any(arrays[k][..., 1, :]) for k in ("x", "y", "x_rx") if k in arrays):
+            raise ValueError(f"{where}: Y is not zero in a single-polarization teacher")
+        return {
+            "skipped": "simulate_frame launches both polarizations",
+            "y_is_zero": True,
+            "note": "tests/forward/test_single_polarization.py compares the scalar link with "
+            "an independent split step",
+        }
+    power, n_symbols, device = link.launch_power_dbm, link.n_symbols, str(link.device)
+    reference = simulate_frame(link.channel, power, n_symbols, seed, device=device)
     rx_predsp = link.receive(arrays["x_rx"][0].astype(np.complex128))
     bits_equal = bool(np.array_equal(reference.tx_bits, arrays["tx_bits"][0]))
     max_diff = float(np.max(np.abs(reference.rx_predsp - rx_predsp)))
@@ -328,14 +355,8 @@ def _simulate_file(
         "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end",
     }
     if not bits_equal or max_diff > 1e-5 * rms:
-        raise ValueError(f"{split} {power} dBm frame 0 does not match simulate_frame: {check}")
-    info = {
-        "frames": frames,
-        "steps_per_span": int(link.steps.size),
-        "simulate_frame_check": check,
-        "runtime_s": time.perf_counter() - started,
-    }
-    return arrays, frames, info
+        raise ValueError(f"{where} frame 0 does not match simulate_frame: {check}")
+    return check
 
 
 @dataclass(frozen=True)
@@ -510,7 +531,7 @@ def load_span_split(
     if manifest.get("dataset_id") != dataset_id or key not in manifest["files"]:
         raise ValueError(f"{dataset_id}: no file {key} in the manifest")
     cfg = ForwardDatasetConfig.from_mapping(manifest["config"])
-    if dataset_id_for(cfg, ChannelConfig.from_dict(manifest["channel"])) != dataset_id:
+    if dataset_id_for(cfg, channel_from_dict(manifest["channel"])) != dataset_id:
         raise ValueError(f"{dataset_id}: manifest dataset config mismatch")
     n_frames = cfg.splits[split].frames
     checked_frame_seeds(

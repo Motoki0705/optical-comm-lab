@@ -31,6 +31,20 @@ def launch_powers_mw(powers_dbm: Sequence[float], device: torch.device) -> Tenso
     return torch.tensor([10.0 ** (p / 10) for p in powers_dbm], dtype=torch.float32, device=device)
 
 
+def _signal_rows(model: SpanSurrogate, link: ForwardLink) -> int:
+    """Rows of the link field that the model sees. The empty Y stays outside of it."""
+    if model.sps != link.channel.signal.sps_sim:
+        raise ValueError("model and channel disagree on samples per symbol")
+    if model.polarizations != link.polarizations:
+        raise ValueError("model and channel disagree on the number of polarizations")
+    return link.polarizations
+
+
+def _both_rows(field: Tensor) -> Tensor:
+    """The shared propagator needs two rows. Y of a single-polarization field is zero."""
+    return field if len(field) == 2 else torch.cat((field, torch.zeros_like(field)))
+
+
 def _blocks(n_symbols: int, out: int) -> int:
     if n_symbols < 1 or n_symbols % out:
         raise ValueError(f"frame length {n_symbols} must be a positive multiple of block {out}")
@@ -121,8 +135,7 @@ class SpanMap:
 
     def __call__(self, link: ForwardLink) -> SpanFn:
         model, scale, batch_positions = self.model, self.scale, self.batch_positions
-        if model.sps != link.channel.signal.sps_sim:
-            raise ValueError("model and channel disagree on samples per symbol")
+        rows = _signal_rows(model, link)
         if hasattr(model.config, "physics") and model.config.physics != span_parameters(
             link.channel, scale
         ):
@@ -137,14 +150,14 @@ class SpanMap:
         @torch.no_grad()
         def span(field: Tensor, index: int) -> Tensor:
             predict = rule(index)
-            x = (field / scale).to(model.input_dtype)
+            x = (field[:rows] / scale).to(model.input_dtype)
             if model.kind == "field":
                 target = predict(x)
             else:
                 steps = field_to_steps(x, model.sps).unsqueeze(0)
                 predicted = _predict_windows(model, predict, steps, batch_positions, power_mw)
                 target = steps_to_field(predicted[0], model.sps)
-            unscaled = target.to(field.dtype) * output_scale
+            unscaled = _both_rows(target.to(field.dtype) * output_scale)
             return from_target(link, unscaled, True) if model.fdd else unscaled
 
         return span
@@ -191,9 +204,8 @@ class LinkMap:
     @torch.no_grad()
     def predict(self, link: ForwardLink, field: Tensor, draws: list[Tensor]) -> Tensor:
         model = self.model
-        if model.sps != link.channel.signal.sps_sim:
-            raise ValueError("model and channel disagree on samples per symbol")
-        steps = field_to_steps((field / self.scale).to(model.input_dtype), model.sps)
+        rows = _signal_rows(model, link)
+        steps = field_to_steps((field[:rows] / self.scale).to(model.input_dtype), model.sps)
         power = launch_powers_mw([link.launch_power_dbm], link.device) if self.unpaired else None
         predicted = _predict_windows(
             model,
@@ -203,12 +215,14 @@ class LinkMap:
             power,
             latent=draws[0] if self.unpaired else None,
         )
-        out = steps_to_field(predicted[0], model.sps).to(field.dtype) * self.scale
+        out = _both_rows(steps_to_field(predicted[0], model.sps).to(field.dtype) * self.scale)
         return out if self.unpaired else out + linear_ase(link, draws)
 
 
 def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) -> dict[str, Any]:
     """Same per-polarization-symbol units as complexity.ssfm_link_count.
+
+    A single-polarization model counts X only and divides by its N symbols.
 
     The pure model's inverse gain is a constant folded into the output scale.
     The EDFA gain of the outer propagation loop is always counted separately.
@@ -223,13 +237,18 @@ def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) ->
     finally:
         model.train(training)
     windows = 1 if model.kind == "field" else _blocks(n_symbols, ops.out)
+    pols = model.polarizations
+
+    def per_symbol(value: float) -> float:
+        return complexity.per_pol_symbol(value, n_symbols, pols)
+
     if model.kind == "link":
         # Direct BiLSTM restores the linear ASE sum. CGAN has no external EDFA.
         steps = 0 if isinstance(model, CGAN) else n_spans - 1
-        noise = steps * complexity.ssfm_span_mults(n, 0)["total"] if steps else 0.0
+        noise = steps * complexity.ssfm_span_mults(n, 0, pols)["total"] if steps else 0.0
         parts = {
             "network": windows * ops.real_mults,
-            "scaling": 2 * complexity.gain_mults(n),
+            "scaling": 2 * complexity.gain_mults(n, pols),
             "linear_ase": noise,
         }
         return {
@@ -238,15 +257,15 @@ def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) ->
             "n_spans": n_spans,
             "window": ops.to_dict(),
             "windows_per_link": windows,
-            "per_link": {k: complexity.per_pol_symbol(v, n_symbols) for k, v in parts.items()},
-            "total": complexity.per_pol_symbol(sum(parts.values()), n_symbols),
-            "nonlinear_evals": complexity.per_pol_symbol(windows * ops.nonlinear_evals, n_symbols),
+            "per_link": {k: per_symbol(v) for k, v in parts.items()},
+            "total": per_symbol(sum(parts.values())),
+            "nonlinear_evals": per_symbol(windows * ops.nonlinear_evals),
         }
     span = {
         "network": windows * ops.real_mults,
-        "scaling": 2 * 2 * complexity.REAL_TIMES_COMPLEX * n,
-        "linear": 2 * complexity.linear_operator_mults(n) if model.fdd else 0.0,
-        "gain": complexity.gain_mults(n),
+        "scaling": 2 * pols * complexity.REAL_TIMES_COMPLEX * n,
+        "linear": pols * complexity.linear_operator_mults(n) if model.fdd else 0.0,
+        "gain": complexity.gain_mults(n, pols),
     }
     span["total"] = sum(span.values())
     return {
@@ -256,9 +275,7 @@ def chain_count(model: SpanSurrogate, n_symbols: int, sps: int, n_spans: int) ->
         "n_spans": n_spans,
         "window": ops.to_dict(),
         "windows_per_span": windows,
-        "per_span": {k: complexity.per_pol_symbol(v, n_symbols) for k, v in span.items()},
-        "total": complexity.per_pol_symbol(span["total"] * n_spans, n_symbols),
-        "nonlinear_evals": complexity.per_pol_symbol(
-            windows * ops.nonlinear_evals * n_spans, n_symbols
-        ),
+        "per_span": {k: per_symbol(v) for k, v in span.items()},
+        "total": per_symbol(span["total"] * n_spans),
+        "nonlinear_evals": per_symbol(windows * ops.nonlinear_evals * n_spans),
     }

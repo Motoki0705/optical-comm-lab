@@ -1,4 +1,4 @@
-"""Full-frame Fourier and Koopman operators for a single DP carrier."""
+"""Full-frame Fourier and Koopman operators for a single carrier."""
 
 from __future__ import annotations
 
@@ -80,14 +80,15 @@ class _Spectral(nn.Module):
 
 
 class _Operator(FieldSpan):
-    """One real 4-vector per *sample*, keeping the physical time axis for the FFT."""
+    """One real 4-vector per *sample* (2-vector for X only), keeping the physical time
+    axis for the FFT."""
 
     def __init__(self, config: FNOConfig, sps: int) -> None:
         super().__init__(config, sps)
         if min(config.width, config.layers) < 1 or sps < 2:
             raise ValueError("need positive width and depth, and at least two samples/symbol")
-        self.lift = nn.Linear(4, config.width)
-        self.project = nn.Linear(config.width, 4)
+        self.lift = nn.Linear(2 * self.polarizations, config.width)
+        self.project = nn.Linear(config.width, 2 * self.polarizations)
 
     def evolve(self, h: Tensor, symbols: int) -> Tensor:
         raise NotImplementedError
@@ -96,14 +97,15 @@ class _Operator(FieldSpan):
         n = x.shape[-1]
         if n % self.sps:
             raise ValueError("field must contain whole symbols")
-        samples = field_to_steps(x, 1).reshape(-1, n, 4)
+        samples = field_to_steps(x, 1).reshape(-1, n, 2 * self.polarizations)
         h = self.evolve(self.lift(samples.to(self.lift.weight.dtype)), n // self.sps)
         return steps_to_field(self.project(h), 1).reshape_as(x)
 
     def _count(self, symbols: int, local_maps: int, activations: int) -> WindowOps:
         n = symbols * self.sps
         modes, width, layers = _modes(symbols), self.config.width, self.config.layers
-        dense = 2 * linear_ops(n, 4, width) + local_maps * linear_ops(n, width, width)
+        ends = 2 * linear_ops(n, 2 * self.polarizations, width)
+        dense = ends + local_maps * linear_ops(n, width, width)
         fft = 2 * width * complexity.fft_real_mults(n)
         spectral = complexity.COMPLEX_MULT * modes * width**2
         return WindowOps(

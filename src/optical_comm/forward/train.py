@@ -16,7 +16,7 @@ import traceback
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal
 
 import numpy as np
 import torch
@@ -47,6 +47,7 @@ from optical_comm.forward.models.pino import PINOSpan
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
 from optical_comm.forward.pino_training import Launches
+from optical_comm.forward.single_polarization import polarizations
 from optical_comm.forward.surrogate import (
     LinkMap,
     chain_count,
@@ -139,6 +140,7 @@ class TrainingConfig:
     transfer_fraction: float
     transfer_min_updates: int
     transfer_lr_ratio: float
+    polarizations: ClassVar[int] = 2
 
     def __post_init__(self) -> None:
         if len(set(self.powers_dbm)) != len(self.powers_dbm) or len(self.powers_dbm) != len(
@@ -167,8 +169,9 @@ class TrainingConfig:
 
     @property
     def scale(self) -> float:
+        """Root mean power of one polarization that carries a signal."""
         mean_w = 1e-3 * sum(self.scale_powers_mw) / len(self.scale_powers_mw)
-        return math.sqrt(mean_w / 2)
+        return math.sqrt(mean_w / self.polarizations)
 
     def transfer_updates(self, first: int) -> int:
         return max(self.transfer_min_updates, round(first * self.transfer_fraction))
@@ -181,6 +184,12 @@ class TrainingConfig:
         if first < 1:
             raise ValueError("max_updates is too small for both Seq2Seq stages")
         return first
+
+
+class ScalarTrainingConfig(TrainingConfig):
+    """Single-polarization plans: the whole nominal power is in X."""
+
+    polarizations: ClassVar[int] = 1
 
 
 def load_model_spec(path: str | Path) -> ModelSpec:
@@ -266,7 +275,7 @@ def load_examples(
     if split == "train" and training_spans != "all":
         selected = training_spans
         spans = len(training_spans)
-    sps = channel.signal.sps_sim
+    sps, pols = channel.signal.sps_sim, polarizations(channel)
     for i, power in enumerate(cfg.powers_dbm):
         teacher = data.load_span_split(dataset_id, power, split, root=root, arrays=("x", "y"))
         if teacher.meta["channel_hash"] != channel.config_hash():
@@ -274,26 +283,27 @@ def load_examples(
         frames, stored_spans, _, samples = teacher.x.shape
         link = ForwardLink.build(channel, power, samples // sps, device)
         rows = frames * spans
+        shape = (len(cfg.powers_dbm) * rows, link.n_symbols, 2 * pols * sps)
         if i == 0:
-            shape = (len(cfg.powers_dbm) * rows, link.n_symbols, 4 * sps)
             inputs = torch.empty(shape, device=device, dtype=torch.float32)
             targets = torch.empty_like(inputs)
         if (
-            shape != (len(cfg.powers_dbm) * rows, link.n_symbols, 4 * sps)
+            shape != inputs.shape
             or teacher.x.shape != teacher.y.shape
             or stored_spans != link.n_spans
         ):
             raise ValueError("inconsistent teacher shapes across powers or spans")
-        # The shared propagator accepts a single dual-polarization field. Copy
+        # The shared propagator accepts a single field with both rows. Copy
         # one frame at a time from the read-only arrays, keeping its FFT precision.
         for frame in range(frames):
             start = i * rows + frame * spans
             x = torch.tensor(teacher.x[frame, selected], device=device, dtype=link.propagator.dtype)
             y = torch.tensor(teacher.y[frame, selected], device=device, dtype=link.propagator.dtype)
-            inputs[start : start + spans] = field_to_steps((x / cfg.scale).to(torch.complex64), sps)
+            x = (x[:, :pols] / cfg.scale).to(torch.complex64)
+            inputs[start : start + spans] = field_to_steps(x, sps)
             for k in range(spans):
                 t = to_target(link, y[k], fdd) / cfg.scale
-                targets[start + k] = field_to_steps(t.to(torch.complex64), sps)
+                targets[start + k] = field_to_steps(t[:pols].to(torch.complex64), sps)
     return Examples(inputs, targets, cfg.powers_dbm)
 
 
@@ -381,7 +391,8 @@ def _link_examples(
     cgan: bool,
 ) -> tuple[Examples, LinkValidation]:
     """The stored symbols and seed reproduce x0, even without any saved span fields."""
-    inputs, targets = [], []
+    inputs: list[Tensor] = []
+    targets: list[Tensor] = []
     for teacher, link in _link_teachers(dataset_id, "train", cfg, channel, device, root):
         for frame, item in enumerate(teacher.meta["frames"]):
             seed = seed_of(item["seed"])
@@ -391,12 +402,9 @@ def _link_examples(
             y = link.propagator.to_tensor(teacher.x_rx[frame].astype(np.complex128))
             if not cgan:
                 y = y - linear_ase(link, [link.ase(seed, k) for k in range(link.n_spans)])
-            inputs.append(
-                field_to_steps((x / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
-            )
-            targets.append(
-                field_to_steps((y / cfg.scale).to(torch.complex64), channel.signal.sps_sim)
-            )
+            for rows, field in ((inputs, x), (targets, y)):
+                signal = (field[: link.polarizations] / cfg.scale).to(torch.complex64)
+                rows.append(field_to_steps(signal, channel.signal.sps_sim))
     validation = load_link_validation(dataset_id, cfg, channel, device, root, cgan=cgan)
     return Examples(torch.stack(inputs), torch.stack(targets), cfg.powers_dbm), validation
 

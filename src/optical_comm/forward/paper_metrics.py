@@ -24,6 +24,7 @@ from optical_comm.forward.surrogate import SpanMap, chain_count
 from optical_comm.simulation.config import ChannelConfig
 
 type Record = dict[str, Any]
+POOLED = {1: "X polarization only (Y is empty)", 2: "both polarizations"}
 
 
 def _reported(study: int, *metrics: str, condition: str | None = None) -> Record:
@@ -83,8 +84,8 @@ def _evaluate(
     link, record = runner._test_record(name, "paper", split, channel, device, provenance)
     record.update(
         ase=channel.amplifier.ase,
-        nmse_definition="sum(|model - precise SSFM|²)/sum(|precise SSFM|²), pre-EDFA, "
-        "all samples, both polarizations and all frames pooled before division",
+        nmse_definition="sum(|model - precise SSFM|²)/sum(|precise SSFM|²), pre-EDFA, all "
+        f"samples, {POOLED[link.polarizations]} and all frames pooled before division",
         **comparison(factory, split, link, measure_time, **options),
     )
     record["runtime_s"] = time.perf_counter() - started
@@ -152,8 +153,9 @@ def _cdc(
     return dict(
         complexity=count,
         transmission={"cdc": points},
-        snr_definition="10 log10(sum symbol energy / sum error energy), pooled X+Y after "
-        "guard removal, matched ASE. Absolute model minus reference difference in dB.",
+        snr_definition="10 log10(sum symbol energy / sum error energy), pooled "
+        f"{'X+Y' if link.polarizations == 2 else 'over X'} after guard removal, matched ASE. "
+        "Absolute model minus reference difference in dB.",
         dbp_skipped="Only post-CDC constellation SNR is compared",
         **fields,
         **failure,
