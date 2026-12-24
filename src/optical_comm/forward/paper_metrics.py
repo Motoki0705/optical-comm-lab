@@ -1104,12 +1104,18 @@ def _ofdm_count(factory: Model, test: ForwardLink) -> Record:
             reported_values=_reported(5, "Transformerの乗算数", "SSFMの乗算数"),
             definition="Weight matrices only, for 200 OFDM symbols of 320 samples and 20 spans",
         ),
-        complexity=chain_count(model, OFDM_COMMON_SAMPLES, model.sps, test.n_spans),
-        reference_complexity=complexity.ssfm_link_count(
-            OFDM_COMMON_SAMPLES, model.sps, len(test.steps), test.n_spans, 1
+        common_rule_count=dict(
+            n_symbols=OFDM_COMMON_SAMPLES,
+            model=chain_count(model, OFDM_COMMON_SAMPLES, model.sps, test.n_spans),
+            reference=complexity.ssfm_link_count(
+                OFDM_COMMON_SAMPLES, model.sps, len(test.steps), test.n_spans, 1
+            ),
+            scope="Per DAC sample, for a frame of 65,536 of them instead of the evaluated "
+            f"{test.n_symbols:,}. No whole number of 320-sample OFDM symbols has that length, "
+            "so this is not a count of an evaluated frame",
         ),
-        complexity_scope="Common rules per DAC sample, for a frame of 65,536 of them. "
-        + NO_FFT_COUNT.format(test.n_samples),
+        complexity=None,
+        complexity_skipped=NO_FFT_COUNT.format(test.n_samples),
     )
 
 

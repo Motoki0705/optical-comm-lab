@@ -110,7 +110,7 @@ export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$
 
 `--plan` は `configs/forward/paper/` の研究名または YAML パスです。`generate` は `$NLC_DATASET_ROOT/fwd_paper_<研究名>-<ハッシュ>/` に教師を保存します。manifest は追跡し、HDF5 は管理外です。再生成時は既存データのハッシュを照合します。`train` は同じ設定からデータ ID を求め、`$NLC_OUTPUTS_ROOT/forward/paper/<研究名>/` に解決済み設定と元の指定（`config.json`）、状態、学習記録、重みを保存します。既存の実行先は上書きしません。
 
-研究別のモデル・条件検査・評価処理・完了状態は [STUDIES](../../src/optical_comm/forward/paper_studies.py) に登録します。研究1・5は `load_plan` が拒否します。`run_training(paper=...)` に直接渡した場合も、best の再読込と validation 一致の確認後、test を読む前に `NotImplementedError` で停止します。`train_summary.json` の `evaluation_status` は `not_implemented`、`run_status.json` の `status` は `failed` になります。
+研究別のモデル・条件検査・評価処理・完了状態は [STUDIES](../../src/optical_comm/forward/paper_studies.py) に登録します。未登録の研究1は `load_plan` が拒否します。`run_training(paper=...)` に直接渡した場合も、best の再読込と validation 一致の確認後、test を読む前に `NotImplementedError` で停止します。`train_summary.json` の `evaluation_status` は `not_implemented`、`run_status.json` の `status` は `failed` になります。
 
 - `kno` は best の validation 一致後、独立 test で電力別の `metrics.json` に1段・累積 NMSE と乗算数を記録します。専用の Q データは使わず、同じ paper test の両端各1024シンボルを除いて固定 DBP・CDC 後の ΔQ と ΔSNR を測ります。評価位置が残らない場合は受信評価を省き理由を記録します。ゼロ誤り等で ΔQ を決められない場合は状態を記録します。
 - `fdd_bilstm`（研究3）は下記の全帯域 NMSE を5電力で保存します。評価完了時に `train_summary.json` の `evaluation_status` は `full_band_nmse`、`run_status.json` は `complete` になります。
@@ -597,7 +597,7 @@ done
 
 どれも検査上限の約1/3800で、2つの信号の差も、長さを2倍にした影響も1割未満です。ただし2048副搬送波では15,360標本でも6シンボルしか入らず、まれな高いピークは調べられていません。
 
-- **DBP後の受信**　CPを除いてFFTし、訓練シンボルとパイロットを除いたデータ副搬送波だけを使います。補正はフレームごとの複素定数1個（最小二乗）です。共有のOFDM受信器がパイロットと訓練シンボルから行う、副搬送波ごとの等化と位相追跡は使いません。DBPは教師と同じ刻み数の固定設定で、モデルと基準に同じものを使います。原報の受信とDBPの刻みは未記録です。
+- **DBP後の受信**　CPを除いてFFTし、訓練シンボルとパイロットを除いたデータ副搬送波だけを使います。補正はフレームごとの複素定数1個で、復元したシンボルを、送信したデータシンボルそのものに最小二乗で合わせて決めます。このため、振幅や位相の一様な誤差は取り除かれ、SNR差には現れません。共有のOFDM受信器はこれと異なり、データの正解を使わず、副搬送波ごとの等化と位相追跡を訓練シンボルとパイロットから行います。ここではそれらを使いません。DBPは教師と同じ刻み数の固定設定で、モデルと基準に同じものを使います。原報の受信とDBPの刻みは未記録です。
 
 ### モデルと学習
 
@@ -612,7 +612,7 @@ done
 - **EVM**　`points[].chained` に、全20スパンのNMSEと `evm_percent`（NMSEの平方根×100）を残します。補償前の場で、ASEはモデルと基準で同じです。2048副搬送波・1600 kmの値は `evm` に原報の2.06 %・3.97 %と並べます。測るのは最終EDFAの前で、原報が前後どちらで測ったかは未記録です。
 - **SNR差**　ASEありの400・800・1200・1600 kmで、DBP後のデータ副搬送波のSNRを `dbp` に残します。`delta_snr_db` はモデル−基準です。原報の0.60〜1.02 dBは副搬送波数が未記録なので、4通りとも測ります。
 - **発散**　発散した条件の値は null とし、理由を残します。ほかの条件の値は残ります。
-- **乗算数と時間**　`published_count` は原報の数え方（重み行列だけ）です。`complexity` と `reference_complexity` は共通規則で、2のべきの65,536標本での値です。モデルの推論時間は256副搬送波・ASEありで測りますが、原報のCPU時間とは比べません。
+- **乗算数と時間**　`published_count` は原報の数え方（重み行列だけ）です。評価フレーム（64,000標本）のFFT長は2のべきではなく、共通規則では数えられないので、`complexity` は null とし、理由を `complexity_skipped` に残します。参考として、65,536標本のフレームに共通規則を当てた値を、モデルと基準それぞれ `common_rule_count` に分けて残します。65,536は320の倍数ではなく、評価したフレームの値ではありません。モデルの推論時間は256副搬送波・ASEありで測りますが、原報のCPU時間とは比べません。
 
 ### 実行手順（F24）
 

@@ -378,12 +378,23 @@ def test_run_reload_and_evaluate_once(tiny, teachers, monkeypatch):
             count = payload["ofdm_symbols"] * payload["data_subcarriers"]
             assert x["model"]["sum_sq_signal"] == pytest.approx(count, rel=0.05)
 
+    # One factor fitted to the sent data hides a uniform error, and the record says so.
+    for part in ("least-squares fit", "sent data", "uniform error", "no payload labels"):
+        assert part in r["dbp_definition"]
+
     count = r["published_count"]
     assert count["transformer"] == pytest.approx(
         count["reported_values"]["Transformerの乗算数"]["value"], rel=3e-4
     )
-    assert r["complexity"]["n_symbols"] == 65536 and r["complexity"]["total"] > 0
-    assert r["reference_complexity"]["steps_per_span"] == 1
+    # The evaluated frames have no count by the common rules. Those of 65,536 samples stand apart.
+    assert r["complexity"] is None and "(this run: 30720)" in r["complexity_skipped"]
+    assert "reference_complexity" not in r
+    common = r["common_rule_count"]
+    assert "65,536 of them instead of the evaluated 7,680" in common["scope"]
+    for system in ("model", "reference"):
+        assert common[system]["n_symbols"] == common["n_symbols"] == 65_536
+        assert common[system]["n_spans"] == 2 and common[system]["total"] > 0
+    assert common["reference"]["steps_per_span"] == 1
 
     manifest = read_manifest(teachers / tiny.dataset_id)
     assert len(manifest["step_check"]["points"]) == 2 and manifest["step_check"]["passed"]

@@ -20,10 +20,12 @@ from optical_comm.simulation.ofdm.transmitter import (
 )
 
 RECEIVER = (
-    "Fixed DBP, ideal decimation to the DAC rate, CP removal, FFT and one complex least-squares "
-    "scale per frame against the sent data symbols, the same rule for both systems. The shared "
-    "OFDM receiver estimates timing and one channel matrix per subcarrier from its training "
-    "symbols and one phase per OFDM symbol from its pilots. None of these is applied here"
+    "Fixed DBP, ideal decimation to the DAC rate, CP removal, FFT and one complex factor per "
+    "frame, the same rule for both systems. The factor is a least-squares fit of the recovered "
+    "symbols against the sent data, so a uniform error of their amplitude or phase is removed and "
+    "does not appear in the SNR difference. The shared OFDM receiver differs: it uses no payload "
+    "labels and estimates timing and one channel matrix per subcarrier from its training symbols "
+    "and one phase per OFDM symbol from its pilots. None of these is applied here"
 )
 
 
