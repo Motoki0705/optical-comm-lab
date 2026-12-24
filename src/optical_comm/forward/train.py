@@ -623,9 +623,10 @@ class _Trainer:
         later = None
         examples = self.train
         epoch = None
-        if isinstance(model, ScalarOFDMTransformerSpan):
+        if isinstance(model, ScalarOFDMTransformerSpan) and isinstance(examples, Examples):
             # N. Zhang 2022: every epoch covers the positions of one training span.
             epoch = max(1, examples.positions // examples.spans // cfg.batch_positions)
+            by_span = [0] * examples.spans
         warmup = 0 if stage == "transfer" else round(budget * cfg.warmup_fraction)
         schedule = WarmupCosine(rate, warmup, budget)
         optimizer = torch.optim.Adam(model.parameters(), lr=rate)
@@ -643,7 +644,7 @@ class _Trainer:
             "updates": 0,
         }
         if epoch is not None:
-            record["epochs_by_span"] = [0] * examples.spans
+            record["epochs_by_span"] = by_span
         self.summary["candidates" if candidate else "stages"].append(record)
         started = time.perf_counter()
         device = self.train.inputs.device
@@ -687,7 +688,8 @@ class _Trainer:
                     assert isinstance(self.train, Examples)
                     if epoch is not None and (step - 1) % epoch == 0:
                         k, examples = self.train.one_span(generator)
-                        record["epochs_by_span"][k] += 1
+                        by_span[k] += 1
+                    assert isinstance(examples, Examples)
                     x, target = examples.sample(
                         ctx, cfg.batch_positions, generator, power_mw=power_mw
                     )

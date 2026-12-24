@@ -65,7 +65,7 @@ class StepRule:
     receivers: Sequence[str] = ()
     n_symbols: int | None = None  # a shorter frame than the teachers', stored as ``n_symbols``
     # Overrides of the plan's channel, each of them checked. Empty: the teachers' channel only.
-    channels: Sequence[Mapping[str, Mapping[str, Any]]] = ()
+    channels: Sequence[dict[str, dict[str, Any]]] = ()
 
 
 def _symbols(plan: PaperPlan, rule: StepRule) -> int:

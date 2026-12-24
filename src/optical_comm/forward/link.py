@@ -140,8 +140,11 @@ class ForwardLink:
     # ------------------------------------------------------------------ chain parts
     def launch(self, seed: np.random.SeedSequence) -> tuple[np.ndarray, np.ndarray, torch.Tensor]:
         """Bits, symbols and the launched field ``x_0`` (same as ``simulate_frame``)."""
-        source = ofdm.transmit if isinstance(self.channel, OfdmChannelConfig) else transmit
-        bits, symbols, field_tx = source(self.channel, self.launch_power_dbm, self.n_symbols, seed)
+        args = (self.launch_power_dbm, self.n_symbols, seed)
+        if isinstance(self.channel, OfdmChannelConfig):
+            bits, symbols, field_tx = ofdm.transmit(self.channel, *args)
+        else:
+            bits, symbols, field_tx = transmit(self.channel, *args)
         if isinstance(self.channel, SinglePolarization):
             power = total_launch_power_w(self.channel, self.launch_power_dbm)
             bits, symbols, field_tx = scalar_launch(

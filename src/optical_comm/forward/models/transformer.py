@@ -122,7 +122,7 @@ class OFDMTransformerSpan(SpanSurrogate):
             raise ValueError("need FDD, positive dimensions and eight equal projection groups")
         # Eight independent projections of the entire window, packed into one matrix.
         self.project = nn.Linear(self.context().length * self.features, d)
-        self.mix = nn.Linear(d, d)
+        self.mix: nn.Module = nn.Linear(d, d)
         self.norm1 = nn.LayerNorm(d)
         self.ffn = nn.Sequential(nn.Linear(d, config.ffn), nn.ReLU(), nn.Linear(config.ffn, d))
         self.norm2 = nn.LayerNorm(d)

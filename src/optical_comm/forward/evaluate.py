@@ -239,10 +239,9 @@ def recovered_symbols(
     their data symbols after DBP (``forward.ofdm.RECEIVER``)."""
     rx_predsp = link.receive(received)
     scalar = link.polarizations == 1
-    is_ofdm = isinstance(link.channel, OfdmChannelConfig)
-    if receiver == "cdc" and is_ofdm:
-        raise ValueError("OFDM links have no CDC receiver")
     if receiver == "cdc":
+        if isinstance(link.channel, OfdmChannelConfig):
+            raise ValueError("OFDM links have no CDC receiver")
         rx = rx_predsp[:1] if scalar else rx_predsp
         return common_dsp(rx, tx_symbols, link.channel).symbols
     steps = receiver.removeprefix("dbp")
@@ -252,7 +251,7 @@ def recovered_symbols(
             config = replace(config, steps_per_span=int(steps))
         if scalar:
             field = backpropagate(rx_predsp, link.channel, config, str(link.device))
-            if is_ofdm:
+            if isinstance(link.channel, OfdmChannelConfig):
                 return ofdm.recover(field[:1], tx_symbols, link.channel)
             return recover_symbols(field[:1], tx_symbols, link.channel).symbols
         return dbp_equalize(rx_predsp, tx_symbols, link.channel, config, str(link.device)).symbols
