@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>伝送路エクスプローラ</title>
+<meta name="claude:search" content="光ファイバ伝送路の距離と送信電力をスライダーで動かし、星座図、SNR、スペクトルを連動して見るページ。歪みの原因を ASE だけ、Kerr だけに切り替えて比べられる。シミュレーション結果のエクスプローラ、インタラクティブな図。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eceae6,#141618);--panel:light-dark(#fff,#1d2023);--ink:light-dark(#1b1b1b,#efeeea);--soft:light-dark(#5b5b57,#b2b0a9);--hair:light-dark(#dddbd5,#373b3f);--both:light-dark(#1b1b1b,#efeeea);--ase:light-dark(#0072b2,#3d9bd9);--kerr:light-dark(#d55e00,#e0732a);--launch:light-dark(#8b8b86,#85857f);
+--d0:light-dark(#fff,#1d2023);--d1:light-dark(#84b9f3,#1f4f8f);--d2:light-dark(#1b64be,#62a6ee);--d3:light-dark(#0b2c5c,#e6f2ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif}
+main{max-width:1240px;margin:auto;padding:20px max(2vw,16px) 32px}
+h1{font-size:clamp(24px,3vw,32px);line-height:1.2;margin:0 0 4px}h2{font-size:16px;margin:0}
+p{margin:0}.soft{color:var(--soft);font-size:14px}
+#controls{position:sticky;top:0;z-index:2;background:var(--bg);display:grid;grid-template-columns:1fr 1fr auto;gap:6px 28px;padding:12px 0;align-items:end}
+label{display:grid;gap:0}label span{display:flex;justify-content:space-between;align-items:baseline}output{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:36px;margin:0;accent-color:var(--ink);cursor:pointer}
+fieldset{border:0;padding:0;margin:0;display:flex}legend{padding:0;font-size:16px;margin-bottom:4px}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--soft);height:44px;padding:0 14px;cursor:pointer;white-space:nowrap}
+fieldset button+button{border-left:0}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--ase);outline-offset:2px}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:14px}
+section{background:var(--panel);padding:14px 16px}
+.right{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.wide{grid-column:1/-1}
+canvas{display:block;width:100%;aspect-ratio:1;margin-top:8px}
+svg{display:block;width:100%;height:250px;margin-top:6px;touch-action:pan-y;cursor:crosshair}#spectrum{height:270px;cursor:default}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:6px 18px;margin-top:10px}.nums b{display:block;white-space:nowrap;font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
+.bar{display:grid;grid-template-columns:3em 1fr 3.4em;gap:8px;align-items:center;font-size:14px;margin-top:4px;font-variant-numeric:tabular-nums}.bar i{display:block;height:12px;border-radius:0 3px 3px 0}.bar>:last-child{text-align:right}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;color:var(--soft)}.key i{display:inline-block;width:18px;height:0;border-top:3px solid;margin-right:5px;vertical-align:middle}
+svg text{fill:var(--soft);font-size:12px}svg .tip text{fill:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px 8px;border-bottom:1px solid var(--hair)}details{margin-top:14px;background:var(--panel);padding:12px 16px}summary{cursor:pointer}
+tr[aria-current]{font-weight:700;background:var(--bg)}.scroll{overflow-x:auto}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}#controls{grid-template-columns:1fr 1fr;gap:4px 18px}#controls fieldset{grid-column:1/-1}}
+@media(min-width:561px) and (max-width:860px){.view{display:grid;grid-template-columns:3fr 2fr;gap:20px}.nums{grid-template-columns:1fr}}
+@media(max-width:560px){.right{grid-template-columns:minmax(0,1fr)}fieldset button{flex:1;padding:0 6px}}
+</style></head><body><main>
+<h1>距離と送信電力で、信号はどう崩れるか</h1>
+<p class="soft" id="about"></p>
+<div id="controls">
+<label for="span"><span>距離 <output id="spanOut" for="span"></output></span><input id="span" type="range" min="1" step="1"></label>
+<label for="power"><span>送信電力 <output id="powerOut" for="power"></output></span><input id="power" type="range" min="0" step="1"></label>
+<fieldset id="cause"><legend>残す歪みの原因</legend><button type="button" data-c="both">両方</button><button type="button" data-c="ase">ASE のみ</button><button type="button" data-c="kerr">Kerr のみ</button></fieldset>
+</div>
+<div class="grid">
+<section><h2>受信した星座図</h2><p class="soft">色が強いほど点が多い。＋は正しい位置、線は判定の境界</p><div class="view"><canvas id="iq" width="600" height="600" role="img"></canvas>
+<div><div class="nums"><div><span class="soft">SNR</span><b id="snr"></b></div><div><span class="soft">判定誤り</span><b id="ser"></b><span class="soft" id="count"></span></div></div>
+<p class="soft" style="margin-top:12px">両方あるときの誤差電力に対する割合</p><div id="share"></div></div></div></section>
+<div class="right">
+<section><h2 id="tDist"></h2><div class="key"></div><svg id="byDist" role="img" aria-label="距離に対する SNR"></svg><p class="soft">クリックで距離を選べます</p></section>
+<section><h2 id="tPow"></h2><div class="key"></div><svg id="byPow" role="img" aria-label="送信電力に対する SNR"></svg><p class="soft" id="best"></p></section>
+<section class="wide"><h2 id="tSpec"></h2><div class="key" id="specKey"></div><svg id="spectrum" role="img" aria-label="スペクトル"></svg><p class="soft" id="band"></p></section>
+</div></div>
+<details><summary>数値を表で見る</summary><p class="soft" id="tTab"></p><div class="scroll"><table><thead><tr><th>距離 [km]</th><th>SNR 両方</th><th>ASE のみ</th><th>Kerr のみ</th><th>判定誤り（両方）</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+</main>
+<script>
+{
+const D=/*DATA*/null;
+const $=i=>document.getElementById(i),N={both:'両方',ase:'ASE のみ',kerr:'Kerr のみ'},C=Object.keys(N);
+const S={span:D.spans,power:Math.max(0,D.powers.indexOf(3)),cause:'both'};
+const km=k=>(k*D.span_km).toLocaleString('ja-JP')+' km',dbm=p=>(p>0?'+':p<0?'−':'')+Math.abs(p)+' dBm';
+const minus=(v,d=1)=>v.toFixed(d).replace('-','−');
+const rate=w=>w?(100*w/D.decided).toLocaleString('ja-JP',{maximumSignificantDigits:2})+'%':'0 個';
+const snr=(c,p,k)=>D.causes[c].snr[p][k-1];
+
+// Constellation: one grey tile per power (row) and distance (column) of each cause's sheet.
+const sheets={},small=document.createElement('canvas');small.width=small.height=D.cells;
+const probe=document.body.appendChild(document.createElement('i'));probe.hidden=true;
+const rgb=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color.match(/[\d.]+/g).slice(0,3).map(Number)};
+let ramp;
+const readRamp=()=>{const s=['--d0','--d1','--d2','--d3'].map(rgb);ramp=Array.from({length:256},(_,v)=>{const x=Math.min(1,v/252)*3,i=Math.min(2,Math.floor(x));return s[i].map((a,j)=>a+(s[i+1][j]-a)*(x-i))})};
+function drawIq(){
+  const c=$('iq').getContext('2d'),w=$('iq').width,n=D.cells,img=sheets[S.cause];if(!img?.complete)return;
+  const g=small.getContext('2d',{willReadFrequently:true});g.drawImage(img,(S.span-1)*n,S.power*n,n,n,0,0,n,n);
+  const px=g.getImageData(0,0,n,n);for(let i=0;i<px.data.length;i+=4){const r=ramp[px.data[i]];px.data[i]=r[0];px.data[i+1]=r[1];px.data[i+2]=r[2];px.data[i+3]=255}
+  g.putImageData(px,0,0);c.imageSmoothingQuality='high';c.drawImage(small,0,0,w,w);
+  const at=v=>(v/D.limit+1)*w/2,L=D.levels,line=(a,b,x,y)=>{c.beginPath();c.moveTo(a,b);c.lineTo(x,y);c.stroke()};
+  c.lineWidth=1;c.strokeStyle=`rgb(${rgb('--launch').join(' ')} / .6)`;
+  for(let i=1;i<L.length;i++){const m=at((L[i]+L[i-1])/2);line(m,0,m,w);line(0,m,w,m)}
+  c.lineWidth=2;c.strokeStyle=`rgb(${rgb('--kerr')})`;
+  for(const a of L)for(const b of L){const x=at(a),y=at(-b);line(x-6,y,x+6,y);line(x,y-6,x,y+6)}
+}
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+/** Line chart with a crosshair; ``pick`` receives the index of the nearest x on click and drag. */
+function chart(svg,o){
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+  const l=46,r=20,t=12,b=42,[x0,x1]=o.xdom,[y0,y1]=o.ydom;
+  const X=v=>l+(v-x0)/(x1-x0)*(W-l-r),Y=v=>t+(y1-v)/(y1-y0)*(H-t-b);
+  const xt=o.xticks.filter((_,i,a)=>i%Math.ceil(a.length*46/(W-l-r))===0);
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=`<defs><clipPath id="${svg.id}Clip"><rect x="${l}" y="${t}" width="${W-l-r}" height="${H-t-b}"/></clipPath></defs>`
+   +o.yticks.map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--hair)"/><text x="${l-7}" y="${Y(v)+4}" text-anchor="end">${minus(v,0)}</text>`).join('')
+   +xt.map(v=>`<text x="${X(v)}" y="${H-b+18}" text-anchor="middle">${minus(v,0)}</text>`).join('')
+   +`<text x="${(l+W-r)/2}" y="${H-5}" text-anchor="middle">${esc(o.xlabel)}</text>`
+   +(o.marks||[]).map(v=>`<line x1="${X(v)}" x2="${X(v)}" y1="${t}" y2="${H-b}" stroke="var(--launch)" stroke-dasharray="4 4"/>`).join('')
+   +`<g clip-path="url(#${svg.id}Clip)">`+o.series.map(s=>`<path d="M${s.y.map((v,i)=>X(o.x[i]).toFixed(1)+' '+Y(v).toFixed(1)).join('L')}" fill="none" stroke="var(${s.color})" stroke-width="${s.w||2}" opacity="${s.o||1}" stroke-linejoin="round"/>`).join('')+'</g>'
+   +(o.sel==null?'':`<line x1="${X(o.x[o.sel])}" x2="${X(o.x[o.sel])}" y1="${t}" y2="${H-b}" stroke="var(--ink)"/>`+o.series.map(s=>`<circle cx="${X(o.x[o.sel])}" cy="${Y(s.y[o.sel])}" r="5" fill="var(${s.color})" stroke="var(--panel)" stroke-width="2"/>`).join(''))
+   +'<g class="tip" pointer-events="none"></g>';
+  const near=e=>{const v=x0+(e.clientX-svg.getBoundingClientRect().left-l)/(W-l-r)*(x1-x0);let k=0;o.x.forEach((q,i)=>{if(Math.abs(q-v)<Math.abs(o.x[k]-v))k=i});return k};
+  const tip=svg.querySelector('.tip');
+  svg.onpointermove=e=>{const k=near(e);if(o.pick&&e.buttons===1&&k!==o.sel)return o.pick(k);
+    const rows=[o.head(o.x[k]),...o.series.map(s=>`${s.name} ${minus(s.y[k])} ${o.unit}`)],w=Math.max(...rows.map(s=>[...s].reduce((a,ch)=>a+(ch.charCodeAt(0)>255?12:7),0)))+30,h=rows.length*17+9,x=X(o.x[k]),bx=x+w+12>W?x-w-10:x+10;
+    tip.innerHTML=`<line x1="${x}" x2="${x}" y1="${t}" y2="${H-b}" stroke="var(--soft)" stroke-dasharray="2 3"/><rect x="${bx}" y="${t+2}" width="${w}" height="${h}" fill="var(--panel)" stroke="var(--soft)"/>`+rows.map((s,i)=>(i?`<line x1="${bx+8}" x2="${bx+20}" y1="${t+14+i*17}" y2="${t+14+i*17}" stroke="var(${o.series[i-1].color})" stroke-width="3"/>`:'')+`<text x="${bx+(i?25:8)}" y="${t+18+i*17}">${esc(s)}</text>`).join('')};
+  svg.onpointerleave=()=>{tip.innerHTML=''};
+  svg.onpointerdown=o.pick?e=>o.pick(near(e)):null;
+}
+const steps=(a,b,s)=>{const v=[];for(let x=Math.ceil(a/s)*s;x<=b+1e-9;x+=s)v.push(x);return v};
+const all=C.flatMap(c=>D.causes[c].snr.flat()),lo=Math.min(0,Math.floor(Math.min(...all)/5)*5),hi=Math.ceil(Math.max(...all)/5)*5;
+const top=Math.ceil(Math.max(...D.causes.both.psd.flat(2))/10)*10,bottom=top-60;
+
+function draw(){
+  const p=S.power,k=S.span,c=S.cause,w=D.causes[c].wrong[p][k-1],xs=Array.from({length:D.spans},(_,i)=>(i+1)*D.span_km);
+  $('spanOut').textContent=km(k);$('powerOut').textContent=dbm(D.powers[p]);$('span').value=k;$('power').value=p;
+  $('span').setAttribute('aria-valuetext',km(k));$('power').setAttribute('aria-valuetext',dbm(D.powers[p]));
+  for(const b of $('cause').querySelectorAll('button'))b.setAttribute('aria-pressed',b.dataset.c===c);
+  $('snr').textContent=minus(snr(c,p,k))+' dB';$('ser').textContent=rate(w);$('count').textContent=w?`${D.decided.toLocaleString('ja-JP')} 個のうち ${w.toLocaleString('ja-JP')} 個`:`${D.decided.toLocaleString('ja-JP')} 個のうち`;
+  $('iq').setAttribute('aria-label',`${km(k)}、${dbm(D.powers[p])}、${N[c]}の星座図。SNR ${minus(snr(c,p,k))} dB`);
+  $('share').innerHTML=['ase','kerr'].map(q=>{const v=100*10**((snr('both',p,k)-snr(q,p,k))/10);return `<div class="bar"><span>${q==='ase'?'ASE':'Kerr'}</span><i style="width:${Math.min(100,v)}%;background:var(--${q})"></i><span>${v.toFixed(0)}%</span></div>`}).join('');
+  $('tDist').textContent=`距離と SNR（${dbm(D.powers[p])}）`;$('tPow').textContent=`送信電力と SNR（${km(k)}）`;$('tSpec').textContent=`スペクトル（${km(k)}、${dbm(D.powers[p])}、${N[c]}）`;
+  const order=[...C.filter(q=>q!==c),c]; // the chosen cause is drawn on top
+  const look=q=>({name:N[q],color:'--'+q,w:q===c?3:2,o:q===c?1:.75}),y={ydom:[lo,hi],yticks:steps(lo,hi,10),unit:'dB'};
+  chart($('byDist'),{...y,x:xs,xdom:[0,xs.at(-1)],xticks:xs.filter((_,i)=>(i+1)%(D.spans>8?5:1)===0),xlabel:'距離 [km]',series:order.map(q=>({...look(q),y:D.causes[q].snr[p]})),sel:k-1,head:v=>v.toLocaleString('ja-JP')+' km',pick:i=>{S.span=i+1;draw()}});
+  const P=D.powers;
+  chart($('byPow'),{...y,x:P,xdom:[P[0]-.3,P.at(-1)+.3],xticks:P,xlabel:'送信電力 [dBm]（両偏波の合計）',series:order.map(q=>({...look(q),y:P.map((_,i)=>snr(q,i,k))})),sel:p,head:dbm,pick:i=>{S.power=i;draw()}});
+  const best=P.reduce((a,_,i)=>snr('both',i,k)>snr('both',a,k)?i:a,0);
+  $('best').textContent=`この距離で SNR が最も高いのは ${dbm(P[best])}（${minus(snr('both',best,k))} dB、計算した ${P.length} 点の中で）`;
+  chart($('spectrum'),{x:D.frequency,xdom:[D.frequency[0],D.frequency.at(-1)],xticks:steps(D.frequency[0],D.frequency.at(-1),20),ydom:[bottom,top],yticks:steps(bottom,top,10),unit:'dBm/GHz',xlabel:'中心からの周波数 [GHz]',marks:[-D.half_band,D.half_band],
+    series:[{name:'送信直後',color:'--launch',y:D.causes[c].psd[p][0]},{name:km(k),color:'--'+c,y:D.causes[c].psd[p][k]}],head:v=>minus(v)+' GHz'});
+  $('specKey').innerHTML=`<span><i style="color:var(--launch)"></i>送信直後</span><span><i style="color:var(--${c})"></i>${km(k)}</span><span>縦軸は dBm/GHz（両偏波の合計）</span>`;
+  $('tTab').textContent=`送信電力 ${dbm(D.powers[p])}。SNR の単位は dB。`;
+  $('rows').innerHTML=xs.map((v,i)=>`<tr${i===k-1?' aria-current="true"':''}><td>${v.toLocaleString('ja-JP')}</td>${C.map(q=>`<td>${minus(snr(q,p,i+1),2)}</td>`).join('')}<td>${D.causes.both.wrong[p][i].toLocaleString('ja-JP')} 個</td></tr>`).join('');
+  drawIq();
+}
+$('about').textContent=D.description;
+$('band').textContent=`破線は信号の帯域の端（中心から ${D.half_band.toFixed(1)} GHz）`;
+for(const q of document.querySelectorAll('.right .key:not(#specKey)'))q.innerHTML=C.map(c=>`<span><i style="color:var(--${c})"></i>${N[c]}</span>`).join('')+'<span>縦軸は SNR [dB]</span>';
+$('span').max=D.spans;$('power').max=D.powers.length-1;
+$('span').addEventListener('input',e=>{S.span=+e.target.value;draw()});
+$('power').addEventListener('input',e=>{S.power=+e.target.value;draw()});
+$('cause').addEventListener('click',e=>{const c=e.target.dataset?.c;if(c){S.cause=c;draw()}});
+for(const c of C){sheets[c]=new Image();sheets[c].onload=drawIq;sheets[c].src=D.causes[c].sheet}
+const repaint=()=>{readRamp();drawIq()};
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',repaint);
+const theme=new MutationObserver(repaint);theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+const size=new ResizeObserver(()=>draw());size.observe($('byDist'));
+readRamp();draw();
+}
+</script></body></html>

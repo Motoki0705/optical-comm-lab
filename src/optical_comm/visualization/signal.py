@@ -87,10 +87,20 @@ class Spectra:
         return {k: float(v[outside].sum() * width) for k, v in self.psd.items()}
 
 
-def _psd(field: torch.Tensor, sample_rate: float, bins: int) -> np.ndarray:
+def power_density(field: torch.Tensor, sample_rate: float, bins: int) -> np.ndarray:
+    """Power spectral density [W/Hz] of one field, summed over polarizations."""
     spectrum = np.fft.fftshift(np.fft.fft(field.cpu().numpy(), axis=-1), axes=-1)
     density = np.sum(np.abs(spectrum) ** 2, axis=0) / (spectrum.shape[-1] * sample_rate)
     return density.reshape(bins, -1).mean(axis=1)
+
+
+def bin_centres(link: ForwardLink, bins: int) -> np.ndarray:
+    """Frequency [Hz] of every bin of :func:`power_density`."""
+    if bins < 2 or link.n_samples % bins:
+        raise ValueError(f"bins must divide the {link.n_samples} samples of a frame")
+    # A bin averages the FFT frequencies from its lower edge up to one before its upper edge.
+    width = link.sample_rate / bins
+    return (np.arange(bins) - bins / 2 + 0.5) * width - link.sample_rate / link.n_samples / 2
 
 
 def spectra_by_distance(
@@ -100,8 +110,7 @@ def spectra_by_distance(
     wanted = set(spans)
     if not wanted or min(wanted) < 0 or max(wanted) > link.n_spans:
         raise ValueError(f"spans must lie in 0..{link.n_spans}, got {sorted(wanted)}")
-    if bins < 2 or link.n_samples % bins:
-        raise ValueError(f"bins must divide the {link.n_samples} samples of a frame")
+    centres = bin_centres(link, bins)
     last = max(wanted)
     total = {k: np.zeros(bins) for k in sorted(wanted)}
     for seed in seeds:
@@ -109,14 +118,11 @@ def spectra_by_distance(
 
         def keep(index: int, field: torch.Tensor, _: torch.Tensor) -> None:
             if index in wanted:
-                total[index] += _psd(field, link.sample_rate, bins)
+                total[index] += power_density(field, link.sample_rate, bins)
 
         end = link.propagate(launched, seed, n_spans=last, on_span=keep)
-        total[last] += _psd(end, link.sample_rate, bins)
-    width = link.sample_rate / bins
-    # A bin averages the FFT frequencies from its lower edge up to one before its upper edge.
-    centre = (np.arange(bins) - bins / 2 + 0.5) * width - link.sample_rate / link.n_samples / 2
-    return Spectra(centre, {k: v / len(seeds) for k, v in total.items()})
+        total[last] += power_density(end, link.sample_rate, bins)
+    return Spectra(centres, {k: v / len(seeds) for k, v in total.items()})
 
 
 def receiver_stages(

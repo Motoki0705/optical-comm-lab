@@ -20,6 +20,7 @@ from matplotlib.ticker import StrMethodFormatter
 from optical_comm.reporting.styles import GREY, GRID, OKABE_ITO, TEXT, Style
 from optical_comm.simulation.transmitter.modulation import constellation
 from optical_comm.visualization.link import CauseErrors
+from optical_comm.visualization.patterns import Rates
 from optical_comm.visualization.residual import PointErrors, RingErrors
 from optical_comm.visualization.signal import STAGES, FibrePower, Spectra
 
@@ -75,7 +76,8 @@ def _density(ax: Any, symbols: np.ndarray, limit: float) -> None:
     _iq_axis(ax, limit)
 
 
-def _iq_limit(order: int) -> float:
+def iq_limit(order: int) -> float:
+    """Half width of the drawn I/Q plane."""
     return 1.75 * float(np.abs(constellation(order).real).max())
 
 
@@ -91,7 +93,7 @@ def distance_figure(
     rows, cols = len(powers), len(shown)
     fig = Figure(figsize=(2.05 * cols + 5.2, max(2.2 * rows, 4.2) + 0.5), layout="constrained")
     grid = fig.add_gridspec(rows, cols + 1, width_ratios=[1] * cols + [2.3])
-    limit = _iq_limit(order)
+    limit = iq_limit(order)
     for r, power in enumerate(powers):
         for c, k in enumerate(shown):
             ax = fig.add_subplot(grid[r, c])
@@ -289,7 +291,7 @@ def compensation_figure(
     fig = Figure(figsize=(max(2.75 * cols, 11), 8.4), layout="constrained")
     halves: Any = fig.subfigures(2, 1, height_ratios=[1, 1.35])
     top, bottom = halves
-    limit = 0.8 * _iq_limit(order)
+    limit = 0.8 * iq_limit(order)
     for ax, view in zip(np.atleast_1d(top.subplots(1, cols)), views, strict=True):
         _density(ax, view.symbols, limit)
         ax.set_title(
@@ -357,6 +359,167 @@ def compensation_figure(
     memory.set_ylabel("位相誤差の共分散（DSP only の分散 = 1）", color=TEXT)
     memory.set_title("前後と似た位相誤差が残る長さ", fontsize=11, color=TEXT)
     fig.suptitle(f"補償の前後で残る歪み（{_power(power)}、validation）", fontsize=13, color=TEXT)
+    return fig
+
+
+RINGS = ("内側", "中間", "外側")  # of 16QAM
+FATE_STYLE = {
+    "kept": (GREY, "DSP only でも誤り"),
+    "new": (OKABE_ITO["orange"], "新しくできた誤り"),
+}
+MIN_COUNT = 30  # fewer symbols give no useful rate
+MIN_WRONG = 10  # fewer wrong decisions show no trend over the groups
+
+
+@dataclass(frozen=True)
+class PatternView:
+    """Wrong symbol decisions of one method."""
+
+    label: str
+    style: Style
+    wrong: int
+    by_neighbours: Rates
+    by_approach: Rates
+    fates: Mapping[str, int]
+
+
+def _rate_line(
+    ax: Any, x: np.ndarray, rates: Rates, style: Style, label: str, zeros: bool = True
+) -> None:
+    """Rate in percent with its 95 % range, where it has enough symbols (and one wrong)."""
+    keep = (rates.count >= MIN_COUNT) & (zeros | (rates.wrong > 0))
+    rate, (low, high) = rates.rate[keep], rates.interval()[:, keep]
+    ax.errorbar(
+        x[keep],
+        100 * rate,
+        100 * np.array([rate - low, high - rate]),
+        color=style.color,
+        linestyle=style.linestyle,
+        marker=style.marker,
+        markersize=5,
+        linewidth=2,
+        elinewidth=1,
+        label=label,
+    )
+
+
+def patterns_figure(
+    views: Sequence[PatternView],
+    by_ring: Rates,
+    pairs: Sequence[tuple[int, int]],
+    around: Mapping[str, np.ndarray],
+    white_level: float,
+    neighbour_energy: np.ndarray,
+    approach_step: float,
+    power: float,
+) -> Figure:
+    """Where DSP only decides wrongly (top) and what each method changes (bottom).
+
+    ``views`` starts with DSP only, which ``by_ring`` and ``around`` describe.
+    """
+    fig = Figure(figsize=(15, 9.4), layout="constrained")
+    halves: Any = fig.subfigures(2, 1, height_ratios=[1, 1.2])
+    table, offsets = halves[0].subplots(1, 2, width_ratios=[1.15, 1])
+    level, response, fate = halves[1].subplots(1, 3, width_ratios=[1, 1, 0.95])
+
+    rate = 100 * by_ring.rate.reshape(len(RINGS), len(pairs))
+    table.imshow(rate, cmap=DENSITY, vmin=0, vmax=np.nanmax(rate), aspect="auto")
+    for (r, c), value in np.ndenumerate(rate):
+        dark = value > 0.55 * np.nanmax(rate)
+        table.text(
+            c, r, f"{value:.1f}%", ha="center", va="center", fontsize=11,
+            color="white" if dark else TEXT,
+        )  # fmt: skip
+    table.set_xticks(range(len(pairs)), [f"{RINGS[i]}\n{RINGS[j]}" for i, j in pairs])
+    table.set_yticks(range(len(RINGS)), RINGS)
+    table.tick_params(colors=TEXT, labelsize=10, length=0)
+    table.spines[:].set_visible(False)
+    table.set_xlabel("両隣のシンボルの振幅（右ほど電力の和が大きい、順序は問わない）", color=TEXT)
+    table.set_ylabel("判定するシンボルの振幅", color=TEXT)
+    table.set_title("DSP only: 振幅の並びごとの判定誤り率", fontsize=11, color=TEXT)
+
+    _style(offsets)
+    half = around["same"].size // 2
+    lags = np.arange(-half, half + 1)
+    offsets.axhspan(-white_level, white_level, color=GREY, alpha=0.18, linewidth=0)
+    offsets.plot(lags, around["same"], color=TEXT, linewidth=2, marker="o", markersize=3.5,
+                 label="同じ偏波")  # fmt: skip
+    offsets.plot(lags, around["other"], color="#257de0", linewidth=2, marker="o", markersize=3.5,
+                 label="もう一方の偏波")  # fmt: skip
+    offsets.set_xlim(-half, half)
+    offsets.set_xlabel("誤ったシンボルからの位置 [シンボル]（正は後）", color=TEXT)
+    offsets.set_ylabel("電力の平均からの差（全体の平均 = 1）", color=TEXT)
+    offsets.set_title(
+        "DSP only: 誤りの周りにあるシンボルの電力（灰色は無関係なら 95% が入る範囲）",
+        fontsize=11,
+        color=TEXT,
+    )
+    offsets.legend(frameon=False, fontsize=10)
+
+    for ax in (level, response, fate):
+        _style(ax)
+    centres = approach_step * (np.arange(views[0].by_approach.count.size) + 0.5)
+    for view in views:
+        label = f"{view.label}（{view.wrong:,} 個）"
+        few = view.wrong < MIN_WRONG  # named with its count, but no trend to draw
+        x = np.full_like(neighbour_energy, np.nan) if few else neighbour_energy
+        _rate_line(level, x, view.by_neighbours, view.style, label, zeros=False)
+        if view is not views[0]:
+            _rate_line(response, centres, view.by_approach, view.style, view.label)
+    level.set_yscale("log")
+    level.yaxis.set_major_formatter(StrMethodFormatter("{x:g}%"))
+    low, high = level.get_ylim()
+    level.set_ylim(low, high * 12)  # room for the legend
+    level.set_xlabel("前後2シンボルと他偏波の平均電力（全体の平均 = 1）", color=TEXT)
+    level.set_ylabel("判定誤り率", color=TEXT)
+    level.set_title("周りの電力と判定誤り率（10 個未満は線なし）", fontsize=11, color=TEXT)
+    level.legend(frameon=False, fontsize=9, loc="upper left")
+
+    response.axvline(1, color=GREY, linewidth=1.2, linestyle="--")
+    response.annotate(
+        "判定の境界\n右側は DSP only では\nすべて誤り",
+        (1, 0.97),
+        xycoords=("data", "axes fraction"),
+        xytext=(-6, 0),
+        textcoords="offset points",
+        ha="right",
+        va="top",
+        fontsize=9,
+        color=TEXT,
+    )
+    response.set(xlim=(0, centres[-1] + approach_step / 2), ylim=(-2, 105))
+    response.yaxis.set_major_formatter(StrMethodFormatter("{x:g}%"))
+    response.set_xlabel("DSP only の出力が境界へ寄った量（1 = 判定の境界）", color=TEXT)
+    response.set_ylabel("各手法で誤る割合", color=TEXT)
+    response.set_title("DSP only で大きくずれたシンボルを直せるか", fontsize=11, color=TEXT)
+    response.legend(frameon=False, fontsize=9, loc="center left")
+
+    rows = np.arange(len(views) - 1)
+    start = np.zeros(rows.size)
+    for name, (color, label) in FATE_STYLE.items():
+        width = np.array([100 * v.fates[name] / max(views[0].wrong, 1) for v in views[1:]])
+        fate.barh(rows, width, 0.6, left=start, color=color, edgecolor="white", label=label)
+        start += width
+    for row, total, view in zip(rows, start, views[1:], strict=True):
+        fate.annotate(
+            f"{total:.3g}%（{view.wrong:,} 個）",
+            (total, row),
+            xytext=(4, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=9.5,
+            color=TEXT,
+        )
+    fate.set_yticks(rows, [v.label.replace(", ", "\n") for v in views[1:]])
+    fate.invert_yaxis()
+    fate.grid(False, axis="y")
+    fate.set_xlim(0, max(1.5 * start.max(), 1))
+    fate.set_xlabel(f"DSP only の誤り {views[0].wrong:,} 個に対する割合 [%]", color=TEXT)
+    fate.set_title("残った誤りの内訳", fontsize=11, color=TEXT)
+    fate.legend(frameon=False, fontsize=9.5, loc="upper right")
+    fig.suptitle(
+        f"どんな並びで判定を誤るか（{_power(power)}、validation）", fontsize=13, color=TEXT
+    )
     return fig
 
 
@@ -495,7 +658,7 @@ def receiver_figure(
     """Constellation at the symbol times and the waveform amplitude after every DSP stage."""
     fig = Figure(figsize=(14, 6.9), layout="constrained")
     axes = fig.subplots(2, len(STAGES), height_ratios=[1.6, 1])
-    limit = _iq_limit(order)
+    limit = iq_limit(order)
     for c, stage in enumerate(STAGES):
         _density(axes[0][c], symbols[stage], limit)
         axes[0][c].set_title(
