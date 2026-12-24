@@ -1159,7 +1159,7 @@ def _spectrum_errors(
 def _decisions(
     fields: Sequence[np.ndarray], sent: np.ndarray, thresholds: np.ndarray, link: ForwardLink
 ) -> Record:
-    """Symbol errors and one opening per eye, 1 for the transmitted intensities."""
+    """Symbol errors and one opening per eye, over the nominal spacing of the levels."""
     current = intensity.detect(np.stack(fields), link.channel.signal.sps_sim)
     spacing = 2e-3 * 10 ** (link.launch_power_dbm / 10) / thresholds.size
     pairs = [(current[sent == k], current[sent == k + 1]) for k in range(thresholds.size)]
@@ -1201,7 +1201,9 @@ def _imdd(
         "rates), at the symbol centres. Thresholds halfway between the mean currents of the "
         "levels in the training frames of the precise SSFM at this power, the same for both. "
         "eye_opening: smallest current of the upper level minus largest of the lower one, over "
-        "the level spacing of the transmitted signal. Negative: closed",
+        "the nominal level spacing 2 P / (M - 1), the same for both. The transmitter scales each "
+        "frame to the mean power P, so the spacing of a frame differs from the nominal one with "
+        "its share of each level, by about 1 % for 16,384 symbols. Negative: closed",
     )
     errors: Record = {**evaluate.waveform_errors(model, reference)}
     spectrum = None

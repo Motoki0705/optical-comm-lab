@@ -10,6 +10,7 @@ import pytest
 import torch
 import yaml
 
+from optical_comm.data.generation import frame_seed
 from optical_comm.data.storage import read_manifest
 from optical_comm.forward import (
     intensity,
@@ -31,6 +32,17 @@ from optical_comm.forward.teacher_steps import record_holds
 POWERS = (0.0, 5.0, 10.0, 15.0)
 OOK, PAM4 = "direct_bilstm_ook_20km", "direct_bilstm_pam4_20km"
 TINY_TEST_SEED = 901  # no test launches the frames of the plans' own test seed
+# Amplitude nMSE and field NMSE after the span at 15 dBm with 4 and with 8 samples per symbol,
+# against 32. The table of docs/forward/paper.md (F25). One frame of SAMPLING_SYMBOLS.
+SAMPLING_SYMBOLS, SAMPLING_ROOT_SEED = 512, 125001
+SAMPLING = {
+    "direct_bilstm": ((3.79e-3, 7.66e-3), (3.60e-6, 7.07e-6)),
+    "direct_bilstm_ook_20km": ((1.43e-3, 1.99e-3), (1.62e-6, 3.41e-6)),
+    "direct_bilstm_ook_d32": ((1.84e-3, 5.01e-3), (2.90e-7, 5.94e-7)),
+    "direct_bilstm_pam4": ((9.46e-4, 2.04e-3), (6.56e-7, 1.30e-6)),
+    "direct_bilstm_pam4_20km": ((3.55e-4, 5.35e-4), (3.51e-7, 6.89e-7)),
+    "direct_bilstm_pam4_d32": ((4.95e-4, 1.11e-3), (4.81e-8, 1.01e-7)),
+}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -110,7 +122,8 @@ WRONG = [
 @pytest.mark.parametrize(("section", "change"), WRONG)
 def test_wrong_plan_before_test(section, change, tmp_path, monkeypatch):
     """Both the direct evaluation and the command line stop before any test access."""
-    monkeypatch.setattr(runner, "load_span_split", lambda *a, **k: pytest.fail("test access"))
+    for module in (runner, train.data):  # the evaluation and the training read by either
+        monkeypatch.setattr(module, "load_span_split", lambda *a, **k: pytest.fail("data access"))
     plan = paper.load_plan("direct_bilstm")
     values = plan.source
     if section in ("config", "model"):
@@ -139,6 +152,39 @@ def test_wrong_plan_before_test(section, change, tmp_path, monkeypatch):
         paper.main(["--plan", str(path), "train", "--device", "cpu"])
 
 
+@pytest.mark.parametrize("levels", [2, 4])
+@pytest.mark.parametrize(("name", "study"), [("cgan", 2), ("pino", 4), ("fno", 6)])
+def test_coherent_studies_refuse_intensity_modulation(name, study, levels, tmp_path, monkeypatch):
+    """Their evaluation applies coherent receivers and QAM decisions."""
+    monkeypatch.setattr(runner, "load_span_split", lambda *a, **k: pytest.fail("test access"))
+    plan = paper.load_plan(name)
+    values = plan.source
+    section = values["channel"]["single_polarization"]
+    section.update(intensity_levels=levels)
+    section.pop("launch_osnr_db", None)  # refused by the channel itself
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump(values))
+    wanted = f"study {study} requires no intensity_levels"
+    with pytest.raises(ValueError, match=wanted):
+        paper.load_plan(path)
+    channel = SinglePolarizationChannel.wrap(plan.channel, section)
+    power = plan.dataset.splits["test"].powers_dbm[0]
+    with pytest.raises(ValueError, match=wanted):
+        paper.STUDIES[study].evaluate(
+            replace(plan, channel=channel), "wrong", physics.precise, power, device="cpu"
+        )
+
+
+def test_intensity_modulation_belongs_to_study_1_alone(tmp_path):
+    assert [n for n, study in paper.STUDIES.items() if study.intensity] == [1]
+    values = paper.load_plan("direct_bilstm").source
+    del values["channel"]["single_polarization"]["intensity_levels"]
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump(values))
+    with pytest.raises(ValueError, match="study 1 requires 2 or 4 intensity_levels"):
+        paper.load_plan(path)
+
+
 def test_other_powers_and_stored_spans_are_rejected(tmp_path):
     path = tmp_path / "plan.yaml"
     for split, change in (("test", {"powers_dbm": [0.0]}), ("train", {"store_spans": True})):
@@ -159,6 +205,30 @@ def test_step_check_at_both_end_powers():
     steps = [(p["teacher_steps_per_span"], p["fine_steps_per_span"]) for p in record["points"]]
     assert record["powers_dbm"] == [0, 15] and steps == [(22, 2000), (616, 2000)]
     assert max(p["nmse_link"] for p in record["points"]) < rule.max_nmse / 1000
+
+
+@pytest.mark.parametrize("name", IMDD_PLANS)
+def test_eight_samples_per_symbol_are_enough_and_four_are_not(name):
+    """The same bits through the plan's own fibre and step rule, at the highest power."""
+    plan = paper.load_plan(name)
+    limit = paper.STUDIES[1].step_rule.max_nmse  # 5e-5, 1/100 of the smallest reported nMSE
+    seed = frame_seed(SAMPLING_ROOT_SEED, "train", 15.0, 0)
+    bits, steps, fields = {}, {}, {}
+    for sps in (4, 8, 32):
+        channel = plan.channel.with_overrides({"signal": {"sps_sim": sps}})
+        test = link.ForwardLink.build(channel, 15.0, SAMPLING_SYMBOLS, "cpu")
+        bits[sps], _, x = test.launch(seed)
+        steps[sps] = test.steps
+        fields[sps] = test.propagate(x, seed)[0].numpy()
+    assert plan.channel.signal.sps_sim == 8
+    for sps, expected in zip((4, 8), SAMPLING[name], strict=True):
+        # The step rule sees the mean power and the fibre only, so the steps are the same.
+        assert np.array_equal(bits[sps], bits[32]) and np.array_equal(steps[sps], steps[32])
+        reference = fields[32][:: 32 // sps]  # the common sample instants
+        errors = (np.abs(fields[sps]) - np.abs(reference), np.abs(fields[sps] - reference))
+        found = [np.sum(e**2) / np.sum(np.abs(reference) ** 2) for e in errors]
+        assert found == pytest.approx(expected, rel=0.01)
+        assert max(found) < limit / 5 if sps == 8 else min(found) > 5 * limit
 
 
 # ------------------------------------------------------------------ tiny runs
@@ -215,7 +285,16 @@ def test_run_reload_and_evaluate_once(name, tiny, teachers, monkeypatch):
         opened.append((split, power))
         return read(dataset, power, split, **kwargs)
 
+    # The training reads through another name, and must never read the test split.
+    trained = set()
+
+    def training_only(dataset, power, split, **kwargs):
+        trained.add(split)
+        assert split in ("train", "val"), "the training opened the test split"
+        return read(dataset, power, split, **kwargs)
+
     monkeypatch.setattr(runner, "load_span_split", after_reload)
+    monkeypatch.setattr(train.data, "load_span_split", training_only)
     summary = train.run_training(
         plan.model,
         plan.training,
@@ -225,6 +304,7 @@ def test_run_reload_and_evaluate_once(name, tiny, teachers, monkeypatch):
         paper=plan,
         evaluate=True,
     )
+    assert trained == {"train", "val"}
     # The training frames give the thresholds of the detector.
     assert opened == [(split, power) for power in POWERS for split in ("train", "test")]
     assert summary["evaluation_status"] == "amplitude_and_direct_detection"
@@ -318,6 +398,12 @@ def test_errors_from_known_changes(name, tiny):
     ]
     middle = [(a + b) / 2 for a, b in zip(means, means[1:], strict=False)]
     assert detection["thresholds_w"] == pytest.approx(middle)
+    # The openings, over the nominal spacing of equal levels with a mean of 1 mW.
+    current = intensity.detect(split.x_rx[0, 0], 8)
+    sent = np.rint(split.tx_symbols[0, 0].real * (levels - 1))
+    gaps = [current[sent == k + 1].min() - current[sent == k].max() for k in range(levels - 1)]
+    assert ref["eye_opening"] == pytest.approx(np.array(gaps) * (levels - 1) / 2e-3)
+    assert "nominal level spacing 2 P / (M - 1)" in detection["definition"]
 
     # 1 % more amplitude: 1e-4 for field and amplitude, (1.01² - 1)² for power and spectrum.
     r = measure(plan, "gain", lambda y: 1.01 * y)
