@@ -18,7 +18,8 @@ dataset:
   test_root_seed: 780304
   splits:
     val:  {frames: 1, symbols: 8192, powers_dbm: &powers [-3.0, 0.0, 3.0]}
-    # Seeds and symbols only. The evaluation launches these frames at the three powers.
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 0 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at the three powers.
     test: {frames: 4, symbols: 8192, powers_dbm: [0.0], store_spans: false}
 model:
   name: pino

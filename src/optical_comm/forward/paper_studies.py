@@ -99,7 +99,7 @@ def _single(
         raise ValueError("no CDC symbols remain after guard removal")
 
 
-def _seed_only_test(plan: PaperPlan, power: float, root_seed: int) -> None:
+def _relaunched_test(plan: PaperPlan, power: float, root_seed: int) -> None:
     test = plan.dataset.splits["test"]
     if (
         test.powers_dbm != (power,)
@@ -108,8 +108,8 @@ def _seed_only_test(plan: PaperPlan, power: float, root_seed: int) -> None:
         or plan.dataset.root_seed == plan.dataset.test_root_seed
     ):
         raise ValueError(
-            f"study {plan.study} requires a test split of seeds and symbols only, stored at "
-            f"{power} dBm with its own root seed. The evaluation launches it at every test power"
+            f"study {plan.study} requires a test split without span fields, stored at {power} dBm "
+            "with its own root seed. The evaluation launches it at every test power"
         )
 
 
@@ -124,7 +124,7 @@ def _scalar(plan: PaperPlan, **conditions: Any) -> None:
 
 def _fno(plan: PaperPlan) -> None:
     _scalar(plan, rate=28, spans=15, powers=paper_metrics.FNO_TRAINING_DBM, gamma_sp=1.3)
-    _seed_only_test(plan, 0, 780306)
+    _relaunched_test(plan, 0, 780306)
 
 
 def _cgan(plan: PaperPlan) -> None:
@@ -151,7 +151,7 @@ def _cgan(plan: PaperPlan) -> None:
             "study 2 requires D 16.75 with slope 0.075, five symbols per span on each side, "
             "latent 10 and the layer widths of Fig. 6"
         )
-    _seed_only_test(plan, 0, 780302)
+    _relaunched_test(plan, 0, 780302)
 
 
 def _pino(plan: PaperPlan) -> None:
@@ -168,7 +168,7 @@ def _pino(plan: PaperPlan) -> None:
             "study 4 requires a launch OSNR of 30 dB, NF 5 dB, no beta3, 4 overlapping symbols on "
             "each side, 808 launch symbols per power and one network for each of the 4 spans"
         )
-    _seed_only_test(plan, 0, 780304)
+    _relaunched_test(plan, 0, 780304)
 
 
 # Each name identifies the training power and length of one teacher fibre.
@@ -301,7 +301,7 @@ def _coded(plan: PaperPlan) -> None:
     expected = paper_metrics.fixed_link_codes(plan.channel)
     if len(codes) != 3 or not all(map(math.isclose, codes, expected)):
         raise ValueError(f"study 14 requires the fixed codes {expected} of its channel")
-    _seed_only_test(plan, 3.5, 780314)
+    _relaunched_test(plan, 3.5, 780314)
 
 
 STUDIES = {

@@ -325,6 +325,7 @@ def test_fno_run_reload_and_evaluate_once(tiny, monkeypatch):
     assert summary["evaluation_status"] == "power_sweep_nmse_and_snr"
     assert summary["scale"] == p.training.scale and summary["best"]["model"] == "fno_sp"
     assert r["study_id"] == 6 and r["ase"] and "status" not in r
+    assert r["reference"].endswith("at each power, same ASE.")
     assert r["reported_values"]["MSE"]["value"] == 0.002
     assert r["reported_values"]["実効SNR差"]["value"] == 1
     assert r["complexity"]["n_spans"] == 15 and r["complexity"]["total"] > 0
@@ -498,7 +499,19 @@ def tiny_cgan(tiny, monkeypatch, powers=(-1.0, 0.0, 4.5)):
     return tiny("cgan")
 
 
-def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
+# Test power, role and reported value of each point.
+CGAN_POINTS = {
+    "cgan": [
+        (-1.0, "interpolation", 0.00091),
+        (0.0, "trained", 0.000925),
+        (4.5, "extrapolation", 0.0021),
+    ],
+    "cgan_1000km": [(0.0, "trained", 0.00925)],
+}
+
+
+@pytest.mark.parametrize("name", CGAN)
+def test_cgan_run_reload_and_evaluate_once(name, tiny, monkeypatch):
     rates = []
     step = torch.optim.Adam.step
 
@@ -507,8 +520,8 @@ def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
         return step(self, *args, **kwargs)
 
     monkeypatch.setattr(torch.optim.Adam, "step", watch)
-    p = tiny_cgan(tiny, monkeypatch)
-    summary, r = run_once(p, "cgan", monkeypatch)
+    p = tiny_cgan(tiny, monkeypatch) if name == "cgan" else tiny(name)
+    summary, r = run_once(p, name, monkeypatch)
     # Both networks keep their own constant rate. tiny() trains the generator at 0.001.
     assert rates == [0.0005, 0.001] * 3
     assert summary["evaluation_status"] == "power_nmse_and_snr"
@@ -516,16 +529,21 @@ def test_cgan_run_reload_and_evaluate_once(tiny, monkeypatch):
     assert best["model"] == "cgan_sp" and best["config"]["widths"] == [288, 256, 64]
     assert set(best["validation"]) == {"score", "received_power_nmse"}
     values = best["validation"]["received_power_nmse"]
-    assert set(values) == {"-2.0", "0.0", "2.0", "4.0"}
+    assert set(values) == set(map(str, p.training.powers_dbm))
+    # Five symbols per span on each side: windows of 41 and 201 symbols.
+    side = 5 * CGAN[name]
+    assert best["context"] == dict(left=side, out=1, right=side)
     assert best["validation"]["score"] == pytest.approx(np.mean(np.log10(list(values.values()))))
     assert r["study_id"] == 2 and r["ase"] and "after the last EDFA" in r["nmse_definition"]
-    assert [q["role"] for q in r["points"]] == ["interpolation", "trained", "extrapolation"]
-    assert [q["reported_nmse"] for q in r["points"]] == [0.00091, 0.000925, 0.0021]
+    assert r["plan"] == name and "not paired in their noise" in r["reference"]
+    keys = ("power_dbm", "role", "reported_nmse")
+    assert [tuple(q[k] for k in keys) for q in r["points"]] == CGAN_POINTS[name]
     for point in r["points"]:
-        assert point["distance_km"] == 200 and "chained" not in point
+        assert point["distance_km"] == 50 * CGAN[name] and "chained" not in point
         assert min(point[k] for k in ("nmse", "amplitude_nmse", "power_nmse")) > 0
         assert set(point["receivers"]) == {"cdc", "dbp"}
-    assert r["complexity"]["windows_per_link"] == 4096 and r["timing"]["n_spans"] == 4
+    assert r["complexity"]["windows_per_link"] == 4096
+    assert r["timing"]["n_spans"] == CGAN[name]
     assert r["reference_complexity"]["total"] > 0
 
 
@@ -555,9 +573,9 @@ def test_cgan_errors_from_known_changes(tiny, monkeypatch):
         assert [point[k] for k in errors] == [0, 0, 0]
         assert [q["error_db"]["snr"] for q in point["receivers"].values()] == [0, 0]
         # Two independent ASE draws differ by twice the energy that one draw adds.
-        floor = point["ase_only"]
-        assert floor["another_draw"]["nmse"] == pytest.approx(2 * floor["no_ase"]["nmse"], rel=0.05)
-        assert floor["no_ase"]["power_nmse"] > 0
+        noise = point["ase_only"]
+        assert noise["another_draw"]["nmse"] == pytest.approx(2 * noise["no_ase"]["nmse"], rel=0.05)
+        assert noise["no_ase"]["power_nmse"] > 0
     # The transmitted power grows, the ASE does not.
     quiet = [point["ase_only"]["no_ase"]["nmse"] for point in ref["points"]]
     assert quiet[0] / quiet[1] == pytest.approx(10**0.45, rel=0.05)
@@ -572,7 +590,7 @@ def test_cgan_errors_from_known_changes(tiny, monkeypatch):
     for point in r["points"]:
         assert point["nmse"] == pytest.approx(2 - 2 * math.cos(0.1))
         assert max(point["amplitude_nmse"], point["power_nmse"]) < 1e-20
-    # A model without any ASE reaches the recorded limit.
+    # A model without any ASE has the recorded errors.
     r = measure(p, "silent", Physics(own_ase=False))
     for point in r["points"]:
         assert {k: point[k] for k in errors} == pytest.approx(point["ase_only"]["no_ase"])

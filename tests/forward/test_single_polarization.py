@@ -250,6 +250,10 @@ def test_teacher_files_and_unit_power_examples(tmp_path):
     dataset_id = data.generate(cfg, root=tmp_path, device="cpu", channel=channel, log=lambda _: 0)
     manifest = read_manifest(tmp_path / dataset_id)
     assert manifest["channel"]["single_polarization"]["gamma_sp_per_w_km"] == 1.3
+    # This teacher is not compared with simulate_frame, and its description says what is.
+    assert "bit-identical" not in manifest["teacher"]
+    assert "not compared with simulate_frame" in manifest["teacher"]
+    assert "independent scalar split step" in manifest["teacher"]
     for record in manifest["files"].values():
         assert record["simulate_frame_check"]["y_is_zero"]
         assert "both polarizations" in record["simulate_frame_check"]["skipped"]

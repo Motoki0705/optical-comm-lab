@@ -653,7 +653,7 @@ STREAM_OTHER_ASE = 5  # 0 to 2 belong to the simulator, 3 and 4 to CGAN and the 
 def _map_fields(
     factory: LinkMap, split: SpanSplit, test: ForwardLink, launches: np.ndarray
 ) -> Received:
-    """Received fields of one whole-link map, with the error that ASE alone causes."""
+    """Received fields of one whole-link map, and how much ASE alone changes the reference."""
     quiet = replace(test, channel=test.channel.with_overrides({"amplifier": {"ase": False}}))
     reference, model, redrawn, silent = [], [], [], []
     with torch.no_grad():
@@ -669,7 +669,7 @@ def _map_fields(
     )
     if not all(np.isfinite(y).all() for y in ref):
         raise ValueError("non-finite received reference")
-    floors = [evaluate.waveform_errors(fields, ref) for fields in others]
+    noise = [evaluate.waveform_errors(fields, ref) for fields in others]
     errors: Record = {**evaluate.waveform_errors(mine, ref)}
     failed = not all(map(math.isfinite, errors.values()))
     if failed:
@@ -679,7 +679,7 @@ def _map_fields(
             first_diverged_span=test.n_spans,  # the map has no output before the last one
             reason="non-finite received field of the whole-link map",
         )
-    errors["ase_only"] = dict(zip(("another_draw", "no_ase"), floors, strict=True))
+    errors["ase_only"] = dict(zip(("another_draw", "no_ase"), noise, strict=True))
     return errors, reference, None if failed else model
 
 
@@ -728,6 +728,11 @@ def _cgan(
     )
     for point in sweep["points"]:
         point["reported_nmse"] = conditions.reported_error(point["power_dbm"])
+    sweep["reference"] = (
+        "Precise SSFM repropagated from the same test seeds at each power. Its ASE is shared "
+        "between the powers, not with the model: the generator draws its own latent, so model and "
+        "reference are not paired in their noise."
+    )
     return dict(
         study_id=2,
         plan=plan,
@@ -736,12 +741,14 @@ def _cgan(
         "frames pooled before division. nmse: complex field, amplitude_nmse: |E|, power_nmse: |E|²",
         comparison="Reported values follow Eq. (7), the normalized MSE of power in the text and on "
         "the axis of Fig. 11, whose caption says amplitudes. power_nmse and amplitude_nmse are the "
-        "two readings. A model cannot know the ASE of the reference: ase_only gives the same "
-        "errors for the precise SSFM with another draw and without any ASE.",
+        "two readings. The model does not know the ASE of the reference. ase_only holds the same "
+        "errors of the precise SSFM with another draw and without any ASE, on these test frames. "
+        "They are reference values for the contribution of the noise, not a lower limit: the "
+        "conditional mean of |E| or |E|² has the smallest squared error, not the noiseless field.",
         dbp_definition="As many equal-phase steps per span as the teacher at 4 sps, xi = 1. The "
         "paper gives no DBP step",
         y_skipped=Y_SKIPPED,
-        latent="Seed stream 3 of each test frame, one draw per symbol",
+        latent="Seed stream 3 of each test frame, one draw per symbol, independent of the ASE",
         complexity=count,
         reference_complexity=runner.physics_count("precise", link),
         published_count=_published_count(conditions.count_samples, factory, link),
@@ -1024,7 +1031,8 @@ def evaluate_seq2seq(*args: Any, **kwargs: Any) -> Record:
     return _evaluate(_seq2seq, *args, **kwargs)
 
 
-LABELS = ("tx_symbols", "tx_bits")  # all that a sweep reads. Its fields come from the seeds
+# All that a sweep reads. The file also holds x_rx. The fields of a sweep come from the seeds.
+LABELS = ("tx_symbols", "tx_bits")
 
 
 def evaluate_coded(

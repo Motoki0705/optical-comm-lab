@@ -21,7 +21,8 @@ dataset:
     # The map covers the whole link, so no span fields are kept.
     train: {frames: 64, symbols: 65536, powers_dbm: &powers [0.0], store_spans: false}
     val:   {frames: 1, symbols: 65536, powers_dbm: *powers, store_spans: false}
-    # Seeds and symbols only. The evaluation launches these frames at 0 dBm.
+    # No span fields. The file holds the symbols, the bits and the field x_rx received at 0 dBm.
+    # The evaluation reads symbols and bits only, and launches the seeds at 0 dBm.
     test:  {frames: 2, symbols: 65536, powers_dbm: [0.0], store_spans: false}
 model:
   name: cgan_1000km
