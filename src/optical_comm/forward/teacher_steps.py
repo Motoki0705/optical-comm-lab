@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -53,10 +53,14 @@ class StepRule:
     basis: str
     max_snr_db: float | None = None  # centre-channel SNR difference after each receiver
     receivers: Sequence[str] = ()
+    n_symbols: int | None = None  # a shorter frame than the teachers', stored as ``n_symbols``
 
 
-def _symbols(plan: PaperPlan) -> int:
-    """Frame length of the teachers. Unpaired studies have no training teacher."""
+def _symbols(plan: PaperPlan, rule: StepRule) -> int:
+    """Frame length of the teachers unless the rule names its own. Unpaired studies have no
+    training teacher."""
+    if rule.n_symbols is not None:
+        return rule.n_symbols
     splits = plan.dataset.splits
     return splits["train" if "train" in splits else "val"].symbols
 
@@ -69,10 +73,11 @@ def _launch_seed(plan: PaperPlan) -> np.random.SeedSequence:
 def _conditions(plan: PaperPlan, rule: StepRule) -> dict[str, Any]:
     """What a record must share with a plan, in the form that JSON returns."""
     seed = _launch_seed(plan)
+    rule = replace(rule, n_symbols=_symbols(plan, rule))
     return {
         "study_id": plan.study,
         "channel_hash": plan.channel.config_hash(),
-        "n_symbols": _symbols(plan),
+        "n_symbols": rule.n_symbols,
         "launch_seed": {"entropy": str(seed.entropy), "spawn_key": list(seed.spawn_key)},
         **asdict(rule),
         "receivers": list(rule.receivers),
@@ -107,7 +112,7 @@ def record_holds(plan: PaperPlan, rule: StepRule, record: Mapping[str, Any] | No
 def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any]:
     """Full-band NMSE after every span, both fields starting from the same launch."""
     started = time.perf_counter()
-    symbols = _symbols(plan)
+    symbols = _symbols(plan, rule)
     fine_channel = plan.channel.with_overrides({"ssfm": {"max_step_km": rule.fine_step_km}})
     teacher = ForwardLink.build(plan.channel, rule.power_dbm, symbols, device)
     fine = ForwardLink.build(fine_channel, rule.power_dbm, symbols, device)

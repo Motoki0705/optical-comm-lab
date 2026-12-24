@@ -20,7 +20,12 @@ from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import build_model
 from optical_comm.forward.models.base import SpanContext
 from optical_comm.forward.surrogate import launch_powers_mw, predict_steps
-from optical_comm.forward.teacher_steps import StepRule, compare_steps, longest_step_km
+from optical_comm.forward.teacher_steps import (
+    StepRule,
+    compare_steps,
+    longest_step_km,
+    record_holds,
+)
 from optical_comm.simulation import pipeline
 from optical_comm.simulation.transmitter.modulation import bits_to_symbols, symbols_to_bits
 
@@ -338,6 +343,14 @@ def test_step_check_compares_the_same_launch_and_ase():
     ]
     assert record["nmse_by_span"] == pytest.approx(expected, rel=1e-9)
     assert 0 < record["nmse_one_span"] < record["nmse_link"] and record["passed"]
+    # A rule may name a shorter frame than the teachers'. The record says so.
+    longer = replace(plan.dataset.splits["train"], symbols=16800)
+    teachers = replace(plan, dataset=replace(plan.dataset, splits={"train": longer}))
+    short = replace(rule, n_symbols=1344)
+    assert not record_holds(teachers, rule, record)
+    assert record_holds(teachers, short, record) and record["n_symbols"] == 1344
+    again = compare_steps(teachers, short, "cpu")
+    assert again | {"runtime_s": 0} == record | {"runtime_s": 0}
     with pytest.raises(ValueError, match="twice the teacher.*Lower fine_step_km .*distance cap"):
         compare_steps(plan, replace(rule, fine_step_km=7.0), "cpu")
 
