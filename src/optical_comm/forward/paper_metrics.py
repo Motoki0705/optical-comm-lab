@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from optical_comm.data.storage import repo_root
+from optical_comm.data.storage import array_sha256, repo_root
 from optical_comm.forward import evaluate, physics, runner, timing
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink
@@ -170,15 +170,14 @@ def _deeponet(
     )
 
 
-def _degradation(rows: list[Record], base: Record) -> None:
+def _training_condition_change(rows: list[Record], anchor: Record) -> None:
+    """Within one frozen model only. Eq. (S1) requires a different trained model."""
     for row in rows:
-        row.update(nmse_db=None, relative_degradation_db=None)
-        if row["nmse"] > 0:
-            row["nmse_db"] = 10 * math.log10(row["nmse"])
-            if base["nmse"] > 0:
-                row["relative_degradation_db"] = 10 * math.log10(row["nmse"] / base["nmse"])
-                continue
-        row["degradation_skipped"] = "zero NMSE at test point or base, logarithm undefined"
+        row["change_from_training_condition_db"] = None
+        if row["nmse"] > 0 and anchor["nmse"] > 0:
+            row["change_from_training_condition_db"] = 10 * math.log10(row["nmse"] / anchor["nmse"])
+        else:
+            row["change_skipped"] = "zero NMSE at this point or the training condition"
 
 
 def _repeat(factory: SpanFnFactory, steps: int) -> SpanFnFactory:
@@ -191,76 +190,113 @@ def _repeat(factory: SpanFnFactory, steps: int) -> SpanFnFactory:
     return replace(factory, model=model)
 
 
+def _seno_point(
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    power: int,
+    km: int,
+    spans: int,
+) -> tuple[Record, ForwardLink]:
+    channel = link.channel.with_overrides({"fiber": {"n_spans": spans, "span_length_km": km}})
+    test = ForwardLink.build(channel, power, split.n_symbols, link.device)
+    # Launch at the actual power from the shared test seeds. Rescaling stored
+    # complex64 fields would introduce different rounding in the 10 dBm pair.
+    launches = []
+    for frame, seed in enumerate(split.frame_seeds()):
+        _, symbols, x = test.launch(seed)
+        if not np.array_equal(symbols, split.tx_symbols[frame]):
+            raise ValueError("study 15 test seed does not reproduce launch symbols")
+        launches.append(x.cpu().numpy())
+    x = np.stack(launches)[:, None]
+    (row,) = evaluate.chain_without_ase(factory, replace(split, x=x), test, (spans,))
+    row.update(
+        power_dbm=power,
+        distance_km=km * spans,
+        span_length_km=km,
+        local_steps=spans * (km // 20),
+        reference_steps_per_span=len(test.steps),
+        launch_sha256=array_sha256(x),
+        nmse_db=10 * math.log10(row["nmse"]) if row["nmse"] > 0 else None,
+    )
+    if row["nmse_db"] is None:
+        row["nmse_db_skipped"] = "zero NMSE, logarithm undefined"
+    return row, test
+
+
 def _seno(
     factory: SpanFnFactory,
     split: SpanSplit,
     link: ForwardLink,
     measure_time: bool,
-    steps_per_span: int,
 ) -> Record:
-    step_km = 80 // steps_per_span
-    power_rows, distance_rows = [], []
-    channel = link.channel.with_overrides({"fiber": {"n_spans": 5}})
-    for power in range(11):
-        test = ForwardLink.build(channel, power, split.n_symbols, link.device)
-        # Only the launch amplitude changes. Never substitute an 80 km teacher for a sweep target.
-        x = split.x.astype(np.complex128) * 10 ** ((power - link.launch_power_dbm) / 20)
-        (row,) = evaluate.chain_without_ase(factory, replace(split, x=x), test, (5,))
-        row.update(
-            power_dbm=power,
-            distance_km=400,
-            local_steps=5 * steps_per_span,
-            reference_steps_per_span=len(test.steps),
+    plan = link.channel.name.removeprefix("paper_")
+    record = dict(
+        study_id=15,
+        plan=plan,
+        local_step_km=20,
+        training_power_dbm=link.launch_power_dbm,
+        training_fibre_km=link.channel.fiber.span_length_km,
+        test_symbols_sha256=array_sha256(split.tx_symbols),
+        test_frames=split.meta["frames"],
+        reference="Precise SSFM repropagated from paired test seeds at each condition, no ASE.",
+        delta_gen_skipped="Supplement Eq. (S1) requires two completed runs at the same test point.",
+        speed_ratio_skipped="Frame length differs from Supplement Table S2",
+        transmission_skipped="Pre-EDFA fields only, no receiver",
+    )
+    if plan != "seno":
+        power = int(link.launch_power_dbm)
+        km = int(link.channel.fiber.span_length_km)
+        spans = 5 if plan == "seno_p10" else 1
+        point, test = _seno_point(factory, split, link, power, km, spans)
+        return dict(
+            **record,
+            role="baseline",
+            paired_plan="seno",
+            sweep="power" if spans == 5 else "distance",
+            point=point,
+            **_seno_cost(factory, test, split, measure_time),
         )
+
+    power_rows, distance_rows = [], []
+    for power in range(11):
+        row, test = _seno_point(factory, split, link, power, 80, 5)
         if power == 5:
             power_cost = _seno_cost(factory, test, split, measure_time)
         power_rows.append(row)
-
     for km in range(20, 121, 20):
-        steps = km // step_km
-        channel = link.channel.with_overrides({"fiber": {"span_length_km": km}})
-        test = ForwardLink.build(channel, 5, split.n_symbols, link.device)
-        rule = _repeat(factory, steps)
-        (row,) = evaluate.chain_without_ase(rule, split, test, (1,))
-        row.update(
-            power_dbm=5,
-            distance_km=km,
-            local_steps=steps,
-            reference_steps_per_span=len(test.steps),
-            **_seno_cost(rule, test, split, measure_time),
-        )
+        rule = _repeat(factory, km // 20)
+        row, test = _seno_point(rule, split, link, 5, km, 1)
+        row.update(**_seno_cost(rule, test, split, measure_time))
         distance_rows.append(row)
 
-    power_base = next(r for r in power_rows if r["power_dbm"] == 5)
-    distance_base = next(r for r in distance_rows if r["distance_km"] == 80)
-    _degradation(power_rows, power_base)
-    _degradation(distance_rows, distance_base)
-    unseen = [r for r in distance_rows if r["distance_km"] != 80]
-    extrapolation = [r["relative_degradation_db"] for r in unseen if r["distance_km"] > 80]
-    worst = max(unseen, key=lambda r: r["nmse"])
+    power_anchor = next(r for r in power_rows if r["power_dbm"] == 5)
+    distance_anchor = next(r for r in distance_rows if r["distance_km"] == 80)
+    _training_condition_change(power_rows, power_anchor)
+    _training_condition_change(distance_rows, distance_anchor)
+    worst = max((r for r in distance_rows if r["distance_km"] > 80), key=lambda r: r["nmse"])
     return dict(
-        study_id=15,
-        reported_values=_reported(15, "最悪NMSE", "最大相対劣化", "相対劣化"),
-        comparison="Reference only. Paper ASE treatment and local step length unknown.",
-        local_step_km=step_km,
-        reference="Precise SSFM at each point from the same held-out launch frames, "
-        "scaling field amplitude by 10^((power_dbm - 5)/20). Same frozen weights throughout.",
-        relative_degradation_definition="10 log10(NMSE / base NMSE) within each sweep",
+        **record,
+        role="generalization",
+        reported_values=_reported(15, "最悪NMSE"),
+        comparison="Absolute NMSE is reference only. Paper ASE treatment unconfirmed.",
+        change_from_training_condition_definition=(
+            "10 log10(NMSE / anchor NMSE) within one frozen model and sweep"
+        ),
         power=dict(
-            base={"power_dbm": 5, "distance_km": 400, "nmse": power_base["nmse"]},
+            anchor={"power_dbm": 5, "distance_km": 400, "nmse": power_anchor["nmse"]},
             points=power_rows,
+            paired_plan_at_10_dbm="seno_p10",
             cost_scope="5 x 80 km, timed at 5 dBm only",
             **power_cost,
         ),
         distance=dict(
-            base={"power_dbm": 5, "distance_km": 80, "nmse": distance_base["nmse"]},
+            anchor={"power_dbm": 5, "distance_km": 80, "nmse": distance_anchor["nmse"]},
             points=distance_rows,
-            worst_unseen_nmse_db=worst["nmse_db"],
-            max_degradation_100_120_db=None if None in extrapolation else max(extrapolation),
+            paired_plan_at_120_km="seno_d120",
+            worst_beyond_80_km_nmse_db=worst["nmse_db"],
             geometry="single fibre, no intermediate gain",
         ),
-        speed_ratio_skipped="Different frame length and hardware from Supplement Table S2",
-        transmission_skipped="SENO compares fields before the final EDFA, no receiver",
     )
 
 
@@ -280,10 +316,13 @@ def _seno_cost(
 def evaluate_seno(
     name: str, factory: SpanFnFactory, dataset_id: str, power_dbm: float, **kwargs: Any
 ) -> Record:
-    steps = factory.model.config.steps if isinstance(factory, SpanMap) else 4
-    if steps not in (4, 8):
-        raise ValueError("study 15 requires 4 or 8 local steps per 80 km")
-    return _evaluate(_seno, name, factory, dataset_id, power_dbm, steps_per_span=steps, **kwargs)
+    channel = kwargs["channel"]
+    if (
+        isinstance(factory, SpanMap)
+        and factory.model.config.steps * 20 != channel.fiber.span_length_km
+    ):
+        raise ValueError("study 15 model and teacher disagree on the 20 km step count")
+    return _evaluate(_seno, name, factory, dataset_id, power_dbm, **kwargs)
 
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:

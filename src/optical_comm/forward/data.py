@@ -11,6 +11,8 @@ Seeds follow :func:`optical_comm.data.generation.frame_seed` (value-keyed
 ``SeedSequence(root_seed, spawn_key=(split, power, frame))``) with a root seed of
 its own, so the frames are independent of the compensation datasets. For
 test-only power sweeps, shared_test_frames fixes the power key to zero.
+For paired paper runs, test_root_seed overrides only the test stream,
+with power key zero. Training and validation keep their own root and power.
 Storage, hashing and locking reuse :mod:`optical_comm.data.storage`: payloads are
 ignored HDF5 files, the manifest (seeds, SHA-256 of every array, git state and
 the regeneration command) is tracked. Re-running verifies and reuses files; a
@@ -99,6 +101,8 @@ class ForwardDatasetConfig:
     source: str | None = field(default=None, compare=False)
     shared_test_frames: bool = False  # identical bits and ASE across powers for generalization
 
+    test_root_seed: int | None = None
+
     def __post_init__(self) -> None:
         if not self.splits or set(self.splits) - set(SPLITS):
             raise ValueError(f"splits must be a non-empty subset of {SPLITS}")
@@ -107,9 +111,23 @@ class ForwardDatasetConfig:
         if self.shared_test_frames and set(self.splits) != {"test"}:
             raise ValueError("shared frames require a test-only dataset")
 
-    def seed_power(self, power: float) -> float:
+        if self.test_root_seed is not None and (
+            type(self.test_root_seed) is not int
+            or self.test_root_seed < 0
+            or self.shared_test_frames
+            or "test" not in self.splits
+        ):
+            raise ValueError("test_root_seed needs a nonnegative integer and a separate test split")
+
+    def seed_root(self, split: str) -> int:
+        if split == "test" and self.test_root_seed is not None:
+            return self.test_root_seed
+        return self.root_seed
+
+    def seed_power(self, power: float, split: str = "test") -> float:
         """Only the seed key is shared. The simulator always sees the actual power."""
-        return 0.0 if self.shared_test_frames else power
+        paired = split == "test" and self.test_root_seed is not None
+        return 0.0 if self.shared_test_frames or paired else power
 
     @classmethod
     def from_mapping(
@@ -135,6 +153,7 @@ class ForwardDatasetConfig:
             splits,
             source,
             shared_test_frames=values.get("shared_test_frames", False),
+            test_root_seed=values.get("test_root_seed"),
         )
 
     def content(self) -> dict[str, Any]:
@@ -142,6 +161,7 @@ class ForwardDatasetConfig:
             "name": self.name,
             "channel": self.channel,
             "root_seed": self.root_seed,
+            **({"test_root_seed": self.test_root_seed} if self.test_root_seed is not None else {}),
             # Preserve the content hash of all existing datasets.
             **({"shared_test_frames": True} if self.shared_test_frames else {}),
             "splits": {
@@ -265,7 +285,7 @@ def _simulate_file(
     frames: list[dict[str, Any]] = []
     started = time.perf_counter()
     for index in range(spec.frames):
-        seed = frame_seed(cfg.root_seed, split, cfg.seed_power(power), index)
+        seed = frame_seed(cfg.seed_root(split), split, cfg.seed_power(power, split), index)
         part = simulate_teacher_frame(
             channel, power, spec.symbols, seed, device, store_spans=spec.store_spans
         )
@@ -280,7 +300,7 @@ def _simulate_file(
         del part
         frames.append({"frame": index, "seed": _seed_record(seed)})
     # Cross-check frame 0 against the shared frame simulator (same seed, same device).
-    seed0 = frame_seed(cfg.root_seed, split, cfg.seed_power(power), 0)
+    seed0 = frame_seed(cfg.seed_root(split), split, cfg.seed_power(power, split), 0)
     reference = simulate_frame(channel, power, spec.symbols, seed0, device=device)
     link = ForwardLink.build(channel, power, spec.symbols, device)
     rx_predsp = link.receive(arrays["x_rx"][0].astype(np.complex128))
@@ -387,6 +407,8 @@ def generate(
             }
             if cfg.shared_test_frames:
                 manifest["seed_rule"] += "; P=0 for all test powers (shared bits and ASE)"
+            if cfg.test_root_seed is not None:
+                manifest["seed_rule"] += "; test only uses test_root_seed and P=0"
         for power, split in cfg.files():
             key = f"{power_dir(power)}/{split}.h5"
             path = dataset_dir / key
@@ -394,11 +416,11 @@ def generate(
             if key in manifest["files"]:
                 checked_frame_seeds(
                     recorded.get("frames"),
-                    cfg.root_seed,
+                    cfg.seed_root(split),
                     split,
                     power,
                     cfg.splits[split].frames,
-                    seed_power_dbm=cfg.seed_power(power),
+                    seed_power_dbm=cfg.seed_power(power, split),
                 )
             if path.is_file() and recorded:
                 arrays, _ = read_arrays(path)
@@ -475,11 +497,11 @@ def load_span_split(
     n_frames = cfg.splits[split].frames
     checked_frame_seeds(
         manifest["files"][key].get("frames"),
-        cfg.root_seed,
+        cfg.seed_root(split),
         split,
         power_dbm,
         n_frames,
-        seed_power_dbm=cfg.seed_power(power_dbm),
+        seed_power_dbm=cfg.seed_power(power_dbm, split),
     )
     data, attrs = read_arrays(dataset_dir / key, list(arrays))
     if attrs.get("dataset_id") != dataset_id or attrs.get("split") != split:
@@ -497,8 +519,9 @@ def load_span_split(
         "power_dbm": float(power_dbm),
         "channel": manifest["config"]["channel"],
         "channel_hash": manifest["channel_hash"],
-        "root_seed": cfg.root_seed,
-        "shared_test_frames": cfg.shared_test_frames,
+        "root_seed": cfg.seed_root(split),
+        "shared_test_frames": cfg.shared_test_frames
+        or (split == "test" and cfg.test_root_seed is not None),
         "n_frames": n_frames,
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],

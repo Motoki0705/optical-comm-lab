@@ -2,13 +2,14 @@
 
 import json
 import math
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
 import torch
 import yaml
 
+from optical_comm.data.storage import config_digest
 from optical_comm.forward import (
     evaluate,
     link,
@@ -21,8 +22,9 @@ from optical_comm.forward import (
 )
 from optical_comm.forward.data import power_dir
 from optical_comm.forward.models import build_model
+from optical_comm.forward.models.base import SpanContext
 from optical_comm.forward.models.operators import _modes
-from optical_comm.forward.surrogate import surrogate_factory
+from optical_comm.forward.surrogate import chain_count, predict_steps, surrogate_factory
 from optical_comm.simulation import pipeline
 
 
@@ -54,12 +56,15 @@ def test_published_plans(name, suffix, channel_hash):
     [
         ("ssfm_fno", 12, [0], 30, 64, 1),
         ("deeponet", 7, [-3, 0, 3], 10, 28, 2),
-        ("seno", 15, [5], 1, 32, 4),
+        ("seno", 15, [5], 1, 30, 1),
+        ("seno_p10", 15, [10], 1, 30, 1),
+        ("seno_d120", 15, [5], 1, 30, 1),
     ],
 )
 def test_single_plans(name, study, powers, spans, rate, candidates):
     p = paper.load_plan(name)
-    assert p.study == study and p.model.model == name and p.model.assumptions
+    assert p.study == study and p.model.assumptions
+    assert p.model.model == ("seno_samples" if study == 15 else name)
     assert p.channel.signal.symbol_rate_gbaud == rate
     assert p.channel.fiber.n_spans == spans and p.channel.amplifier.ase == (study != 15)
     assert p.training.powers_dbm == powers
@@ -67,12 +72,21 @@ def test_single_plans(name, study, powers, spans, rate, candidates):
         train.load_training_config(), powers_dbm=[0], scale_powers_mw=[1]
     )
     assert len(p.model.candidates()) == candidates
-    assert [p.dataset.splits[s].frames for s in ("train", "val", "test")] == [4, 1, 2]
+    assert [p.dataset.splits[s].frames for s in ("train", "val", "test")] == [
+        200 if study == 15 else 4,
+        1,
+        2,
+    ]
     assert all(s.symbols == 16384 for s in p.dataset.splits.values())
     assert evaluate.GUARD_SYMBOLS == 1024
     assert p.channel.cd_memory_symbols() + 2 * evaluate.GUARD_SYMBOLS < 16384
     if study == 15:
-        assert p.model.steps == [4, 8]
+        assert p.model.steps == ([6] if name == "seno_d120" else [4])
+        assert p.channel.fiber.span_length_km == 20 * p.model.steps[0]
+        assert p.channel.cd_memory_symbols() * 4 / p.model.steps[0] == pytest.approx(
+            10.79, abs=0.01
+        )
+        assert len(p.training.learning_rates) == 3
     if study == 12:
         assert p.channel.cd_memory_symbols() == pytest.approx(1473.18, abs=0.01)
         (candidate,) = p.resolved()["candidates"]
@@ -91,7 +105,9 @@ def test_single_plans(name, study, powers, spans, rate, candidates):
         ("deeponet", "amplifier", {"ase": False}),
         ("seno", "amplifier", {"ase": True}),
         ("seno", "fiber", {"span_length_km": 20}),
-        ("seno", "model", {"steps": [1, 4]}),
+        ("seno", "model", {"steps": [4, 8]}),
+        ("seno_d120", "model", {"steps": [4]}),
+        ("seno_p10", "signal", {"symbol_rate_gbaud": 32}),
     ],
 )
 def test_wrong_plan_before_test(name, section, change, tmp_path, monkeypatch):
@@ -129,7 +145,7 @@ def tiny(tmp_path, teachers, monkeypatch):
 
     def make(name):
         def grid(span, *args):
-            step = {"seno": 20000, "ssfm_fno": 40000, "deeponet": 80000}[name]
+            step = {"ssfm_fno": 40000, "deeponet": 80000}.get(name, 20000)
             return np.full(round(span.length / step), float(step))
 
         # Same coarse test grid in both independent propagation paths.
@@ -151,8 +167,7 @@ def tiny(tmp_path, teachers, monkeypatch):
         model = values["model"]
         if name == "ssfm_fno":
             model["config"].update(width=4, layers=1, block=64, pad=8)
-        elif name == "seno":
-            model.update(windows=[9], steps=[4])
+        elif name.startswith("seno"):
             model["config"].update(width=4, layers=1, heads=1, ffn=8, head_width=4)
         else:
             model.update(windows=[3])
@@ -172,7 +187,7 @@ def tiny(tmp_path, teachers, monkeypatch):
         torch.set_num_threads(previous)
 
 
-@pytest.mark.parametrize("name", ["ssfm_fno", "deeponet", "seno"])
+@pytest.mark.parametrize("name", ["ssfm_fno", "deeponet", "seno", "seno_p10", "seno_d120"])
 def test_single_reload_and_evaluate_once(tiny, name, monkeypatch):
     p = tiny(name)
     out = runner.outputs_root() / "paper" / name
@@ -204,6 +219,12 @@ def test_single_reload_and_evaluate_once(tiny, name, monkeypatch):
             r["study_id"] == p.study
             and r["provenance"]["validation"] == summary["reload_check"]["validation"]
         )
+        if name in ("seno_p10", "seno_d120"):
+            assert r["role"] == "baseline" and "power" not in r and "distance" not in r
+            assert r["point"]["power_dbm"] == power
+            assert r["point"]["distance_km"] == (400 if name == "seno_p10" else 120)
+            assert r["complexity"]["total"] > 0 and r["timing_skipped"]
+            continue
         for ref in r["reported_values"].values():
             assert {"source", "figure_table", "metric", "relation", "value", "unit"} <= ref.keys()
         cost = r["power"] if name == "seno" else r
@@ -212,9 +233,9 @@ def test_single_reload_and_evaluate_once(tiny, name, monkeypatch):
             assert [row["local_steps"] for row in r["distance"]["points"]] == list(range(1, 7))
             assert r["power"]["complexity"]["n_spans"] == 5
             for sweep in ("power", "distance"):
-                base = r[sweep]["base"]["nmse"]
+                base = r[sweep]["anchor"]["nmse"]
                 for row in r[sweep]["points"]:
-                    assert row["relative_degradation_db"] == pytest.approx(
+                    assert row["change_from_training_condition_db"] == pytest.approx(
                         10 * math.log10(row["nmse"] / base)
                     )
 
@@ -241,8 +262,8 @@ def test_reference_and_known_error(tiny, name):
         assert [r["power_dbm"] for r in ref["power"]["points"]] == list(range(11))
         for sweep in ("power", "distance"):
             for r in ref[sweep]["points"]:
-                assert r["nmse"] == 0 and r["relative_degradation_db"] is None
-                assert r["degradation_skipped"]
+                assert r["nmse"] == 0 and r["change_from_training_condition_db"] is None
+                assert r["change_skipped"]
         return
     for row in ref["chained"] + ref.get("one_step", []):
         assert row["nmse"] == 0
@@ -275,7 +296,7 @@ def test_reference_and_known_error(tiny, name):
         assert bad["one_step"][-1]["nmse"] == pytest.approx(0.25**2)
 
 
-def test_seno_direct_fibre_and_bases(tiny):
+def test_seno_direct_fibre_and_training_anchors(tiny):
     p = tiny("seno")
     seen = []
 
@@ -294,19 +315,99 @@ def test_seno_direct_fibre_and_bases(tiny):
     assert seen == list(range(20, 121, 20))
     for row in r["distance"]["points"]:
         assert row["nmse"] == pytest.approx((row["local_steps"] * 20 / 1000) ** 2)
-    assert r["distance"]["worst_unseen_nmse_db"] == pytest.approx(20 * math.log10(0.12))
-    assert r["distance"]["max_degradation_100_120_db"] == pytest.approx(20 * math.log10(120 / 80))
-    assert r["power"]["points"][-1]["relative_degradation_db"] == pytest.approx(
+    assert r["distance"]["worst_beyond_80_km_nmse_db"] == pytest.approx(20 * math.log10(0.12))
+    assert r["distance"]["points"][-1]["change_from_training_condition_db"] == pytest.approx(
+        20 * math.log10(120 / 80)
+    )
+    assert r["power"]["points"][-1]["change_from_training_condition_db"] == pytest.approx(
         20 * math.log10(10 / 5)
     )
 
 
-@pytest.mark.parametrize("steps", [4, 8])
-def test_seno_shares_weights_and_changes_context(steps):
-    model = build_model("seno", {"steps": steps}, 4)
+def test_seno_paired_baselines_and_split_isolation(tiny):
+    records = {}
+    training_and_val = set()
+    for name in ("seno", "seno_p10", "seno_d120"):
+        p = tiny(name)
+        (power,) = p.training.powers_dbm
+        for split in ("train", "val"):
+            frames = runner.load_span_split(p.dataset_id, power, split, arrays=("tx_symbols",))
+            training_and_val.add(frames.tx_symbols.tobytes())
+        test = runner.load_span_split(p.dataset_id, power, "test", arrays=("tx_symbols",))
+        records[name] = paper.STUDIES[15].evaluate(
+            p, name, physics.precise, power, device="cpu", measure_time=False
+        )
+        assert "relative_degradation_db" not in json.dumps(records[name])
+        assert "相対劣化" not in json.dumps(records[name], ensure_ascii=False)
+    assert len(training_and_val) == 6 and test.tx_symbols.tobytes() not in training_and_val
+    gen = records["seno"]
+    for name, sweep in (("seno_p10", "power"), ("seno_d120", "distance")):
+        base = records[name]
+        assert base["test_symbols_sha256"] == gen["test_symbols_sha256"]
+        assert base["test_frames"] == gen["test_frames"]
+        assert base["point"]["nmse"] == 0
+        assert "change_from_training_condition_db" not in base["point"]
+        for key in (
+            "launch_sha256",
+            "sum_sq_signal",
+            "span",
+            "distance_km",
+            "power_dbm",
+            "local_steps",
+        ):
+            assert base["point"][key] == gen[sweep]["points"][-1][key]
+
+
+def test_seno_sample_counts_and_legacy_config_hashes():
+    spec = train.load_model_spec("seno")
+    assert config_digest(asdict(spec)) == "15434984e404"
+    old = [build_model("seno", cfg, 4) for cfg in spec.candidates()]
+    assert [config_digest(asdict(m.config)) for m in old] == [
+        "1312e0b63ddb",
+        "dc260d6f9e63",
+        "bcb0b175ea21",
+        "1549f75b6921",
+    ]
+    assert [chain_count(m, 16384, 4, 20)["total"] for m in old] == [
+        20040400,
+        68808400,
+        82978138.75,
+        294583307.5,
+    ]
+    for m in old:
+        assert m.n_params() == 413616
+        clone = build_model("seno", asdict(m.config), 4)
+        clone.load_state_dict(m.state_dict(), strict=True)
+
+    cfg = paper.load_plan("seno").resolved()["candidates"][0]
+    model = build_model("seno_samples", cfg, 4)
+    assert model.n_params() == model.op_count().params == 404260
+    assert [
+        sum(p.numel() for p in group.parameters())
+        for group in (model.branches, *model.encoder, model.norm, model.head)
+    ] == [3200, 198272, 198272, 256, 4260]
+    per_layer = 40 * (4 * 128**2 + 2 * 40 * 128 + 2 * 128 * 512 + 2 * 4 * 40 + 2 * (3 * 128 + 2))
+    per_window = 40 * (4 * 32 * 24 + 3 * 128 + 2) + 2 * per_layer + 16 * 32 * (128 + 4)
+    assert model.op_count().real_mults == (128 + 130 + 132 + 134) * per_window
+
+
+@pytest.mark.parametrize("steps", [4, 6])
+def test_seno_sample_tiling_and_checkpoint_gradients(steps):
+    cfg = dict(block=8, width=8, ffn=16, head_width=4, layers=1, heads=2)
+    model = build_model("seno_samples", dict(cfg, steps=steps), 4)
     factory = surrogate_factory(model, 0.01)
-    for k in range(1, 7):
-        rule = paper_metrics._repeat(factory, k * steps // 4)
-        assert rule.model.context().left == model.context().left * k // 4
-        assert all(a is b for a, b in zip(model.parameters(), rule.model.parameters(), strict=True))
-        assert model.config.steps == steps
+    one = paper_metrics._repeat(factory, 1).model
+    assert all(a is b for a, b in zip(model.parameters(), one.parameters(), strict=True))
+    assert one.context() == SpanContext(3, 8, 3)
+    margin = 4 * steps - 1
+    assert model.context() == SpanContext(margin, 8, margin)
+    frames = torch.randn(1, 32, 16)
+    # Independent periodic evolution at a stride of four symbols per window.
+    expected = frames
+    for _ in range(steps):
+        expected = predict_steps(one, expected, 16)
+    torch.testing.assert_close(predict_steps(model, frames, 24), expected, atol=2e-6, rtol=1e-5)
+    model.train()
+    x = torch.randn(1, model.context().length, 16)
+    model(x).square().mean().backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters())

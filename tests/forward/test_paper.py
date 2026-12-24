@@ -28,7 +28,13 @@ PLANS = sorted(PAPER.glob("*.yaml"))
 def test_paper_inventory() -> None:
     assert {"co_lstm", "kno", "fdd_bilstm"} <= {file.stem for file in PLANS}
     plans = [load_config_mapping(file, "forward/paper")[0] for file in PLANS]
-    assert len({plan["study"] for plan in plans}) == len(plans)
+    other = [plan["study"] for plan in plans if plan["study"] != 15]
+    assert len(set(other)) == len(other)
+    assert {plan["model"]["name"] for plan in plans if plan["study"] == 15} == {
+        "seno",
+        "seno_p10",
+        "seno_d120",
+    }
     assert len({plan["dataset"]["root_seed"] for plan in plans}) == len(plans)
 
 
@@ -79,6 +85,10 @@ def test_paper_plan(path: Path) -> None:
     assert step is not None
     for power in cfg.powers_dbm:
         steps = reference_steps(link, power)
+        if path.stem == "seno_p10":
+            assert len(steps) == 810 and 0 < steps.min() < steps.max() <= 100
+            assert steps.sum() == pytest.approx(80000)
+            continue
         assert len(steps) == round(link.fiber.span_length_km / step)
         assert steps == pytest.approx(step * 1000)
 

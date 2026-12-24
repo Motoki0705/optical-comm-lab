@@ -44,7 +44,13 @@ class Study:
 
 
 def _single(
-    plan: PaperPlan, *, rate: int, spans: int, powers: tuple[float, ...], ase: bool
+    plan: PaperPlan,
+    *,
+    rate: int,
+    spans: int,
+    powers: tuple[float, ...],
+    ase: bool,
+    span_km: int = 80,
 ) -> None:
     ch = plan.channel
     signal = ch.signal
@@ -56,7 +62,7 @@ def _single(
         or signal.symbol_rate_gbaud != rate
         or signal.precompensation_fraction != 0
         or ch.amplifier.ase != ase
-        or ch.fiber.span_length_km != 80
+        or ch.fiber.span_length_km != span_km
         or ch.fiber.n_spans != spans
         or ch.ssfm.max_step_km is None
         or ch.ssfm.max_step_km > 0.1
@@ -66,16 +72,35 @@ def _single(
     ):
         raise ValueError(
             f"study {plan.study} requires DP-16QAM, {rate} GBd at 4 sps, no precompensation, "
-            f"{spans} x 80 km, ASE={ase}, <=0.1 km steps and all spans at {powers} dBm"
+            f"{spans} x {span_km} km, ASE={ase}, <=0.1 km steps and all spans at {powers} dBm"
         )
     if ase and plan.dataset.splits["test"].symbols <= 2 * evaluate.GUARD_SYMBOLS:
         raise ValueError("no CDC symbols remain after guard removal")
 
 
+# Each name identifies the training power and length of one teacher fibre.
+SENO_PLANS = {"seno": (5, 80), "seno_p10": (10, 80), "seno_d120": (5, 120)}
+
+
 def _seno(plan: PaperPlan) -> None:
-    _single(plan, rate=32, spans=1, powers=(5,), ase=False)
-    if not plan.model.steps or any(k not in (4, 8) for k in plan.model.steps):
-        raise ValueError("study 15 requires 4 or 8 local steps per 80 km")
+    name = plan.model.name
+    if name not in SENO_PLANS or plan.channel.name != f"paper_{name}":
+        raise ValueError("study 15 requires a named SENO plan and matching channel")
+    power, km = SENO_PLANS[name]
+    _single(plan, rate=30, spans=1, powers=(power,), ase=False, span_km=km)
+    if (
+        tuple(plan.model.steps) != (km // 20,)
+        or plan.model.windows
+        or plan.model.pads
+        or plan.model.config.get("window_samples") != 40
+        or plan.model.config.get("output_samples") != 16
+        or plan.dataset.test_root_seed != 780315
+        or plan.dataset.root_seed == plan.dataset.test_root_seed
+        or tuple(plan.training.scale_powers_mw) != (10.0 ** (power / 10),)
+    ):
+        raise ValueError(
+            "study 15 requires 20 km steps, 40/16 samples, paired test and fixed scale"
+        )
 
 
 STUDIES = {
@@ -105,7 +130,5 @@ STUDIES = {
         paper_metrics.evaluate_deeponet,
         "span_nmse_and_cdc",
     ),
-    15: Study(
-        "seno", _seno, paper_metrics.evaluate_seno, "frozen_generalization", count_link=False
-    ),
+    15: Study("seno_samples", _seno, paper_metrics.evaluate_seno, "seno_nmse", count_link=False),
 }

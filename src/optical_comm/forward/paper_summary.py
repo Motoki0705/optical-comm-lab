@@ -120,11 +120,11 @@ def _check_teachers(plan: PaperPlan) -> None:
             )
             data.checked_frame_seeds(
                 record["frames"],
-                cfg.root_seed,
+                cfg.seed_root(split),
                 split,
                 power,
                 cfg.splits[split].frames,
-                seed_power_dbm=cfg.seed_power(power),
+                seed_power_dbm=cfg.seed_power(power, split),
             )
 
 

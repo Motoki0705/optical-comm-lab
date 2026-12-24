@@ -79,9 +79,11 @@ class ModelSpec:
     steps: Sequence[int] = ()
 
     def candidates(self) -> list[dict[str, Any]]:
-        if self.model == "learned_ssfm":
+        if self.model in ("learned_ssfm", "seno_samples"):
             if self.pads or self.windows or not self.steps or min(self.steps) < 1:
-                raise ValueError("Learned SSFM needs positive step counts")
+                raise ValueError(
+                    f"{self.model} needs positive step counts without window or pad grids"
+                )
             return [dict(self.config, steps=k) for k in self.steps]
         if self.model == "seno":
             if (

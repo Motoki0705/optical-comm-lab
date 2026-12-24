@@ -28,22 +28,27 @@ class SENOConfig(TransformerConfig):
 
 class SENOSpan(SpanSurrogate):
     name = "seno"
+    sample_tokens = False
 
     def __init__(self, config: SENOConfig, sps: int) -> None:
         super().__init__(config, sps)
         c = config
-        if c.fdd or c.half_window < max(_KERNELS) // 2:
+        if c.fdd or (not self.sample_tokens and c.half_window < max(_KERNELS) // 2):
             raise ValueError("SENO needs pure coordinates and a window covering all kernels")
         if min(c.steps, c.block, c.layers, c.width, c.heads, c.ffn, c.head_width) < 1:
             raise ValueError("SENO dimensions and step count must be positive")
         if c.width % len(_KERNELS) or c.width % c.heads:
             raise ValueError("width must be divisible by the branch and attention head counts")
+        channels = 4 if self.sample_tokens else self.features
         self.branches = nn.ModuleList(
-            nn.Conv1d(self.features, c.width // len(_KERNELS), k) for k in _KERNELS
+            nn.Conv1d(
+                channels, c.width // len(_KERNELS), k, padding=k // 2 if self.sample_tokens else 0
+            )
+            for k in _KERNELS
         )
         self.encoder = encoder_stack(c)
         self.head = nn.Sequential(
-            nn.Linear(c.width, c.head_width), nn.ReLU(), nn.Linear(c.head_width, self.features)
+            nn.Linear(c.width, c.head_width), nn.ReLU(), nn.Linear(c.head_width, channels)
         )
 
     def context(self) -> SpanContext:
@@ -89,4 +94,71 @@ class SENOSpan(SpanSurrogate):
             self.n_params(),
             c.block,
             "Shared valid CNNs, local attention and centre head, including intermediate margins.",
+        )
+
+
+@dataclass(frozen=True)
+class SampleSENOConfig(SENOConfig):
+    """Explicit checkpoint variant. Legacy SENOConfig stays byte-for-byte unchanged."""
+
+    half_window: int = 3  # symbols on each side of the central four
+    window_samples: int = 40
+    output_samples: int = 16
+
+
+class SampleSENOSpan(SENOSpan):
+    """Table S1 backbone with sample tokens and one shared, checkpointed local map."""
+
+    name = "seno_samples"
+    sample_tokens = True
+
+    def __init__(self, config: SampleSENOConfig, sps: int) -> None:
+        if (
+            sps != 4
+            or config.half_window != 3
+            or config.block % 4
+            or (config.window_samples, config.output_samples) != (40, 16)
+            or config.norm_first
+        ):
+            raise ValueError(
+                "sample SENO needs 4 sps, 12+16+12 samples, post-norm and 4-symbol tiles"
+            )
+        super().__init__(config, sps)
+        self.norm = nn.LayerNorm(config.width)
+
+    def context(self) -> SpanContext:
+        # The first window needs three symbols per side. Each additional
+        # application requires one entire four-symbol output block per side.
+        margin = self.config.half_window + (self.config.steps - 1) * 4
+        return SpanContext(margin, self.config.block, margin)
+
+    @property
+    def tokens(self) -> int:
+        return self.config.window_samples
+
+    def _step(self, x: Tensor) -> Tensor:
+        # field_to_steps already stores (Re X, Im X, Re Y, Im Y) in sample order.
+        samples = x.reshape(len(x), -1, 4)
+        windows = samples.unfold(1, self.tokens, self.config.output_samples).flatten(0, 1)
+        h = torch.cat([conv(windows) for conv in self.branches], dim=1).relu()
+        encoded = self.encoder(self.norm(h.transpose(1, 2)))
+        y = self.head(encoded[:, 12:28]).reshape(len(x), -1, self.features)
+        # Intermediate stages produced 16 samples per margin. Retain 12
+        # so the next stride starts on the same global 16-sample grid.
+        return y if y.shape[1] == self.config.block else y[:, 1:-1]
+
+    def op_count(self) -> WindowOps:
+        c = self.config
+        windows = sum(c.block // 4 + 2 * i for i in range(c.steps))
+        cnn = self.tokens * 4 * (c.width // len(_KERNELS)) * sum(_KERNELS)
+        norm = self.tokens * (3 * c.width + 2)
+        encoder, nonlinear = encoder_ops(c, self.tokens)
+        head = c.output_samples * c.head_width * (c.width + 4)
+        return WindowOps(
+            windows * (cnn + norm + encoder + head),
+            windows * (self.tokens * (c.width + 1) + nonlinear + c.output_samples * c.head_width),
+            self.n_params(),
+            c.block,
+            "40 samples per zero-padded CNN and post-norm encoder window, "
+            "extra LayerNorm before encoder, 16 central predictions including margin blocks.",
         )
