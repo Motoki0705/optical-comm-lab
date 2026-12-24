@@ -355,7 +355,13 @@ def cdc_by_distance(
     model = {k: np.empty_like(split.tx_symbols) for k in spans}
     # Replay the precise trajectory from x_0. Stored complex64 teachers would
     # leave a quantization floor even when evaluating the reference against itself.
-    failures = {}
+    failures: dict[int, dict[str, Any]] = {}
+
+    def fail(k: int, span: int, reason: str) -> None:
+        # Frames can fail differently. Keep the earliest span with its own reason.
+        if k not in failures or span < failures[k]["first_diverged_span"]:
+            failures[k] = _diverged(span, reason)
+
     for frame, seed in enumerate(split.frame_seeds()):
         tx = split.tx_symbols[frame]
         x_ref = x_model = link.propagator.to_tensor(split.x[frame, 0].astype(np.complex128))
@@ -377,9 +383,7 @@ def cdc_by_distance(
             if not np.isfinite(reference[k][frame]).all():
                 raise ValueError(f"non-finite reference CDC at span {k}")
             if x_model is None:
-                failures[k] = _diverged(
-                    errors.first_diverged or k, "non-finite model field or energy"
-                )
+                fail(k, errors.first_diverged or k, "non-finite model field or energy")
                 continue
             try:
                 with np.errstate(over="raise", invalid="raise", divide="raise"):
@@ -387,7 +391,7 @@ def cdc_by_distance(
                     if not np.isfinite(model[k][frame]).all():
                         raise FloatingPointError
             except (FloatingPointError, OverflowError):
-                failures[k] = _diverged(k, "non-finite model receiver or CDC output")
+                fail(k, k, "non-finite model receiver or CDC output")
 
     points = []
     for k, rx in receivers.items():
