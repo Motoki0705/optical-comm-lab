@@ -1,6 +1,6 @@
 # 光ファイバーの順方向伝搬をどこまで速く、正確に近似できるか
 
-本報告は、共通条件の比較、未学習条件への汎化、論文条件の部分再現 5 件（[研究](#ledger) 3・7・9・12・13）をまとめた #78 の中間報告である。初版は PR #112 で、研究 7・12 は後から加えた。残る 10 件は後続の PR で扱う。
+本報告は、共通条件の比較、未学習条件への汎化、論文条件の部分再現 5 件（[研究](#ledger) 3・7・9・12・13）をまとめた #78 の中間報告である。初版は PR #112 で、研究 7・12 は後から加えた。残る 10 件は計画と実装までを終え、実規模の実行はこれからである。
 
 | 依頼書の「最終成果物」 | 掲載先 |
 |---|---|
@@ -211,7 +211,7 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 
 **照合結果（`c278d7d`）**　保存記録から再集計し、共通 CSV の 69 行は改行コードをそろえて一致し、論文 CSV の 74 行は収録版と完全に一致した。共通図は日時・描画 ID・行末空白を正規化して一致し、論文図と論文 README も一致した。§3 の全方式の計算量・差・秒数・停止理由、§4 の NMSE と停止時点、§5 の比較点を CSV と学習記録に照合した。`CUDA_VISIBLE_DEVICES="" python -m pytest -m "not gpu"` は 806 件合格、5 件選択外。
 
-研究 7・12 を加えた後の論文 CSV は 142 行である。保存記録から再集計した CSV・図・README は、収録版（`6e8736d`）と完全に一致した。
+全 15 研究の比較点を並べた現在の論文 CSV は 261 行で、うち 216 行は未実施の 10 件の比較点である。保存記録から再集計した CSV・図・README は、収録版（`5af22fd`）と完全に一致した。
 
 ### 共通条件を空の出力先から実行する場合
 
@@ -279,10 +279,10 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 <a id="github"></a>
 ## 10. GitHub への統合
 
-[親 #78](https://github.com/Motoki0705/optical-comm-lab/issues/78) と[学習モデル #82](https://github.com/Motoki0705/optical-comm-lab/issues/82) を含む #78〜#82 は全件 OPEN（2026-12-22 11:16 JST 確認）。
+[親 #78](https://github.com/Motoki0705/optical-comm-lab/issues/78) と[学習モデル #82](https://github.com/Motoki0705/optical-comm-lab/issues/82) を含む #78〜#82 は全件 OPEN（2026-12-25 確認）。
 [基盤 #79](https://github.com/Motoki0705/optical-comm-lab/issues/79) は #83、[教師 #80](https://github.com/Motoki0705/optical-comm-lab/issues/80) は #84、[評価 #81](https://github.com/Motoki0705/optical-comm-lab/issues/81) は #85、学習モデル #82 の実装は #86 で統合済み。
 
-順方向と関連運用の PR を示す。保存済みの `gh pr list` と Git のマージ履歴を照合した。日付は日本時間。
+順方向と関連運用の PR を示す。`gh pr list` と Git のマージ履歴を照合した。日付は日本時間。
 
 | PR | マージ日 | 題名 | マージ版 |
 |---|---|---|---|
@@ -310,4 +310,11 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#105](https://github.com/Motoki0705/optical-comm-lab/pull/105) | 2026-12-22 | forward: 共通条件 17 方式＋物理基準 6 方式の本学習結果（seed 0） | `50c837e` |
 | [#106](https://github.com/Motoki0705/optical-comm-lab/pull/106) | 2026-12-22 | forward: 共通 checkpoint の未学習電力・30 スパンへの汎化評価 | `f7bb3dd` |
 | [#108](https://github.com/Motoki0705/optical-comm-lab/pull/108) | 2026-12-22 | forward: 論文条件の再現結果と原報値の対応集計 | `c278d7d` |
-| 本報告 PR | 未マージ | 順方向伝搬の日本語報告と汎化結果 | — |
+| [#112](https://github.com/Motoki0705/optical-comm-lab/pull/112) | 2026-12-24 | forward: Japanese report and generalization results (#78) | `d24713a` |
+| [#114](https://github.com/Motoki0705/optical-comm-lab/pull/114) | 2026-12-24 | forward: paper-condition plans for studies 12, 7 and 15 (#78) | `66dffd4` |
+| [#115](https://github.com/Motoki0705/optical-comm-lab/pull/115) | 2026-12-24 | forward: study 11, Learned SSFM trained through the whole link (#78) | `3c5de7a` |
+| [#117](https://github.com/Motoki0705/optical-comm-lab/pull/117) | 2026-12-24 | forward: studies 10 and 14, five-channel Seq2Seq-FDD plans (#78) | `4e252be` |
+| [#122](https://github.com/Motoki0705/optical-comm-lab/pull/122) | 2026-12-25 | forward: studies 6, 2 and 4, single-polarization plans (#78) | `650ade9` |
+| [#123](https://github.com/Motoki0705/optical-comm-lab/pull/123) | 2026-12-25 | forward: study 8, FDD-Transformer on 21 WDM channels with its baselines (#78) | `de6b9c4` |
+| [#124](https://github.com/Motoki0705/optical-comm-lab/pull/124) | 2026-12-25 | Forward: paper-condition plan for study 5 (single-polarization CO-OFDM) | `deb9d62` |
+| [#125](https://github.com/Motoki0705/optical-comm-lab/pull/125) | 未マージ（2026-12-25 確認） | Forward: paper-condition plans for study 1 (OOK and PAM4 with direct detection) | — |
