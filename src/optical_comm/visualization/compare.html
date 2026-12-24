@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>モデル比較</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eceae6,#141618);--panel:light-dark(#fff,#1d2023);--ink:light-dark(#1b1b1b,#efeeea);--soft:light-dark(#5b5b57,#b2b0a9);--hair:light-dark(#dddbd5,#373b3f);--mute:light-dark(#a9a8a2,#6d7175);--a:light-dark(#1b64be,#62a6ee);--b:light-dark(#d55e00,#e0732a);
+--d0:light-dark(#fff,#1d2023);--d1:light-dark(#84b9f3,#1f4f8f);--d2:light-dark(#1b64be,#62a6ee);--d3:light-dark(#0b2c5c,#e6f2ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif}
+main{max-width:1240px;margin:auto;padding:20px max(2vw,16px) 32px}
+h1{font-size:clamp(24px,3vw,32px);line-height:1.25;margin:0 0 4px}h2{font-size:16px;margin:0}p{margin:0}
+.soft{color:var(--soft);font-size:14px}
+#controls{position:sticky;top:0;z-index:3;background:var(--bg);display:flex;flex-wrap:wrap;gap:8px 28px;padding:12px 0;align-items:end}
+fieldset{border:0;padding:0;margin:0;display:flex}legend,.lab{padding:0;font-size:14px;color:var(--soft)}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--soft);height:44px;padding:0 14px;cursor:pointer;border-radius:0}
+fieldset button+button{border-left:0}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+label.dist{flex:1 1 220px;display:grid}label.dist output{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink);cursor:pointer}
+:focus-visible{outline:3px solid var(--a);outline-offset:2px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
+section{background:var(--panel);padding:14px 16px;border-top:4px solid var(--soft)}section.a{border-color:var(--a)}section.b{border-color:var(--b)}.charts section,details{border-top:0}
+.head{display:flex;gap:10px;align-items:center;height:44px}.head select{flex:1;width:100%}.head b{flex:none}
+canvas{display:block;width:100%;aspect-ratio:1;margin-top:10px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;margin:10px 0 0;font-variant-numeric:tabular-nums}dt{color:var(--soft);font-size:14px;align-self:center}dd{margin:0;text-align:right;font-weight:700}
+svg{display:block;width:100%;height:320px;margin-top:6px;cursor:pointer;touch-action:pan-y}svg text{fill:var(--soft);font-size:12px}svg .name{fill:var(--ink);font-size:13px;font-weight:700;paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round}svg .tip text{fill:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;color:var(--soft)}.key i{display:inline-block;width:18px;border-top:3px solid;margin-right:5px;vertical-align:middle}
+.pick{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 0}
+.scroll{overflow-x:auto;background:var(--panel);margin-top:14px;padding:6px 16px 12px}table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:4px 10px;border-bottom:1px solid var(--hair);white-space:nowrap}th:first-child,td:first-child{text-align:left;padding-left:0}th{font-size:13px;color:var(--soft);font-weight:400}
+td button{border:0;background:none;padding:0 6px;height:36px;text-align:left;text-decoration:underline;text-decoration-color:var(--mute);text-underline-offset:4px}
+.tag{display:inline-block;width:22px;text-align:center;color:var(--panel);font-weight:700;font-size:13px}.tag.a{background:var(--a)}.tag.b{background:var(--b)}
+@media(max-width:860px){.charts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cards section{padding:10px}.cards .ref{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.cards .ref .head{grid-column:1/-1}dl{grid-template-columns:1fr;gap:0}dd{text-align:left}#controls{gap:6px 14px;position:static}button,select{padding:0 6px}.head{gap:6px}}
+</style></head><body><main>
+<h1>モデルを選んで、計算量・精度・星座図を比べる</h1>
+<p class="soft">精度と計算量は報告済みの評価の値、星座図とその SNR は検証データの値です。<span id="note"></span></p>
+<div id="controls">
+<fieldset id="tab"><legend>種類</legend></fieldset>
+<fieldset id="power"><legend>送信電力</legend></fieldset>
+<label class="dist" id="distBox" for="dist"><span class="lab">距離 <output id="distOut" for="dist"></output></span><input id="dist" type="range" min="0" step="1"></label>
+</div>
+<div class="cards">
+<section class="ref"><div class="head"><h2 id="refName"></h2></div><canvas id="iqR" width="480" height="480" role="img"></canvas><dl id="numR"></dl></section>
+<section class="a"><div class="head"><b>A</b><select id="selA" aria-label="A に表示するモデル"></select></div><canvas id="iqA" width="480" height="480" role="img"></canvas><dl id="numA"></dl></section>
+<section class="b"><div class="head"><b>B</b><select id="selB" aria-label="B に表示するモデル"></select></div><canvas id="iqB" width="480" height="480" role="img"></canvas><dl id="numB"></dl></section>
+</div>
+<div class="pick"><span class="soft">図の点や表の名前を押したときの入れ先</span><fieldset id="slot"><button type="button" data-v="A">A</button><button type="button" data-v="B">B</button></fieldset></div>
+<div class="charts">
+<section><h2>計算量と精度</h2><p class="soft" id="costNote"></p><svg id="cost" role="img" aria-label="計算量と精度の散布図"></svg><p class="soft" id="missing"></p></section>
+<section><h2 id="curveTitle"></h2><div class="key" id="curveKey"></div><svg id="curve" role="img" aria-label="距離または送信電力に対する変化"></svg><p class="soft" id="curveNote"></p></section>
+</div>
+<div class="scroll"><table><thead id="tHead"></thead><tbody id="tBody"></tbody></table></div>
+</main>
+<script>
+{
+const D=/*DATA*/null;
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const S={tab:0,power:Math.max(0,D.powers.indexOf(3)),slot:'A',pick:D.tabs.map(t=>({A:t.chosen[0],B:t.chosen[1],dist:t.distances_km.length-1}))};
+const T=()=>D.tabs[S.tab],P=()=>S.pick[S.tab];
+const minus=(v,d)=>v.toFixed(d).replace('-','−'),dbm=p=>(p>0?'+':p<0?'−':'')+Math.abs(p)+' dBm',km=v=>v.toLocaleString('ja-JP')+' km';
+const sup=e=>String(e).replace('+','').replace('-','⁻').replace(/\d/g,d=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+const sci=(v,d=2)=>{const [m,e]=v.toExponential(d-1).split('e');return +e>-3&&+e<3?String(+(+v).toPrecision(d)):`${m}×10${sup(e)}`};
+const show=(c,v,floor)=>v==null?'—':(floor?'≥':'')+(c.scientific?sci(v,c.digits):minus(v,c.digits));
+const cell=(c,i)=>show(c,c.values[S.power][i],c.floor?.[S.power][i]);
+
+const sheets=D.tabs.map(t=>t.sheets.map(src=>{const m=new Image();m.onload=()=>drawAll();m.src=src;return m}));
+const small=document.createElement('canvas');small.width=small.height=D.cells;
+const probe=document.body.appendChild(document.createElement('i'));probe.hidden=true;
+const rgb=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color.match(/[\d.]+/g).slice(0,3).map(Number)};
+let ramp;
+const readRamp=()=>{const s=['--d0','--d1','--d2','--d3'].map(rgb);ramp=Array.from({length:256},(_,v)=>{const x=Math.min(1,v/252)*3,i=Math.min(2,Math.floor(x));return s[i].map((a,j)=>a+(s[i+1][j]-a)*(x-i))})};
+function drawIq(id,i){
+  const cv=$(id),c=cv.getContext('2d'),w=cv.width,n=D.cells,img=sheets[S.tab][S.power],k=P().dist,v=T().snr_db[S.power][i][k],name=T().models[i];
+  c.fillStyle=`rgb(${rgb('--d0')})`;c.fillRect(0,0,w,w);
+  if(v==null){c.fillStyle=`rgb(${rgb('--soft')})`;c.font='22px system-ui';c.textAlign='center';c.fillText('途中の距離の信号はありません',w/2,w/2-14);c.fillText('（全区間を1回で計算する方式）',w/2,w/2+20);cv.setAttribute('aria-label',name+'：途中の距離の信号はありません');return}
+  if(!img.complete)return;
+  const g=small.getContext('2d',{willReadFrequently:true});g.drawImage(img,k*n,i*n,n,n,0,0,n,n);
+  const px=g.getImageData(0,0,n,n);for(let q=0;q<px.data.length;q+=4){const r=ramp[px.data[q]];px.data[q]=r[0];px.data[q+1]=r[1];px.data[q+2]=r[2];px.data[q+3]=255}
+  g.putImageData(px,0,0);c.imageSmoothingQuality='high';c.drawImage(small,0,0,w,w);
+  const at=x=>(x/D.limit+1)*w/2,L=D.levels;c.lineWidth=1;c.strokeStyle=`rgba(${rgb('--mute')},.7)`;c.beginPath();
+  for(let q=1;q<L.length;q++){const m=at((L[q]+L[q-1])/2);c.moveTo(m,0);c.lineTo(m,w);c.moveTo(0,m);c.lineTo(w,m)}c.stroke();
+  cv.setAttribute('aria-label',`${name}の星座図。SNR ${minus(v,1)} dB`);
+}
+function drawAll(){drawIq('iqR',0);drawIq('iqA',P().A);drawIq('iqB',P().B)}
+function numbers(id,i){
+  const t=T(),k=P().dist,v=t.snr_db[S.power][i][k],r=t.snr_db[S.power][0][k],rows=[['この星座図の SNR',v==null?'—':minus(v,1)+' dB']];
+  if(i)rows.push(['基準との差',v==null?'—':(v-r>=0.05?'+':'')+minus(v-r,1)+' dB']);
+  rows.push([t.score.title,!i&&t.score_is_error?'基準':cell(t.score,i)]);
+  rows.push(['計算量',t.cost[i]==null?'共通処理のみ':sci(t.cost[i])]);
+  if(i&&t.cost[0])rows.push(['基準の計算量の',sci(t.cost[i]/t.cost[0])+' 倍']);
+  $(id).innerHTML=rows.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+}
+const role=i=>i===P().A?'a':i===P().B?'b':'';
+const choose=i=>{if(!i)return;P()[S.slot]=i;draw()};
+
+/** Shared frame: axes with linear or log scale. Returns the two scales. */
+function frame(svg,x,y,xlabel){
+  const W=svg.clientWidth,H=svg.clientHeight,l=54,r=18,t=12,b=44,f=a=>a.log?Math.log10:v=>v;
+  const X=v=>l+(f(x)(v)-f(x)(x.dom[0]))/(f(x)(x.dom[1])-f(x)(x.dom[0]))*(W-l-r),Y=v=>t+(f(y)(y.dom[1])-f(y)(v))/(f(y)(y.dom[1])-f(y)(y.dom[0]))*(H-t-b);
+  const thin=(q,n)=>q.filter((_,i)=>i%Math.max(1,Math.ceil(q.length/n))===0),name=(a,v)=>a.log?'10'+sup(Math.round(Math.log10(v))):minus(v,0);
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=thin(y.ticks,8).map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--hair)"/><text x="${l-7}" y="${Y(v)+4}" text-anchor="end">${name(y,v)}</text>`).join('')
+   +thin(x.ticks,(W-l-r)/48).map(v=>`<line y1="${t}" y2="${H-b}" x1="${X(v)}" x2="${X(v)}" stroke="var(--hair)"/><text x="${X(v)}" y="${H-b+18}" text-anchor="middle">${name(x,v)}</text>`).join('')
+   +`<text x="${(l+W-r)/2}" y="${H-5}" text-anchor="middle">${esc(xlabel)}</text>`;
+  return {X,Y,W,H,l,r,t,b};
+}
+const decades=v=>{const lo=Math.floor(Math.log10(Math.min(...v))),hi=Math.ceil(Math.log10(Math.max(...v)));return {log:true,dom:[10**lo,10**hi],ticks:Array.from({length:hi-lo+1},(_,i)=>10**(lo+i))}};
+const linear=(v,s)=>{const lo=Math.floor(Math.min(...v)/s)*s,hi=Math.ceil(Math.max(...v)/s)*s;return {dom:[lo,hi],ticks:Array.from({length:Math.round((hi-lo)/s)+1},(_,i)=>lo+i*s)}};
+const known=a=>a.flat(3).filter(v=>v!=null);
+function tip(svg,g,x,y,lines){
+  const w=Math.max(...lines.map(s=>[...s].reduce((a,c)=>a+(c.charCodeAt(0)>255?12:7),0)))+18,h=lines.length*17+9,bx=x+w+14>g.W?x-w-12:x+12,by=Math.min(Math.max(g.t,y-h/2),g.H-g.b-h);
+  svg.querySelector('.tip').innerHTML=`<rect x="${bx}" y="${by}" width="${w}" height="${h}" fill="var(--panel)" stroke="var(--soft)"/>`+lines.map((s,i)=>`<text x="${bx+9}" y="${by+18+i*17}">${esc(s)}</text>`).join('');
+}
+function costChart(){
+  const t=T(),svg=$('cost');if(!svg.clientWidth)return;
+  const score=t.score.values[S.power],x=decades(known(t.cost)),y=t.score_is_error?decades(known(t.score.values)):linear(known(t.score.values),2),g=frame(svg,x,y,'計算量 [実数乗算/シンボル/偏波]');
+  const pts=t.models.map((_,i)=>i).filter(i=>i&&t.cost[i]!=null&&score[i]!=null).sort((i,j)=>!!role(i)-!!role(j));
+  const line=t.cost[0]!=null?`<line x1="${g.X(t.cost[0])}" x2="${g.X(t.cost[0])}" y1="${g.t}" y2="${g.H-g.b}" stroke="var(--ink)" stroke-dasharray="5 4"/>`:score[0]!=null?`<line x1="${g.l}" x2="${g.W-g.r}" y1="${g.Y(score[0])}" y2="${g.Y(score[0])}" stroke="var(--ink)" stroke-dasharray="5 4"/>`:'';
+  const named=pts.filter(role).map(i=>({i,x:g.X(t.cost[i]),y:g.Y(score[i])}));
+  if(named.length===2&&Math.abs(named[0].y-named[1].y)<18&&Math.abs(named[0].x-named[1].x)<190)(named[0].y<named[1].y?named[0]:named[1]).up=true;
+  svg.innerHTML+=line+pts.map(i=>{const q=role(i),X=g.X(t.cost[i]),Y=g.Y(score[i]),k=q?8:5.5,fill=q?`var(--${q})`:'var(--mute)';
+    return t.learned[i]?`<circle cx="${X}" cy="${Y}" r="${k}" fill="${fill}" stroke="var(--panel)" stroke-width="1.5"/>`:`<path d="M${X} ${Y-k-1}L${X+k+1} ${Y}L${X} ${Y+k+1}L${X-k-1} ${Y}Z" fill="${fill}" stroke="var(--panel)" stroke-width="1.5"/>`}).join('')
+   +named.map(({i,x,y,up})=>{const left=x>g.W*.6;return `<text class="name" x="${x+(left?-13:13)}" y="${y+(up?-9:5)}" text-anchor="${left?'end':'start'}">${esc(t.models[i])}</text>`}).join('')+'<g class="tip" pointer-events="none"></g>';
+  const near=e=>{const b=svg.getBoundingClientRect(),d=i=>Math.hypot(g.X(t.cost[i])-e.clientX+b.left,g.Y(score[i])-e.clientY+b.top);const i=pts.reduce((a,c)=>d(c)<d(a)?c:a,pts[0]);return i!=null&&d(i)<36?i:null};
+  svg.onpointermove=e=>{const i=near(e);if(i==null)return svg.onpointerleave();tip(svg,g,g.X(t.cost[i]),g.Y(score[i]),[t.models[i],`${t.score.title} ${cell(t.score,i)}`,`計算量 ${sci(t.cost[i])}`])};
+  svg.onpointerleave=()=>{svg.querySelector('.tip').innerHTML=''};svg.onclick=e=>{const i=near(e);if(i!=null)choose(i)};
+  $('costNote').textContent=`縦軸は「${t.score.title}」で、${t.score_is_error?'下':'上'}ほど正確。左ほど計算が少ない。丸は学習型、ひし形は学習しない方式${t.cost[0]!=null?`、破線は「${t.models[0]}」の計算量`:`、破線は「${t.models[0]}」`}`;
+  const out=t.models.filter((_,i)=>i&&(t.cost[i]==null||score[i]==null));$('missing').textContent=out.length?'値がなく図にない方式：'+out.join('、'):'';
+}
+function curveChart(){
+  const t=T(),svg=$('curve'),rows=t.curves[S.power],xs=t.curve_x;if(!svg.clientWidth)return;
+  const y=t.curve_log?decades(known(t.curves)):linear(known(t.curves),2),g=frame(svg,{dom:[t.curve_log?0:xs[0],xs.at(-1)],ticks:t.curve_log?xs.filter((_,i)=>(i+1)%5===0):xs},y,t.curve_x_label);
+  const {A,B}=P(),order=[...t.models.map((_,i)=>i).filter(i=>i!==A&&i!==B),B,A];
+  const now=t.curve_log?t.distances_km[P().dist]:D.powers[S.power];
+  svg.innerHTML+=`<line x1="${g.X(now)}" x2="${g.X(now)}" y1="${g.t}" y2="${g.H-g.b}" stroke="var(--soft)"/>`+order.map(i=>{const p=xs.map((x,k)=>[x,rows[i][k]]).filter(q=>q[1]!=null),q=role(i),c=q?`var(--${q})`:i?'var(--mute)':'var(--ink)';
+    return `<path d="M${p.map(([x,v])=>g.X(x).toFixed(1)+' '+g.Y(v).toFixed(1)).join('L')||'0 0'}" fill="none" stroke="${c}" stroke-width="${q?3:i?1:2}" opacity="${q||!i?1:.55}" ${i?'':'stroke-dasharray="5 4"'} stroke-linejoin="round"/>`+(q&&p.length<xs.length||p.length===1?p.map(([x,v])=>`<circle cx="${g.X(x)}" cy="${g.Y(v)}" r="${q?5:3}" fill="${c}"/>`).join(''):'')}).join('')+'<g class="tip" pointer-events="none"></g>';
+  const near=e=>{const b=svg.getBoundingClientRect();return xs.reduce((a,_,k)=>Math.abs(g.X(xs[k])-e.clientX+b.left)<Math.abs(g.X(xs[a])-e.clientX+b.left)?k:a,0)};
+  const c={digits:2,scientific:t.curve_log},at=(i,k)=>`${t.models[i]} ${show(c,rows[i][k],t.curve_floor?.[S.power][i][k])}`;
+  svg.onpointermove=e=>{const k=near(e),b=svg.getBoundingClientRect();tip(svg,g,g.X(xs[k]),e.clientY-b.top,[t.curve_log?km(xs[k]):dbm(xs[k]),at(A,k),at(B,k),...(rows[0][k]!=null?[at(0,k)]:[])])};
+  svg.onpointerleave=()=>{svg.querySelector('.tip').innerHTML=''};
+  svg.onclick=e=>{const v=xs[near(e)],q=t.curve_log?t.distances_km:D.powers,k=q.reduce((a,_,i)=>Math.abs(q[i]-v)<Math.abs(q[a]-v)?i:a,0);if(t.curve_log)P().dist=k;else S.power=k;draw()};
+  $('curveTitle').textContent=t.curve_title;
+  $('curveKey').innerHTML=[['--a',A],['--b',B],...(known(rows[0]).length?[['--ink',0]]:[])].map(([v,i])=>`<span><i style="color:var(${v});${i?'':'border-top-style:dashed'}"></i>${esc(t.models[i])}</span>`).join('')+'<span><i style="color:var(--mute)"></i>ほか</span>';
+  $('curveNote').textContent=t.curve_log?'縦の線が、星座図の距離です。押すと近い距離に移ります':'縦の線が、選んだ送信電力です。学習型は、その電力で学習したモデルの値です';
+}
+function table(){
+  const t=T(),v=t.score.values[S.power],best=(i,j)=>(v[i]==null)-(v[j]==null)||(t.score_is_error?v[i]-v[j]:v[j]-v[i]);
+  const ids=[0,...t.models.map((_,i)=>i).slice(1).sort(best)];
+  $('tHead').innerHTML=`<tr><th scope="col">モデル（精度の高い順）</th><th scope="col">種類</th><th scope="col">計算量</th>${t.columns.map(c=>`<th scope="col">${esc(c.title)}</th>`).join('')}</tr>`;
+  $('tBody').innerHTML=ids.map(i=>{const q=role(i);return `<tr><td><span class="tag ${q}">${q.toUpperCase()}</span>${i?`<button type="button" data-i="${i}">${esc(t.models[i])}</button>`:`<span style="padding:0 6px">${esc(t.models[i])}</span>`}</td><td>${i?t.learned[i]?'学習型':'学習しない':'基準'}</td><td>${t.cost[i]==null?'—':sci(t.cost[i])}</td>${t.columns.map(c=>`<td>${cell(c,i)}</td>`).join('')}</tr>`}).join('');
+}
+function draw(){
+  const t=T(),p=P();
+  for(const [id,v] of [['tab',S.tab],['power',S.power],['slot',S.slot]])for(const b of $(id).querySelectorAll('button'))b.setAttribute('aria-pressed',b.dataset.v===String(v));
+  $('distBox').hidden=t.distances_km.length<2;$('distBox').style.display=t.distances_km.length<2?'none':'';
+  $('dist').max=t.distances_km.length-1;$('dist').value=p.dist;$('distOut').textContent=km(t.distances_km[p.dist]);$('dist').setAttribute('aria-valuetext',km(t.distances_km[p.dist]));
+  $('note').textContent=t.note;$('refName').textContent='基準：'+t.models[0];
+  for(const q of 'AB')$('sel'+q).innerHTML=t.models.map((m,i)=>i?`<option value="${i}"${i===p[q]?' selected':''}>${esc(m)}</option>`:'').join('');
+  numbers('numR',0);numbers('numA',p.A);numbers('numB',p.B);costChart();curveChart();table();drawAll();
+}
+$('tab').innerHTML+=D.tabs.map((t,i)=>`<button type="button" data-v="${i}">${esc(t.title)}</button>`).join('');
+$('power').innerHTML+=D.powers.map((v,i)=>`<button type="button" data-v="${i}">${dbm(v)}</button>`).join('');
+$('tab').onclick=e=>{const v=e.target.dataset?.v;if(v){S.tab=+v;draw()}};$('power').onclick=e=>{const v=e.target.dataset?.v;if(v){S.power=+v;draw()}};
+$('slot').onclick=e=>{const v=e.target.dataset?.v;if(v){S.slot=v;draw()}};$('dist').oninput=e=>{P().dist=+e.target.value;draw()};
+for(const q of 'AB')$('sel'+q).onchange=e=>{P()[q]=+e.target.value;draw()};
+$('tBody').onclick=e=>{const i=e.target.closest('button')?.dataset.i;if(i)choose(+i)};
+const repaint=()=>{readRamp();drawAll()};
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',repaint);
+const theme=new MutationObserver(repaint);theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+const size=new ResizeObserver(()=>{costChart();curveChart()});size.observe($('cost'));
+readRamp();draw();
+}
+</script></body></html>

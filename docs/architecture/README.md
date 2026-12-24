@@ -131,7 +131,7 @@ class Equalizer(nn.Module):
 
 ## 7. 伝送路の可視化（`optical_comm.visualization`）
 
-`nlc visualize <図の種類>` が、伝送中の信号の変化、受信処理の各段、共通 DSP 後と補償後に残る歪み、判定を誤りやすい並び、順伝播モデルと精密 SSFM のずれを図または操作できる HTML にし、`outputs/visualization/` に図・数値・条件を保存する。探索専用で、固定データは train/val だけを読み、シミュレーションは固定データと別の seed を使う。test は、保存済みの報告値を `forward-growth` が読むだけで、計算し直さない。図の一覧と使い方は [パッケージの README](../../src/optical_comm/visualization/README.md) を参照。
+`nlc visualize <図の種類>` が、伝送中の信号の変化、受信処理の各段、共通 DSP 後と補償後に残る歪み、判定を誤りやすい並び、順伝播モデルと精密 SSFM のずれ、補正モデルの精度とその理由、両者のつながりを図または操作できる HTML にし、`outputs/visualization/` に図・数値・条件を保存する。探索専用で、固定データは train/val だけを読み、シミュレーションは固定データと別の seed を使う。test は、保存済みの報告値を `forward-growth`・`accuracy`・`compare` が読むだけで、計算し直さない。図の一覧と使い方は [パッケージの README](../../src/optical_comm/visualization/README.md) を参照。
 
 ## 所有範囲
 

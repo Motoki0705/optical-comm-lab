@@ -389,5 +389,23 @@ def visualize_influence(
     typer.echo(run_influence(run or LEARNED, power, device=device, out=out))
 
 
+@visualize.command("bridge")
+def visualize_bridge(
+    power: Power = 3.0, run: Models = None, device: str = "auto", out: Out = None
+) -> None:
+    """Whether equalizers score the same on signals made by approximate forward models."""
+    from optical_comm.visualization.bridge import LEARNED, run_bridge
+
+    typer.echo(run_bridge(run or LEARNED, power, device=device, out=out))
+
+
+@visualize.command("compare")
+def visualize_compare(device: str = "auto", out: Out = None) -> None:
+    """Interactive page: cost, accuracy and constellations of any two models."""
+    from optical_comm.visualization.compare import run_compare
+
+    typer.echo(run_compare(device=device, out=out))
+
+
 if __name__ == "__main__":
     app()

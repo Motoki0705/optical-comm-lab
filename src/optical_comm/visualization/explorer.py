@@ -88,6 +88,15 @@ def density_sheet(density: np.ndarray) -> bytes:
     return buffer.getvalue()
 
 
+def embed(template: Path, data: Mapping[str, Any]) -> str:
+    """The HTML template with ``data`` in place of its mark."""
+    html = template.read_text(encoding="utf-8")
+    if html.count(MARK) != 1:
+        raise RuntimeError(f"{template.name} must contain {MARK} once")
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return html.replace(MARK, text.replace("<", "\\u003c"))
+
+
 def page(
     results: Mapping[str, Mapping[float, Follow]],
     *,
@@ -127,8 +136,4 @@ def page(
         "half_band": half_band_hz / 1e9,
         "causes": causes,
     }
-    template = TEMPLATE.read_text(encoding="utf-8")
-    if template.count(MARK) != 1:
-        raise RuntimeError(f"{TEMPLATE.name} must contain {MARK} once")
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    return template.replace(MARK, text.replace("<", "\\u003c"))
+    return embed(TEMPLATE, data)
