@@ -209,6 +209,22 @@ def test_counted_studies_need_power_of_two_frames(tmp_path: Path) -> None:
             assert paper.load_plan(path).dataset.splits["test"].symbols == 15360
 
 
+@pytest.mark.parametrize(("name", "study"), [("direct_bilstm", 1), ("co_lstm", 9), ("kno", 13)])
+def test_counted_studies_need_power_of_two_samples(name, study, tmp_path):
+    """Otherwise the count would fail in the evaluation, after the training."""
+    path = tmp_path / "plan.yaml"
+    values = paper.load_plan(name).source
+    signal = values["channel"]["overrides"].setdefault("signal", {})
+    for sps, accepted in ((10, False), (16, True)):
+        signal["sps_sim"] = sps
+        path.write_text(yaml.safe_dump(values))
+        if accepted:
+            assert paper.load_plan(path).channel.signal.sps_sim == sps
+        else:
+            with pytest.raises(ValueError, match=f"study {study} counts multiplications"):
+                paper.load_plan(path)
+
+
 @pytest.fixture
 def tiny_plan(tmp_path, monkeypatch):
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
