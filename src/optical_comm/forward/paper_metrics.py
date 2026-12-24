@@ -611,8 +611,8 @@ TRANSFORMER_REPORTED = ("NMSE改善率", "Q誤差の改善量")
 
 def transformer_improvement(transformer: Record, baseline: Record) -> Record:
     """Study 8: the Transformer against one baseline, from their records of the same test."""
-    shared = ("study_id", "split", "dataset_id", "power_dbm", "n_spans")
-    shared += ("test_frames", "test_symbols_sha256", "launch_sha256")
+    shared = ["study_id", "split", "dataset_id", "power_dbm", "n_spans", "test_frames"]
+    shared += ["test_symbols_sha256", "launch_sha256"]
     if unequal := [key for key in shared if transformer[key] != baseline[key]]:
         raise ValueError(f"the two records differ in {unequal}")
     if (transformer["network"], baseline["network"]) != ("transformer", "bilstm"):
