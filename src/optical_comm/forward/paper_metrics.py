@@ -587,6 +587,7 @@ def _transformer(
         full_band_nmse=_full_band(link, errors["chained"][-1]),
         receivers=receivers,
         reference="Stored span teachers of the test split (complex64), same ASE in both systems",
+        reference_sha256=split.meta["sha256"]["y"],
         test_symbols_sha256=array_sha256(split.tx_symbols),
         launch_sha256=array_sha256(launches),
         test_frames=split.meta["frames"],
@@ -612,7 +613,10 @@ TRANSFORMER_REPORTED = ("NMSE改善率", "Q誤差の改善量")
 def transformer_improvement(transformer: Record, baseline: Record) -> Record:
     """Study 8: the Transformer against one baseline, from their records of the same test."""
     shared = ["study_id", "split", "dataset_id", "power_dbm", "n_spans", "test_frames"]
-    shared += ["test_symbols_sha256", "launch_sha256"]
+    shared += ["test_symbols_sha256", "launch_sha256", "reference_sha256"]
+    records = (transformer, baseline)
+    if missing := [key for key in shared if any(r.get(key) in (None, "", []) for r in records)]:
+        raise ValueError(f"a record does not identify its {missing}")
     if unequal := [key for key in shared if transformer[key] != baseline[key]]:
         raise ValueError(f"the two records differ in {unequal}")
     if (transformer["network"], baseline["network"]) != ("transformer", "bilstm"):

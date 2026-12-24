@@ -497,7 +497,7 @@ done
 | [fdd_transformer_bilstm](../../configs/forward/paper/fdd_transformer_bilstm.yaml) | FDD-BiLSTM | 全15 | 網だけを変えた比較相手 |
 | [fdd_transformer_bilstm_span1](../../configs/forward/paper/fdd_transformer_bilstm_span1.yaml) | FDD-BiLSTM | 第1のみ | Yang 2022（研究3）と同じ学習スパンの比較相手 |
 
-比較相手の2計画は `base: fdd_transformer` を指定し、書いていない節（教師・チャネル・学習設定）をそこから引き継ぎます。
+比較相手の2計画は `base: fdd_transformer` を指定し、書いていない節（教師・チャネル・学習設定）をそこから引き継ぎます。`base` に書けるのは `configs/forward/paper/` にある同じ研究の計画名だけです。パスや、それ自体が `base` を持つ計画は、教師を作る前に拒否します。
 
 | 区分 | 条件 |
 | --- | --- |
@@ -534,7 +534,7 @@ done
 - 計時は1スパンだけです。どのスパンも同じ写像なので、モデルの全リンクはその15倍とみなせます。精密SSFMの計時は `fdd_transformer` の記録にだけ、同じ1スパン・1回で `reference_timing` に残します。
 - 乗算数はFFT長860,160が2のべきでないため null とします。原報の時間比は刻み・系列長・機器が不明なので、並べる比は計算しません。
 
-2つの記録の比較には `paper_metrics.transformer_improvement(Transformerの記録, 比較相手の記録)` を使います。データID・スパン数・電力・試験フレーム・送信シンボルと送信場のハッシュのどれかが違えば拒否します。返す値は1200 kmでの 1−NMSE_T/NMSE_B と、受信ごとの |ΔQ_B|−|ΔQ_T| です。値を出せない項目は null とし、理由を残します。総説の34 %と1.44 dBは、距離・受信方法・定義とも未確認の参考値として添えます。
+2つの記録の比較には `paper_metrics.transformer_improvement(Transformerの記録, 比較相手の記録)` を使います。データID・スパン数・電力・試験フレーム、送信シンボル・送信場・試験用教師 y のハッシュのどれかが違うか、欠けていれば拒否します。データIDは設定だけから決まるので、教師そのものの一致は、読み込み時に照合した y のSHA-256（`reference_sha256`）で確かめます。返す値は1200 kmでの 1−NMSE_T/NMSE_B と、受信ごとの |ΔQ_B|−|ΔQ_T| です。値を出せない項目は null とし、理由を残します。総説の34 %と1.44 dBは、距離・受信方法・定義とも未確認の参考値として添えます。
 
 ### 実行手順（F22b）
 

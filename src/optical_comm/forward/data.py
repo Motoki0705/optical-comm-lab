@@ -578,8 +578,9 @@ def load_span_split(
         raise ValueError(f"{key}: file attributes do not match {dataset_id}/{split}")
     if float(attrs.get("power_dbm", "nan")) != float(power_dbm):
         raise ValueError(f"{key}: power attribute {attrs.get('power_dbm')} != {power_dbm}")
+    recorded = manifest["files"][key]["arrays"]
     if verify:
-        verify_arrays(data, manifest["files"][key]["arrays"], str(dataset_dir / key))
+        verify_arrays(data, recorded, str(dataset_dir / key))
     for value in data.values():
         value.setflags(write=False)
     empty = np.empty(0, dtype=np.complex64)
@@ -596,6 +597,8 @@ def load_span_split(
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],
         "n_spans": int(manifest["channel"]["fiber"]["n_spans"]),
+        # Verified above. The dataset id covers the settings only, not the arrays.
+        "sha256": {name: recorded[name]["sha256"] for name in data} if verify else {},
     }
     return SpanSplit(
         x=data.get("x", empty),

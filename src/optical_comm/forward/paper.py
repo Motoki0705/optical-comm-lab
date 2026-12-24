@@ -18,6 +18,7 @@ from optical_comm.data.storage import (
     default_dataset_root,
     load_config_mapping,
     read_manifest,
+    repo_root,
 )
 from optical_comm.experiments.runner import gpu_lock
 from optical_comm.forward import data, runner, train
@@ -78,10 +79,19 @@ class PaperPlan:
 
 
 def read_plan(name: str | Path) -> tuple[dict[str, Any], Path]:
-    """A plan with ``base`` takes every section that it leaves out from that plan."""
+    """A plan with ``base`` takes every section that it leaves out from that plan.
+
+    The base is the name of a repository plan. It also names the channel and the dataset directory,
+    so a path is refused like in a run name."""
     values, path = load_config_mapping(name, "forward/paper")
     if "base" in values:
-        values = {**load_config_mapping(values["base"], "forward/paper")[0], **values}
+        base = values["base"]
+        runner.check_run_path("paper", base)
+        path_of_base = repo_root() / "configs/forward/paper" / f"{base}.yaml"
+        shared, _ = load_config_mapping(path_of_base, "forward/paper")
+        if "base" in shared or values.get("study", shared["study"]) != shared["study"]:
+            raise ValueError(f"base {base!r} must be a plan of the same study without a base")
+        values = {**shared, **values}
     return values, path
 
 

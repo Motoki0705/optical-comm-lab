@@ -8,12 +8,14 @@ from dataclasses import replace
 from functools import partial
 from itertools import count
 
+import h5py
 import numpy as np
 import pytest
 import torch
 import yaml
 
 from optical_comm.data.generation import frame_seed
+from optical_comm.data.storage import array_sha256
 from optical_comm.evaluation.metrics import q_from_ber
 from optical_comm.forward import (
     evaluate,
@@ -392,6 +394,47 @@ def test_only_a_plan_with_a_base_uses_foreign_teachers(tmp_path):
     path.write_text(yaml.safe_dump({k: v for k, v in values.items() if k != "base"}))
     with pytest.raises(ValueError, match="expected paper_<name> channel"):
         paper.load_plan(path)
+
+
+def test_base_must_be_a_plan_name_before_anything_is_written(tmp_path, monkeypatch):
+    """Study 13 restricts no names, so the base alone decides where its teachers would go."""
+    work, root = tmp_path / "work", tmp_path / "data" / "root"
+    (work / "sub").mkdir(parents=True)
+    root.mkdir(parents=True)
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(root))
+    monkeypatch.setattr(paper.data, "_simulate_file", lambda *a: pytest.fail("generation started"))
+    values, _ = paper.load_config_mapping("kno", "forward/paper")
+    # Every base below is a readable plan, so nothing but its form is wrong.
+    for file in (work / "sub" / "other", tmp_path / "other"):
+        file.write_text(yaml.safe_dump(values))
+    path = work / "plan.yaml"
+    for base in ("sub/other", "../other", "sub/../../other", str(tmp_path / "other"), "..", ""):
+        name = f"paper_{base}"
+        dataset = dict(values["dataset"], channel=name, name=f"fwd_{name}")
+        path.write_text(yaml.safe_dump(dict(values, base=base, dataset=dataset)))
+        before = sorted(tmp_path.rglob("*"))
+        with pytest.raises(ValueError, match="single run name"):
+            paper.main(["--plan", str(path), "generate", "--device", "cpu"])
+        assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_base_is_a_repository_plan_of_the_same_study_without_a_base(tmp_path, monkeypatch):
+    raw, _ = paper.load_config_mapping(WIDE_LSTM, "forward/paper")
+    kno, _ = paper.load_config_mapping("kno", "forward/paper")
+    names = dict(channel="paper_fdd_bilstm", name="fwd_paper_fdd_bilstm")
+    foreign = dict(kno, base="fdd_bilstm", dataset=dict(kno["dataset"], **names))
+    path = tmp_path / "plan.yaml"
+    for values in (dict(raw, base=WIDE_LSTM), foreign):
+        path.write_text(yaml.safe_dump(values))
+        with pytest.raises(ValueError, match="plan of the same study without a base"):
+            paper.load_plan(path)
+    # A file of the same name in the working directory is not the base.
+    expected = paper.load_plan(WIDE).dataset_id
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / WIDE).write_text("study: 13")
+    path.write_text(yaml.safe_dump(raw))
+    assert paper.load_plan(path).dataset_id == expected
 
 
 # ------------------------------------------------------------------ teacher step check
@@ -1062,6 +1105,9 @@ def test_transformer_family_runs_on_one_dataset(tiny, teachers, monkeypatch):
         assert file["simulate_frame_check"]["spans_checked"] == 1
 
     r = records[WIDE]
+    # The hash that the loader checked, so the record names the arrays that it was compared with.
+    stored = manifest["files"][f"{power_dir(2.5)}/test.h5"]["arrays"]
+    assert r["reference_sha256"] == stored["y"]["sha256"]
     assert r["study_id"] == 8 and r["ase"] and "status" not in r
     assert {k: v["value"] for k, v in r["reported_values"].items()} == {
         "NMSE改善率": 34,
@@ -1087,7 +1133,7 @@ def test_transformer_family_runs_on_one_dataset(tiny, teachers, monkeypatch):
         paper_metrics.transformer_improvement(other, r)
 
 
-def test_transformer_errors_and_improvement(tiny, monkeypatch):
+def test_transformer_errors_and_improvement(tiny, teachers, tmp_path, monkeypatch):
     p = tiny_wide(tiny, monkeypatch, WIDE)
     propagate = ForwardLink.reference_span
     ref = measure(p, "precise", physics.precise)
@@ -1144,30 +1190,74 @@ def test_transformer_errors_and_improvement(tiny, monkeypatch):
         "n_spans": 14,
         "test_symbols_sha256": "0" * 64,
         "launch_sha256": "0" * 64,
+        "reference_sha256": "0" * 64,
         "test_frames": small["test_frames"][::-1] + [None],
     }.items():
-        with pytest.raises(ValueError, match=key):
+        with pytest.raises(ValueError, match=f"differ in .*{key}"):
             paper_metrics.transformer_improvement(small, dict(large, **{key: other}))
+
+    # Teachers of the same settings and seeds, but with other stored outputs.
+    fresh = tmp_path / "fresh"
+    shutil.copytree(teachers / p.dataset_id, fresh / p.dataset_id)
+    key = f"{power_dir(2.5)}/test.h5"
+    with h5py.File(fresh / p.dataset_id / key, "r+") as file:
+        file["y"][0, -1, 0, 0] *= 1.001
+        changed = array_sha256(file["y"][()])
+    path = fresh / p.dataset_id / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["files"][key]["arrays"]["y"]["sha256"] = changed
+    path.write_text(json.dumps(manifest))
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(fresh))
+    other = dict(measure(p, "other_teachers", tone(0.2)), network="bilstm")
+    assert other["dataset_id"] == small["dataset_id"] and other["reference_sha256"] == changed
+    with pytest.raises(ValueError, match=r"differ in \['reference_sha256'\]"):
+        paper_metrics.transformer_improvement(small, other)
+
+
+IDENTITY = dict(
+    study_id=8,
+    split="test",
+    dataset_id="fwd_paper_fdd_transformer-0",
+    power_dbm=0.0,  # a value, not a missing one
+    n_spans=15,
+    test_frames=[dict(frame=0, seed=dict(entropy="1", spawn_key=[2, 0, 0]))],
+    test_symbols_sha256="1" * 64,
+    launch_sha256="2" * 64,
+    reference_sha256="3" * 64,
+)
+
+
+def comparable(network, q, loaded, status="measured"):
+    """The part of a study 8 record that the comparison reads."""
+    row = dict(
+        error_db=dict(q=q, q_noise_loaded=loaded),
+        error_status=dict(q=status, q_noise_loaded="target_met"),
+    )
+    return dict(
+        IDENTITY,
+        network=network,
+        method=network,
+        full_band_nmse=dict(nmse=0.0 if network == "bilstm" else 0.01, distance_km=1200),
+        receivers={name: row for name in paper_metrics.CODED_RECEIVERS},
+    )
+
+
+@pytest.mark.parametrize("key", IDENTITY)
+def test_transformer_comparison_refuses_unidentified_records(key):
+    pair = comparable("transformer", 0.1, 0.1), comparable("bilstm", 0.2, 0.2)
+    paper_metrics.transformer_improvement(*pair)
+    null = [dict(record, **{key: None}) for record in pair]
+    absent = [{k: v for k, v in record.items() if k != key} for record in pair]
+    for lost in (null, absent):
+        # In either record, or equally in both.
+        for records in ((lost[0], pair[1]), (pair[0], lost[1]), lost):
+            with pytest.raises(ValueError, match=f"does not identify its .*{key}"):
+                paper_metrics.transformer_improvement(*records)
 
 
 def test_transformer_q_error_reduction():
     """|Q error| of the baseline minus that of the Transformer, or why there is none."""
-
-    def record(network, q, loaded, status="measured"):
-        row = dict(
-            error_db=dict(q=q, q_noise_loaded=loaded),
-            error_status=dict(q=status, q_noise_loaded="target_met"),
-        )
-        keys = ("study_id", "split", "dataset_id", "power_dbm", "n_spans", "test_frames")
-        same = dict.fromkeys((*keys, "test_symbols_sha256", "launch_sha256"))
-        return dict(
-            same,
-            network=network,
-            method=network,
-            full_band_nmse=dict(nmse=0.0 if network == "bilstm" else 0.01, distance_km=1200),
-            receivers={name: row for name in paper_metrics.CODED_RECEIVERS},
-        )
-
+    record = comparable
     ours = record("transformer", -0.1, 0.05)
     change = paper_metrics.transformer_improvement(ours, record("bilstm", 0.3, -0.02))
     assert change["nmse_improvement"] is None and change["nmse_skipped"] == "baseline: zero NMSE"
