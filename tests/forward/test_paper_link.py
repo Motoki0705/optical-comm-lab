@@ -24,6 +24,7 @@ from optical_comm.forward.data import power_dir
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models import MODELS, build_model
 from optical_comm.forward.models.ssfm import span_parameters
+from optical_comm.forward.paper_studies import IMDD_PLANS
 from optical_comm.forward.surrogate import chain_count, surrogate_factory
 from optical_comm.forward.teacher_steps import _conditions
 from optical_comm.forward.terminal_training import TerminalFrames
@@ -441,6 +442,17 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     checked = [paper.load_plan(name) for name in names]
     conditions = [_conditions(p, paper.STUDIES[p.study].step_rule) for p in checked]
     assert config_digest(conditions) == "e32d7056740f"
+    # Study 5 as added after that. Only its step check names channels.
+    added = paper.load_plan("ofdm_transformer")
+    plan = added.resolved()
+    assert config_digest([{k: plan[k] for k in keys}]) == "7594d522af54"
+    conditions = _conditions(added, paper.STUDIES[5].step_rule)
+    assert config_digest([conditions]) == "34869d9d9eec" and "channels" in conditions
+    # Study 1 as added last, with a channel of its own in each plan.
+    added = [paper.load_plan(name) for name in IMDD_PLANS]
+    assert config_digest([{k: p.resolved()[k] for k in keys} for p in added]) == "4909424da06d"
+    conditions = [_conditions(p, paper.STUDIES[1].step_rule) for p in added]
+    assert config_digest(conditions) == "2fa1258ed970"
 
     # The common Learned SSFM still learns from single spans, on synthetic pairs.
     spec = train.load_model_spec(NAME)

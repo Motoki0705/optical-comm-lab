@@ -18,7 +18,7 @@ from optical_comm.forward.models import build_model
 from optical_comm.forward.models.operators import _modes
 from optical_comm.forward.models.pino import manakov_residual
 from optical_comm.forward.models.ssfm import span_parameters
-from optical_comm.forward.paper_studies import TRANSFORMER_PLANS
+from optical_comm.forward.paper_studies import IMDD_PLANS, TRANSFORMER_PLANS
 from optical_comm.forward.pino_training import Launches
 from optical_comm.forward.single_polarization import Y_SKIPPED, SinglePolarizationChannel
 from optical_comm.forward.surrogate import LinkMap
@@ -248,9 +248,11 @@ CHECKED = {
     "cgan": (-2.0, 4.5),
     FNO: (-5.0, 5.0),
     PINO: (-3.0, 3.0),
+    "ofdm_transformer": (4.0,),
     "param_seq2seq": (-2.0, 7.0),
     "seq2seq_fdd": (8.5,),
     **dict.fromkeys(TRANSFORMER_PLANS, (2.5,)),
+    **dict.fromkeys(IMDD_PLANS, (0.0, 15.0)),
 }
 
 
