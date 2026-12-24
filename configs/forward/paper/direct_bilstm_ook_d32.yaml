@@ -1,0 +1,17 @@
+# Study 1 with OOK over 80 km at D 32. The channel gives it teachers of its own.
+base: direct_bilstm
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  single_polarization: {gamma_sp_per_w_km: 1.3, intensity_levels: 2}
+  overrides:
+    signal: {symbol_rate_gbaud: 10.0, rolloff: 1.0, sps_sim: 8}
+    fiber: {n_spans: 1, span_length_km: 80.0, dispersion_ps_per_nm_km: 32.0}
+    amplifier: {ase: false}
+    ssfm: {max_step_km: 1.0}
+model:
+  name: direct_bilstm_ook_d32
+  model: direct_bilstm_sp
+  config: {fdd: false, layers: 3, hidden: 80}
+  windows: [11, 17]
+  changes_from_paper: ["Those of direct_bilstm. Only the format or the fibre differs."]
+  assumptions: ["Those of direct_bilstm."]

@@ -38,6 +38,7 @@ from optical_comm.forward.models.overall import (
     DirectConfig,
     ScalarCGAN,
     ScalarCGANConfig,
+    ScalarDirectBiLSTM,
 )
 from optical_comm.forward.models.pino import (
     LinkPINOConfig,
@@ -66,6 +67,7 @@ from optical_comm.forward.models.transformer import (
 MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "bilstm": (BiLSTMSpan, BiLSTMConfig),
     "direct_bilstm": (DirectBiLSTM, DirectConfig),
+    "direct_bilstm_sp": (ScalarDirectBiLSTM, DirectConfig),
     "cgan": (CGAN, CGANConfig),
     "cgan_sp": (ScalarCGAN, ScalarCGANConfig),
     "ofdm_transformer": (OFDMTransformerSpan, OFDMTransformerConfig),
