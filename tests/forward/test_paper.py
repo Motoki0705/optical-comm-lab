@@ -213,13 +213,19 @@ def tiny_plan(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("symbols", [1024, 4096])
-def test_kno_paper_run(tiny_plan, tmp_path, symbols):
+def test_kno_paper_run(tiny_plan, tmp_path, monkeypatch, symbols):
     path, out = tiny_plan("kno", symbols, omit_fdd=symbols == 1024)
     plan = paper.load_plan(path)
     manifest = json.loads((tmp_path / "datasets" / plan.dataset_id / "manifest.json").read_text())
     assert manifest["channel"] == plan.channel.to_dict()
     assert "optical_comm.forward.paper --plan" in manifest["regenerate"]
+    # A study without a step rule needs no check and stores none.
+    monkeypatch.setattr(paper, "compare_steps", lambda *a: pytest.fail("unexpected step check"))
     assert paper.generate(plan, "cpu") == plan.dataset_id
+    assert set(manifest) == {
+        *("dataset_id", "schema_version", "kind", "config", "channel", "channel_hash"),
+        *("seed_rule", "teacher", "regenerate", "files"),
+    }
     argv = ["--plan", str(path), "train", "--device", "cpu"]
     paper.main(argv)
     status = json.loads((out / "run_status.json").read_text())

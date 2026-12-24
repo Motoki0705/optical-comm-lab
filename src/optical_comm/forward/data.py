@@ -382,11 +382,13 @@ def generate(
     channel: ChannelConfig | None = None,
     regenerate: str | None = None,
     file_lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
+    step_check: Mapping[str, Any] | None = None,
 ) -> str:
     """Generate, or verify and reuse, every file; return the dataset id.
 
     ``file_lock`` is entered around the propagation of each file (the shared GPU
-    lock for CUDA runs), so the GPU is released between files.
+    lock for CUDA runs), so the GPU is released between files. ``step_check`` is
+    the passing record of ``forward.teacher_steps``, stored before the first file.
     """
     if channel is None:
         channel = load_channel_config(cfg.channel)
@@ -422,6 +424,9 @@ def generate(
                 manifest["seed_rule"] += "; P=0 for all test powers (shared bits and ASE)"
             if cfg.test_root_seed is not None:
                 manifest["seed_rule"] += "; test only uses test_root_seed and P=0"
+        if step_check is not None and manifest.get("step_check") != step_check:
+            manifest["step_check"] = step_check
+            write_manifest(dataset_dir, manifest)
         for power, split in cfg.files():
             key = f"{power_dir(power)}/{split}.h5"
             path = dataset_dir / key

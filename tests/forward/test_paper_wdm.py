@@ -1,7 +1,9 @@
 """Studies 10 and 14: five-carrier plans on tiny CPU links only, no real teacher or checkpoint."""
 
+import contextlib
 import json
 import math
+import shutil
 from dataclasses import replace
 from functools import partial
 
@@ -374,22 +376,36 @@ def teachers(tmp_path_factory):
     return tmp_path_factory.mktemp("teachers")
 
 
+# One step per span is far from converged, and these teachers only exercise the code.
+# Uncorrelated fields of equal power have NMSE 2.
+TINY_LIMITS = {SEQ: dict(max_nmse=2.1), CODED: dict(max_nmse=2.1, max_snr_db=12.0)}
+
+
 @pytest.fixture
 def tiny(tmp_path, teachers, monkeypatch):
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "outputs"))
     monkeypatch.setenv("NLC_DATASET_ROOT", str(teachers))
 
-    def grid(span, *args):
-        return np.array([span.length])
+    # The teacher's distance cap covers one span, in both independent propagation
+    # paths. The paper's fixed step keeps its ratio to the cap: 2 or 10 per span.
+    caps = {}
 
-    # One teacher step per span in both independent propagation paths.
+    def grid(span, power_w, max_phase_rad, max_step):
+        return np.full(round(caps["teacher"] / max_step), span.length * max_step / caps["teacher"])
+
     monkeypatch.setattr(link, "nonlinear_phase_steps", grid)
     monkeypatch.setattr(pipeline, "nonlinear_phase_steps", grid)
     quick = partial(paper_metrics.timing.measure, warmup=0, repeats=1)
     monkeypatch.setattr(paper_metrics.timing, "measure", quick)
 
     def make(name, symbols, batch):
-        values = paper.load_plan(name).source
+        real = paper.load_plan(name)
+        caps["teacher"] = 1000 * real.channel.ssfm.max_step_km
+        # Generation runs the real check at this size, with limits that fit it.
+        study = paper.STUDIES[real.study]
+        rule = replace(study.step_rule, **TINY_LIMITS[name])
+        monkeypatch.setitem(paper.STUDIES, real.study, replace(study, step_rule=rule))
+        values = real.source
         for spec in values["dataset"]["splits"].values():
             spec.update(frames=1, symbols=symbols)
         values["model"]["config"].update(hidden=4, layers=1)
@@ -462,6 +478,122 @@ def measure(plan, label, factory):
 
 def tiny_seq(tiny):
     return tiny(SEQ, 4200, 600)
+
+
+def use_rule(monkeypatch, study, **changes):
+    entry = paper.STUDIES[study]
+    rule = replace(entry.step_rule, **changes)
+    monkeypatch.setitem(paper.STUDIES, study, replace(entry, step_rule=rule))
+
+
+def test_failed_step_check_leaves_no_dataset(tiny, tmp_path, monkeypatch, capsys):
+    p = tiny_seq(tiny)
+    fresh = tmp_path / "fresh"
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(fresh))
+    use_rule(monkeypatch, 10, max_nmse=0.0037 / 100)  # the study's own limit
+    monkeypatch.setattr(paper.data, "generate", lambda *a, **k: pytest.fail("teacher generation"))
+    capsys.readouterr()
+    with pytest.raises(RuntimeError, match="study 10: the teacher step error"):
+        paper.main(["--plan", p.dataset.source, "generate", "--device", "cpu"])
+    record = json.loads(capsys.readouterr().out)
+    assert not record["passed"] and record["nmse_link"] > record["max_nmse"]
+    assert not fresh.exists()
+
+
+def test_generation_runs_the_step_check_first_and_reuses_it(tiny, tmp_path, monkeypatch, capsys):
+    p = tiny_seq(tiny)
+    fresh = tmp_path / "fresh"
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(fresh))
+    compare, simulate = paper.compare_steps, paper.data._simulate_file
+    events, held = [], []
+
+    @contextlib.contextmanager
+    def lock(device):
+        # The GPU lock is not reentrant: a nested one would wait for itself.
+        assert device == "cpu" and not held
+        held.append(True)
+        yield
+        held.pop()
+
+    def checked(*args):
+        assert held and not fresh.exists()
+        events.append("check")
+        return compare(*args)
+
+    def simulated(cfg, channel, power, split, device):
+        manifest = json.loads((fresh / p.dataset_id / "manifest.json").read_text())
+        assert held and manifest["step_check"]["passed"]
+        events.append(split)
+        return simulate(cfg, channel, power, split, device)
+
+    monkeypatch.setattr(paper, "_lock", lock)
+    monkeypatch.setattr(paper, "compare_steps", checked)
+    monkeypatch.setattr(paper.data, "_simulate_file", simulated)
+    capsys.readouterr()
+    assert paper.generate(p, "cpu") == p.dataset_id
+    assert events == ["check", "train", "val", "test"]
+    path = fresh / p.dataset_id / "manifest.json"
+    record = json.loads(path.read_text())["step_check"]
+    assert record == json.loads(capsys.readouterr().out.splitlines()[0])
+    assert record["channel_hash"] == p.channel.config_hash() and record["n_symbols"] == 4200
+    # Training frame 0 at 8.5 dBm, never a test seed.
+    assert record["launch_seed"] == {"entropy": "780010", "spawn_key": [0, 1008500, 0]}
+    assert (record["power_dbm"], record["fine_step_km"], record["max_nmse"]) == (8.5, 0.005, 2.1)
+
+    # The stored record answers for the same plan, also when a file is missing.
+    before = path.read_bytes()
+    paper.generate(p, "cpu")
+    assert events[4:] == [] and path.read_bytes() == before
+    (fresh / p.dataset_id / power_dir(8.5) / "val.h5").unlink()
+    paper.generate(p, "cpu")
+    assert events[4:] == ["val"]
+
+
+ALTERED_CHECKS = {
+    "missing": None,
+    "failed": {"passed": False},
+    "study": {"study_id": 14},
+    "channel": {"channel_hash": "0" * 64},
+    "length": {"n_symbols": 16800},
+    "seed": {"launch_seed": {"entropy": "780010", "spawn_key": [0, 1008500, 1]}},
+    "power": {"power_dbm": 5.0},
+    "reference": {"fine_step_km": 0.01},
+    "limit": {"max_nmse": 3.0},
+    "snr_limit": {"max_snr_db": 1.0},
+    "receivers": {"receivers": ["cdc"]},
+    "measured": {"nmse_by_span": [0.1] * 14 + [2.2]},
+    "spans": {"nmse_by_span": [0.1] * 14},
+    "no_measurement": {"nmse_by_span": []},
+}
+
+
+@pytest.mark.parametrize("change", ALTERED_CHECKS.values(), ids=ALTERED_CHECKS)
+def test_altered_step_check_is_repeated(tiny, teachers, tmp_path, monkeypatch, change):
+    p = tiny_seq(tiny)
+    fresh = tmp_path / "fresh"
+    shutil.copytree(teachers / p.dataset_id, fresh / p.dataset_id)
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(fresh))
+    path = fresh / p.dataset_id / "manifest.json"
+    good = json.loads(path.read_text())
+    altered = {k: v for k, v in good.items() if k != "step_check"}
+    if change is not None:
+        altered["step_check"] = good["step_check"] | change
+    path.write_text(json.dumps(altered))
+    result, calls = dict(good["step_check"], passed=False), []
+
+    def compare(plan, rule, device):
+        calls.append(plan.dataset_id)
+        return result
+
+    monkeypatch.setattr(paper, "compare_steps", compare)
+    with pytest.raises(RuntimeError, match="study 10: the teacher step error"):
+        paper.generate(p, "cpu")
+    assert json.loads(path.read_text()) == altered
+    result["passed"] = True
+    paper.generate(p, "cpu")
+    assert json.loads(path.read_text()) == good
+    paper.generate(p, "cpu")
+    assert calls == [p.dataset_id] * 2
 
 
 def test_seq2seq_run_reload_and_evaluate_once(tiny, monkeypatch):

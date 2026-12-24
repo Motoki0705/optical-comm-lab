@@ -13,13 +13,18 @@ from typing import Any
 
 import torch
 
-from optical_comm.data.storage import load_config_mapping
+from optical_comm.data.storage import (
+    MANIFEST_NAME,
+    default_dataset_root,
+    load_config_mapping,
+    read_manifest,
+)
 from optical_comm.experiments.runner import gpu_lock
 from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
-from optical_comm.forward.teacher_steps import compare_steps
+from optical_comm.forward.teacher_steps import compare_steps, record_holds
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
 
@@ -115,7 +120,23 @@ def check_steps(plan: PaperPlan, device: str) -> dict[str, Any]:
     return record
 
 
+def _step_check(plan: PaperPlan, device: str) -> dict[str, Any] | None:
+    """The passing record that these teachers need, from their manifest or from a new check."""
+    rule = STUDIES[plan.study].step_rule
+    if rule is None:
+        return None
+    directory = default_dataset_root() / plan.dataset_id
+    if (directory / MANIFEST_NAME).is_file():
+        record = read_manifest(directory).get("step_check")
+        if record_holds(plan, rule, record):
+            print(f"step check of {plan.dataset_id} already passed", flush=True)
+            return record
+    return check_steps(plan, device)
+
+
 def generate(plan: PaperPlan, device: str) -> str:
+    # Finish the check, and release its GPU lock, before any teacher file or directory.
+    step_check = _step_check(plan, device)
     source = shlex.quote(data._relative(plan.dataset.source))
     return data.generate(
         plan.dataset,
@@ -123,7 +144,8 @@ def generate(plan: PaperPlan, device: str) -> str:
         channel=plan.channel,
         regenerate=f"python -m optical_comm.forward.paper --plan {source} generate"
         f" --device {shlex.quote(device)}",
-        file_lock=gpu_lock if torch.device(device).type == "cuda" else contextlib.nullcontext,
+        file_lock=lambda: _lock(device),
+        step_check=step_check,
     )
 
 

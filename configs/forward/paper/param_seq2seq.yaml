@@ -29,7 +29,7 @@ model:
     - "Shi 2025, Opt. Express 33, 40851. 5 channels, 30 GBd, 50 GHz, RRC 0.1, 80 km spans, 800 km, NF 5 dB, 20 sps, Seq2Seq-FDD (3 layers, width 80) with four link codes expanded to 16 of 96 inputs, 20+20+20 then 40+300+40, inference 40+1000+40."
     - "Only the experiment with varying power. Training 1.5 / 3.54 / 4.68 / 5.19 / 5.64 / 6.05 dBm per channel, test -2 to +7 dBm in 0.5 dB steps. Rate, spacing and span length stay fixed, so three codes are constant and only act as a bias."
     - "300000 training symbols per power instead of 61440 x 4 seeds = 245760."
-    - "Teacher steps of at most 0.05 degrees and 0.1 km instead of a fixed 0.01 km or at most 0.005 of nonlinear phase. check-steps compares 0.1 and 0.01 km before training."
+    - "Teacher steps of at most 0.05 degrees and 0.1 km instead of a fixed 0.01 km or at most 0.005 of nonlinear phase. The step check compares 0.1 and 0.01 km before the first teacher."
     - "Common Adam, normalized MSE, budget and validation selection instead of Smooth L1 and 500 epochs."
   assumptions:
     - "DP-16QAM. Modulation unconfirmed."

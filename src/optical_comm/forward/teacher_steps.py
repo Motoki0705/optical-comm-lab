@@ -4,7 +4,8 @@ The teachers use the 0.05 degree phase rule with a distance cap, which is far
 cheaper than the fixed step of the wide-band papers. This check propagates one
 training frame with both, on the same ASE, and refuses the plan when the
 difference is not negligible against the accuracy the study compares. It never
-reads a test seed, a stored teacher or a model.
+reads a test seed, a stored teacher or a model. ``paper.generate`` requires a
+passing record before it writes any teacher and keeps it in the manifest.
 
 Equal steps ``h`` add up spurious four-wave mixing once its phase mismatch over
 one step reaches ``2 pi``. Three waves inside an occupied bandwidth ``B`` reach at
@@ -17,10 +18,11 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
 
 from optical_comm.data.generation import frame_seed
@@ -53,6 +55,48 @@ class StepRule:
     receivers: Sequence[str] = ()
 
 
+def _launch_seed(plan: PaperPlan) -> np.random.SeedSequence:
+    key = max(plan.training.powers_dbm)
+    return frame_seed(plan.dataset.seed_root("train"), "train", key, 0)
+
+
+def _conditions(plan: PaperPlan, rule: StepRule) -> dict[str, Any]:
+    """What a record must share with a plan, in the form that JSON returns."""
+    seed = _launch_seed(plan)
+    return {
+        "study_id": plan.study,
+        "channel_hash": plan.channel.config_hash(),
+        "n_symbols": plan.dataset.splits["train"].symbols,
+        "launch_seed": {"entropy": str(seed.entropy), "spawn_key": list(seed.spawn_key)},
+        **asdict(rule),
+        "receivers": list(rule.receivers),
+    }
+
+
+def _within_limits(
+    rule: StepRule, nmse: Sequence[float | None], snr: Mapping[str, float | None]
+) -> bool:
+    if not all(v is not None and v <= rule.max_nmse for v in nmse):
+        return False
+    limit = rule.max_snr_db
+    return limit is None or (
+        snr.keys() == set(rule.receivers)
+        and all(v is not None and abs(v) <= limit for v in snr.values())
+    )
+
+
+def record_holds(plan: PaperPlan, rule: StepRule, record: Mapping[str, Any] | None) -> bool:
+    """Whether a stored record still answers for this plan. ``passed`` alone does not."""
+    if not record or record.get("passed") is not True:
+        return False
+    nmse = record.get("nmse_by_span", ())
+    return (
+        all(record.get(key) == value for key, value in _conditions(plan, rule).items())
+        and len(nmse) == plan.channel.fiber.n_spans
+        and _within_limits(rule, nmse, record.get("delta_snr_db", {}))
+    )
+
+
 @torch.no_grad()
 def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any]:
     """Full-band NMSE after every span, both fields starting from the same launch."""
@@ -63,14 +107,12 @@ def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any
     fine = ForwardLink.build(fine_channel, rule.power_dbm, symbols, device)
     if fine.steps.size < 2 * teacher.steps.size:
         raise ValueError("the fine grid must have at least twice the teacher's steps")
-    key = max(plan.training.powers_dbm)
-    seed = frame_seed(plan.dataset.seed_root("train"), "train", key, 0)
+    seed = _launch_seed(plan)
     _, tx, x = fine.launch(seed)
     errors = evaluate.SpanErrors(range(1, fine.n_spans + 1))
     fields = errors.advance(fine, teacher.reference_span, seed, x, x, 0, fine.n_spans)
     nmse = [row["nmse"] for row in errors.report()["chained"]]
-    passed = all(v is not None and v <= rule.max_nmse for v in nmse)
-    snr = {}
+    snr: dict[str, float | None] = {}
     if rule.max_snr_db is not None and None not in fields:
         window = evaluate.eval_positions(symbols, evaluate.GUARD_SYMBOLS)
         for name in rule.receivers:
@@ -82,25 +124,17 @@ def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any
                 for y in fields
             )
             snr[name] = None if a is None or b is None else b - a
-            passed &= snr[name] is not None and abs(snr[name]) <= rule.max_snr_db
     return {
-        "study_id": plan.study,
-        "channel_hash": plan.channel.config_hash(),
-        "power_dbm": rule.power_dbm,
-        "n_symbols": symbols,
+        **_conditions(plan, rule),
         "teacher_steps_per_span": int(teacher.steps.size),
         "teacher_max_step_km": float(teacher.steps.max()) / 1000,
         "fine_steps_per_span": int(fine.steps.size),
-        "fine_step_km": rule.fine_step_km,
         "longest_step_km": longest_step_km(plan.channel),
         "nmse_by_span": nmse,
         "nmse_one_span": nmse[0],
         "nmse_link": nmse[-1],
-        "max_nmse": rule.max_nmse,
         "delta_snr_db": snr,
-        "max_snr_db": rule.max_snr_db,
-        "basis": rule.basis,
-        "passed": passed,
+        "passed": _within_limits(rule, nmse, snr),
         "device": device,
         "runtime_s": time.perf_counter() - started,
     }

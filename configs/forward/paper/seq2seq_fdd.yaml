@@ -24,7 +24,7 @@ model:
   pads: [200]
   changes_from_paper:
     - "Shi 2025, Opt. Lett. 50, 2286. 5 channels, DP-16QAM, 140 GBd, 150 GHz, RRC 0.05, +8.5 dBm per channel, 80 km spans, NF 5 dB, 20 sps, linear physics plus a 3-layer BiLSTM (input 80, hidden 240), 20+20+20 then k = 600 for 4.5% of stage 1's updates."
-    - "Teacher steps of at most 0.05 degrees and 0.01 km. The paper uses at most 0.005 of nonlinear phase and a fixed 0.005 km. check-steps compares 0.01 and 0.005 km before training."
+    - "Teacher steps of at most 0.05 degrees and 0.01 km. The paper uses at most 0.005 of nonlinear phase and a fixed 0.005 km. The step check compares 0.01 and 0.005 km before the first teacher."
     - "Common Adam, normalized MSE, budget and validation selection. 16800 instead of 250000 symbols per test frame."
   assumptions:
     - "15 spans = 1200 km, the distance of the reported NMSE 0.0037. ASE on in both systems with the same realization. ASE treatment of the reported NMSE unconfirmed."
