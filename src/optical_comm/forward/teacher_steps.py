@@ -106,7 +106,11 @@ def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any
     teacher = ForwardLink.build(plan.channel, rule.power_dbm, symbols, device)
     fine = ForwardLink.build(fine_channel, rule.power_dbm, symbols, device)
     if fine.steps.size < 2 * teacher.steps.size:
-        raise ValueError("the fine grid must have at least twice the teacher's steps")
+        raise ValueError(
+            f"the fine grid must have at least twice the teacher's steps, found {fine.steps.size} "
+            f"against {teacher.steps.size}. Lower fine_step_km of the study's step rule together "
+            "with the teacher's distance cap. The reference is then finer than the paper's step"
+        )
     seed = _launch_seed(plan)
     _, tx, x = fine.launch(seed)
     errors = evaluate.SpanErrors(range(1, fine.n_spans + 1))

@@ -197,7 +197,8 @@ def test_coded_plan():
     train_split, val, test = (p.dataset.splits[s] for s in ("train", "val", "test"))
     assert (train_split.frames, val.frames, test.frames) == (2, 1, 4)
     assert {s.symbols for s in p.dataset.splits.values()} == {15000} and 15000 * 50 / 30 == 25000
-    assert train_split.frames * ch.fiber.n_spans * 15000 == 300_000  # symbols per power
+    assert train_split.frames * ch.fiber.n_spans * 15000 == 300_000
+    # 30000 independent symbols per power, each counted at all 10 spans.
     assert ch.cd_memory_symbols() + 2 * evaluate.GUARD_SYMBOLS < 15000
     # The test frames share one power key and come from a separate root seed.
     assert test.powers_dbm == (3.5,) and not test.store_spans
@@ -337,7 +338,7 @@ def test_step_check_compares_the_same_launch_and_ase():
     ]
     assert record["nmse_by_span"] == pytest.approx(expected, rel=1e-9)
     assert 0 < record["nmse_one_span"] < record["nmse_link"] and record["passed"]
-    with pytest.raises(ValueError, match="twice the teacher"):
+    with pytest.raises(ValueError, match="twice the teacher.*Lower fine_step_km .*distance cap"):
         compare_steps(plan, replace(rule, fine_step_km=7.0), "cpu")
 
 
