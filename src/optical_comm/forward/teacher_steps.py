@@ -10,7 +10,9 @@ passing record before it writes any teacher and keeps it in the manifest.
 The step grid follows the launch power: a lower power has longer steps, so a small
 error at a high power does not bound the error at a low one. The check therefore
 runs at the lowest and the highest power at which the plan uses the precise SSFM
-(``PaperPlan.step_check_powers``), and every one of them must pass.
+(``PaperPlan.step_check_powers``), and every one of them must pass. When the evaluation
+leaves the teachers' channel, for a longer link or another peak power, the rule names
+the channels to check (``StepRule.channels``), and every one of them must pass as well.
 
 Equal steps ``h`` add up spurious four-wave mixing once its phase mismatch over
 one step reaches ``2 pi``. Three waves inside an occupied bandwidth ``B`` reach at
@@ -34,17 +36,21 @@ from optical_comm.data.generation import frame_seed
 from optical_comm.evaluation.metrics import snr_db
 from optical_comm.forward import evaluate
 from optical_comm.forward.link import ForwardLink
-from optical_comm.simulation.config import ChannelConfig
+from optical_comm.simulation.channels import AnyChannelConfig
+from optical_comm.simulation.ofdm.config import OfdmChannelConfig
 
 if TYPE_CHECKING:
     from optical_comm.forward.paper import PaperPlan
 
 
-def longest_step_km(channel: ChannelConfig) -> float:
+def longest_step_km(channel: AnyChannelConfig) -> float:
     """First resonance of spurious four-wave mixing between equal steps, over the WDM band."""
     signal = channel.signal
     band_ghz = (signal.n_channels - 1) * signal.channel_spacing_ghz
-    band_ghz += (1 + signal.rolloff) * signal.symbol_rate_gbaud
+    if isinstance(channel, OfdmChannelConfig):
+        band_ghz += channel.ofdm.occupied_bandwidth_hz / 1e9
+    else:
+        band_ghz += (1 + signal.rolloff) * signal.symbol_rate_gbaud
     return 1e-3 / (2 * math.pi * abs(channel.beta2) * (band_ghz * 1e9) ** 2)
 
 
@@ -58,6 +64,8 @@ class StepRule:
     max_snr_db: float | None = None  # centre-channel SNR difference after each receiver
     receivers: Sequence[str] = ()
     n_symbols: int | None = None  # a shorter frame than the teachers', stored as ``n_symbols``
+    # Overrides of the plan's channel, each of them checked. Empty: the teachers' channel only.
+    channels: Sequence[Mapping[str, Mapping[str, Any]]] = ()
 
 
 def _symbols(plan: PaperPlan, rule: StepRule) -> int:
@@ -78,15 +86,30 @@ def _conditions(plan: PaperPlan, rule: StepRule) -> dict[str, Any]:
     """What a record must share with a plan, in the form that JSON returns."""
     seed = _launch_seed(plan)
     rule = replace(rule, n_symbols=_symbols(plan, rule))
+    limits = asdict(rule) | {"channels": list(rule.channels)}
+    if not rule.channels:
+        del limits["channels"]  # records of the other studies have no such entry
     return {
         "study_id": plan.study,
         "channel_hash": plan.channel.config_hash(),
         "n_symbols": rule.n_symbols,
         "launch_seed": {"entropy": str(seed.entropy), "spawn_key": list(seed.spawn_key)},
         "powers_dbm": list(plan.step_check_powers),
-        **asdict(rule),
+        **limits,
         "receivers": list(rule.receivers),
     }
+
+
+def _points(plan: PaperPlan, rule: StepRule) -> list[tuple[PaperPlan, dict[str, Any]]]:
+    """The plan on every channel to check, with what identifies the point in the record."""
+    return [
+        (
+            replace(plan, channel=plan.channel.with_overrides(change)) if change else plan,
+            {"power_dbm": power, **({"channel": change} if change else {})},
+        )
+        for change in rule.channels or ({},)
+        for power in plan.step_check_powers
+    ]
 
 
 def _within_limits(
@@ -105,21 +128,25 @@ def record_holds(plan: PaperPlan, rule: StepRule, record: Mapping[str, Any] | No
     """Whether a stored record still answers for this plan. ``passed`` alone does not."""
     if not record or record.get("passed") is not True:
         return False
-    points = record.get("points", ())
+    points, expected = record.get("points", ()), _points(plan, rule)
     return (
         all(record.get(key) == value for key, value in _conditions(plan, rule).items())
-        and [point.get("power_dbm") for point in points] == list(plan.step_check_powers)
+        and len(points) == len(expected)
         and all(
-            len(point.get("nmse_by_span", ())) == plan.channel.fiber.n_spans
+            {key: point.get(key) for key in ("power_dbm", "channel") if key in point} == label
+            and len(point.get("nmse_by_span", ())) == checked.channel.fiber.n_spans
             and _within_limits(rule, point["nmse_by_span"], point.get("delta_snr_db", {}))
-            for point in points
+            for point, (checked, label) in zip(points, expected, strict=True)
         )
     )
 
 
 def compare_steps(plan: PaperPlan, rule: StepRule, device: str) -> dict[str, Any]:
-    """The same symbols and ASE at every power of the plan's check. One failure fails it."""
-    points = [_compare_at(plan, rule, power, device) for power in plan.step_check_powers]
+    """The same seed at every power and channel of the plan's check. One failure fails it."""
+    points = [
+        {**label, **_compare_at(checked, rule, label["power_dbm"], device)}
+        for checked, label in _points(plan, rule)
+    ]
     return {
         **_conditions(plan, rule),
         "longest_step_km": longest_step_km(plan.channel),

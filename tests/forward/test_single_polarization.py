@@ -2,6 +2,7 @@
 
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -9,7 +10,7 @@ import torch
 
 from optical_comm.data.generation import frame_seed
 from optical_comm.data.storage import read_manifest
-from optical_comm.forward import complexity, data, evaluate, physics, surrogate, train
+from optical_comm.forward import complexity, data, evaluate, ofdm, physics, surrogate, train
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.models.base import (
     SpanContext,
@@ -21,9 +22,12 @@ from optical_comm.forward.models.base import (
 from optical_comm.forward.single_polarization import (
     Y_SKIPPED,
     SinglePolarizationChannel,
+    SinglePolarizationOfdmChannel,
     channel_from_dict,
 )
+from optical_comm.simulation.channels import load_channel
 from optical_comm.simulation.config import load_channel_config
+from optical_comm.simulation.ofdm.transmitter import pilot_symbols, training_grid, transmit_ofdm
 
 SEED = np.random.SeedSequence(5)
 C, H = 299_792_458.0, 6.62607015e-34
@@ -47,6 +51,27 @@ def scalar_channel(*, ase=True, spans=2, step_km=0.5, **section):
         "scalar",
     )
     return SinglePolarizationChannel.wrap(base, {"gamma_sp_per_w_km": 1.3, **section})
+
+
+def ofdm_channel(*, ase=True, spans=2, step_km=0.5, fft=256):
+    base = load_channel("ofdm_dp16qam_32gsps_20x80km").with_overrides(
+        {
+            "ofdm": {
+                "sample_rate_gsps": 30.0,
+                "fft_size": fft,
+                "cyclic_prefix": fft // 4,
+                "guard_subcarriers_low": 0,
+                "guard_subcarriers_high": 0,
+                "pilot_subcarriers": 1,
+                "training_symbols": 2,
+            },
+            "fiber": {"n_spans": spans, "beta3_ps3_per_km": 0.157},
+            "amplifier": {"ase": ase},
+            "ssfm": {"max_step_km": step_km},
+        },
+        "ofdm",
+    )
+    return SinglePolarizationOfdmChannel.wrap(base, {"gamma_sp_per_w_km": 1.3})
 
 
 def scalar_split_step(x, channel, gamma_per_w_km, noises, steps=800):
@@ -102,6 +127,89 @@ def test_channel_carries_gamma_and_conversion():
         channel.with_overrides({"signal": {"n_channels": 3, "channel_spacing_ghz": 40.0}})
     with pytest.raises(ValueError, match="gamma_sp_per_w_km"):
         SinglePolarizationChannel.wrap(dual, {"gamma": 1.3})
+
+
+def test_ofdm_channel_round_trip_and_unsupported_combinations():
+    channel = ofdm_channel()
+    values = json.loads(json.dumps(channel.to_dict()))
+    assert values["fiber"]["gamma_per_w_km"] == pytest.approx(1.3 * 9 / 8)
+    assert channel_from_dict(values) == channel and "ofdm" in values
+    longer = channel.with_overrides({"fiber": {"n_spans": 9}, "ofdm": {"fft_size": 512}})
+    assert isinstance(longer, SinglePolarizationOfdmChannel)
+    assert (longer.fiber.n_spans, longer.ofdm.fft_size, longer.gamma_sp_per_w_km) == (9, 512, 1.3)
+    dual = load_channel("ofdm_dp16qam_32gsps_20x80km")
+    assert channel_from_dict(dual.to_dict()) == dual
+    # Neither waveform is ever taken for the other one.
+    with pytest.raises(ValueError, match="wraps ChannelConfig only"):
+        SinglePolarizationChannel.wrap(dual, {"gamma_sp_per_w_km": 1.3})
+    with pytest.raises(ValueError, match="wraps OfdmChannelConfig only"):
+        SinglePolarizationOfdmChannel.wrap(scalar_channel(), {"gamma_sp_per_w_km": 1.3})
+    with pytest.raises(ValueError, match="single polarization only"):
+        ForwardLink.build(dual, 0.0, 960, "cpu")
+    for samples in (640, 1000):  # no data symbol, and a broken OFDM symbol
+        with pytest.raises(ValueError, match="DAC samples"):
+            ForwardLink.build(channel, 0.0, samples, "cpu").launch(SEED)
+    link = ForwardLink.build(channel, 0.0, 960, "cpu")
+    _, tx, x = link.launch(SEED)
+    with pytest.raises(ValueError, match="no CDC receiver"):
+        evaluate.recovered_symbols(x.numpy(), tx, link, "cdc")
+
+
+@pytest.mark.parametrize("fft", [256, 2048])
+def test_ofdm_launch_is_the_shared_waveform(fft):
+    channel = ofdm_channel(fft=fft)
+    link = ForwardLink.build(channel, 4.0, 7680, "cpu")
+    bits, symbols, x0 = link.launch(SEED)
+    count = 7680 // (fft + fft // 4) - 2  # two training symbols
+    assert symbols.shape == (1, count * (fft - 1)) and bits.shape == (*symbols.shape, 4)
+    shared = transmit_ofdm(channel, 4.0, symbols.size, SEED)
+    assert np.array_equal(symbols[0], shared[1][0].ravel())
+    assert np.array_equal(x0[0].numpy(), math.sqrt(2) * shared[2][0]) and not x0[1].any()
+    power = 1e-3 * 10**0.4
+    assert float(x0[0].abs().square().mean()) == pytest.approx(power, rel=0.03)
+    # Every subcarrier of every OFDM symbol, written out as the inverse transform.
+    k = np.arange(-(fft // 2), fft // 2)
+    grid = np.insert(
+        symbols[0].reshape(count, -1), fft // 2, pilot_symbols(channel.ofdm, count)[0].T, 1
+    )
+    grid = np.concatenate((training_grid(channel.ofdm)[0], grid))
+    n = np.arange(-(fft // 4), fft)
+    row = np.exp(2j * np.pi * np.outer(n, k) / fft) @ grid[-1] / math.sqrt(fft)
+    np.testing.assert_allclose(x0[0, ::4].numpy()[-n.size :], math.sqrt(power) * row, atol=1e-12)
+    # The same seed gives the same leading symbols for every number of subcarriers.
+    other = ForwardLink.build(ofdm_channel(), 4.0, 7680, "cpu").launch(SEED)[1]
+    assert np.array_equal(symbols[0], other[0, : symbols.size])
+
+
+@pytest.mark.parametrize("ase", [False, True])
+def test_ofdm_link_solves_the_scalar_nlse(ase):
+    link = ForwardLink.build(ofdm_channel(ase=ase, step_km=0.1), 8.0, 960, "cpu")
+    x0 = link.launch(SEED)[2]
+    out = link.propagate(x0, SEED)
+    assert not out[1].any()
+    noises = [link.ase(SEED, k)[0].numpy() for k in range(2)]
+    assert all(n.any() for n in noises) is ase
+    expected = scalar_split_step(x0[0].numpy(), link.channel, 1.3, noises, steps=400)
+    assert nmse(out[0].numpy(), expected) < 1e-6
+
+
+def test_ofdm_receiver_after_dbp():
+    link = ForwardLink.build(ofdm_channel(ase=False, fft=512), 4.0, 6400, "cpu")
+    _, tx, x0 = link.launch(SEED)
+    # Without any fibre: exact symbols, whatever constant factor the field has.
+    at_store = ofdm.resample((0.3 - 2j) * x0[:1].numpy(), 6400 * 2)
+    assert nmse(ofdm.recover(at_store, tx, link.channel), tx) < 1e-20
+    # One scale per frame: the error stays orthogonal to the sent symbols.
+    generator = np.random.default_rng(0)
+    noise = 0.01 * (generator.standard_normal((1, 12800)) + 1j * generator.standard_normal())
+    received = ofdm.recover(at_store + noise, tx, link.channel)
+    assert 0 < nmse(received, tx) < 0.1 and abs(np.vdot(tx, received - tx)) < 1e-9 * tx.size
+    out = link.propagate(x0, SEED).numpy()
+    snr = {
+        name: evaluate.snr_db(evaluate.recovered_symbols(out, tx, link, name), tx)
+        for name in ("dbp1", "dbp")
+    }
+    assert 15 < snr["dbp1"] < 35 < snr["dbp"]
 
 
 @pytest.mark.parametrize("ase", [False, True])
@@ -274,3 +382,59 @@ def test_teacher_files_and_unit_power_examples(tmp_path):
     # Two reals per sample: the mean square of a complex sample is 1 over both powers.
     assert float(2 * examples.inputs.square().mean()) == pytest.approx(1, rel=0.05)
     assert float(2 * examples.targets.square().mean()) == pytest.approx(1, rel=0.05)
+
+
+def test_partial_ofdm_teachers_keep_the_named_spans(tmp_path):
+    coarse = {"ssfm": {"max_nonlinear_phase_deg": 5.0}}
+    channel = ofdm_channel(ase=False, spans=4, step_km=20.0).with_overrides(coarse)
+    split = data.SplitSpec(2, 1280, (4.0,))
+    kept = replace(split, store_spans=(1, 3))
+    configs = [
+        data.ForwardDatasetConfig("fwd_ofdm", "ofdm", 77, {"train": train_split, "val": split})
+        for train_split in (split, kept)
+    ]
+    quiet = dict(root=tmp_path, device="cpu", channel=channel, log=lambda _: 0)
+    ids = [data.generate(cfg, **quiet) for cfg in configs]
+    assert ids[0] != ids[1] and ids[1] == data.generate(configs[1], **quiet)  # verified, reused
+    full, partial = (data.load_span_split(i, 4.0, "train", root=tmp_path) for i in ids)
+    assert partial.meta["stored_spans"] == (1, 3) and full.meta["stored_spans"] == (0, 1, 2, 3)
+    assert partial.x.shape == partial.y.shape == (2, 2, 2, 5120)
+    # Labels are the 2 x 255 data subcarriers, the frame length is that of the link.
+    assert partial.tx_symbols.shape == (2, 1, 510) and partial.n_symbols == 1280
+    for name in ("x", "y"):
+        assert np.array_equal(getattr(partial, name), getattr(full, name)[:, [1, 3]])
+    assert np.array_equal(partial.x_rx, full.x_rx)
+
+    common = vars(train.load_training_config())
+    fit = train.ScalarTrainingConfig(
+        **{**common, "powers_dbm": [4.0], "scale_powers_mw": [10**0.4]}
+    )
+
+    def load(dataset_id, split="train", spans=(1, 3)):
+        return train.load_examples(
+            dataset_id,
+            split,
+            fit,
+            channel,
+            fdd=True,
+            device="cpu",
+            root=tmp_path,
+            training_spans=list(spans),
+        )
+
+    rows = load(ids[1])
+    assert rows.inputs.shape == (4, 1280, 8)
+    for name in ("inputs", "targets"):
+        assert torch.equal(getattr(rows, name), getattr(load(ids[0]), name))
+    # Without ASE every span starts at the launch power.
+    assert float(2 * rows.inputs.square().mean()) == pytest.approx(1, rel=0.1)
+    assert len(load(ids[1], "val").inputs) == 2 * 4  # validation keeps every span
+    with pytest.raises(ValueError, match="across powers or spans"):
+        load(ids[1], spans=(0, 1))
+    with pytest.raises(ValueError, match="outside a link of 4 spans"):
+        data.generate(
+            replace(configs[1], splits={"train": replace(split, store_spans=(4,))}), **quiet
+        )
+    for wrong in ((), (3, 1), (1, 1), (-1, 0), (0.0, 1.0)):
+        with pytest.raises(ValueError, match="store_spans needs"):
+            replace(split, store_spans=wrong)

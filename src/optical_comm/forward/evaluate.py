@@ -27,12 +27,14 @@ import torch
 from optical_comm.baselines.dbp import DbpConfig, backpropagate, dbp_equalize
 from optical_comm.dsp.chain import common_dsp, recover_symbols
 from optical_comm.evaluation.metrics import ber_report, q_from_ber, snr_db
+from optical_comm.forward import ofdm
 from optical_comm.forward.data import SpanSplit
 from optical_comm.forward.link import ForwardLink, SpanFn, reference_steps
 from optical_comm.forward.physics import SpanFnFactory, linear_span
 from optical_comm.forward.single_polarization import Y_SKIPPED
 from optical_comm.forward.surrogate import LinkMap
 from optical_comm.simulation.config import ChannelConfig
+from optical_comm.simulation.ofdm.config import OfdmChannelConfig
 from optical_comm.simulation.transmitter.modulation import symbols_to_bits
 
 GUARD_SYMBOLS = 1024  # same evaluation positions as the compensation study
@@ -233,9 +235,13 @@ def recovered_symbols(
     or 'dbp<K>' with K equal-phase steps per span at the simulation rate and xi = 1.
 
     Single-polarization links give ``[1, N]``: the blind phase and amplitude estimates
-    of the shared DSP are undefined for the empty Y, so only X reaches them."""
+    of the shared DSP are undefined for the empty Y, so only X reaches them. OFDM links give
+    their data symbols after DBP (``forward.ofdm.RECEIVER``)."""
     rx_predsp = link.receive(received)
     scalar = link.polarizations == 1
+    is_ofdm = isinstance(link.channel, OfdmChannelConfig)
+    if receiver == "cdc" and is_ofdm:
+        raise ValueError("OFDM links have no CDC receiver")
     if receiver == "cdc":
         rx = rx_predsp[:1] if scalar else rx_predsp
         return common_dsp(rx, tx_symbols, link.channel).symbols
@@ -246,6 +252,8 @@ def recovered_symbols(
             config = replace(config, steps_per_span=int(steps))
         if scalar:
             field = backpropagate(rx_predsp, link.channel, config, str(link.device))
+            if is_ofdm:
+                return ofdm.recover(field[:1], tx_symbols, link.channel)
             return recover_symbols(field[:1], tx_symbols, link.channel).symbols
         return dbp_equalize(rx_predsp, tx_symbols, link.channel, config, str(link.device)).symbols
     raise ValueError(f"unknown receiver {receiver!r}")
@@ -389,8 +397,12 @@ def cdc_by_distance(
     spans: Sequence[int],
     *,
     errors: SpanErrors | None = None,
+    receiver: str = "cdc",
+    guard: int | None = None,  # GUARD_SYMBOLS by default
 ) -> list[dict[str, Any]]:
-    """Continue both post-EDFA fields at each checkpoint. CDC sees only the distance so far."""
+    """Continue both post-EDFA fields at each checkpoint. The receiver compensates only the
+    distance so far."""
+    guard = GUARD_SYMBOLS if guard is None else guard
     span_fn = factory(link)
     receivers = {
         k: replace(link, channel=link.channel.with_overrides({"fiber": {"n_spans": k}}))
@@ -421,34 +433,34 @@ def cdc_by_distance(
             else:
                 x_ref, x_model = errors.advance(link, span_fn, seed, x_ref, x_model, first, k)
             first = k
-            reference[k][frame] = recovered_symbols(x_ref.cpu().numpy(), tx, rx, "cdc")
+            reference[k][frame] = recovered_symbols(x_ref.cpu().numpy(), tx, rx, receiver)
             if errors is None:
-                model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
+                model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, receiver)
                 continue
             if not np.isfinite(reference[k][frame]).all():
-                raise ValueError(f"non-finite reference CDC at span {k}")
+                raise ValueError(f"non-finite reference {receiver.upper()} at span {k}")
             if x_model is None:
                 fail(k, errors.first_diverged or k, "non-finite model field or energy")
                 continue
             try:
                 with np.errstate(over="raise", invalid="raise", divide="raise"):
-                    model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, "cdc")
+                    model[k][frame] = recovered_symbols(x_model.cpu().numpy(), tx, rx, receiver)
                     if not np.isfinite(model[k][frame]).all():
                         raise FloatingPointError
             except (FloatingPointError, OverflowError):
-                fail(k, k, "non-finite model receiver or CDC output")
+                fail(k, k, f"non-finite model receiver or {receiver.upper()} output")
 
     points = []
     for k, rx in receivers.items():
         # Compute the reference even when one frame invalidates the pooled model SNR.
         pols = polarization_snr(
-            split.tx_symbols, reference[k], None if k in failures else model[k], guard=GUARD_SYMBOLS
+            split.tx_symbols, reference[k], None if k in failures else model[k], guard=guard
         )
         points.append(
             {
                 "span": k,
                 "distance_km": rx.channel.link_length / 1000,
-                "guard_symbols": GUARD_SYMBOLS,
+                "guard_symbols": guard,
                 "polarizations": pols,
                 **({"y_skipped": Y_SKIPPED} if link.polarizations == 1 else {}),
                 **failures.get(k, {}),

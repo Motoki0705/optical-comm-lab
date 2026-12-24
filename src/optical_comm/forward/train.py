@@ -270,18 +270,18 @@ def load_examples(
     """Store only normalized float32 inputs and targets on the training device."""
     if split not in ("train", "val"):
         raise ValueError("only train and val are available for fitting")
-    spans = channel.fiber.n_spans
-    check_training_spans(training_spans, spans)
-    selected: slice | list[int] = slice(None)
+    check_training_spans(training_spans, channel.fiber.n_spans)
+    wanted = list(range(channel.fiber.n_spans))
     if split == "train" and training_spans != "all":
-        selected = training_spans
-        spans = len(training_spans)
+        wanted = training_spans
+    spans = len(wanted)
     sps, pols = channel.signal.sps_sim, polarizations(channel)
     for i, power in enumerate(cfg.powers_dbm):
         teacher = data.load_span_split(dataset_id, power, split, root=root, arrays=("x", "y"))
         if teacher.meta["channel_hash"] != channel.config_hash():
             raise ValueError("channel config changed since the dataset was generated")
         frames, stored_spans, _, samples = teacher.x.shape
+        kept = teacher.meta["stored_spans"]
         link = ForwardLink.build(channel, power, samples // sps, device)
         rows = frames * spans
         shape = (len(cfg.powers_dbm) * rows, link.n_symbols, 2 * pols * sps)
@@ -291,9 +291,11 @@ def load_examples(
         if (
             shape != inputs.shape
             or teacher.x.shape != teacher.y.shape
-            or stored_spans != link.n_spans
+            or stored_spans != len(kept)
+            or not set(wanted) <= set(kept)
         ):
             raise ValueError("inconsistent teacher shapes across powers or spans")
+        selected = [kept.index(span) for span in wanted]
         # The shared propagator accepts a single field with both rows. Copy
         # one frame at a time from the read-only arrays, keeping its FFT precision.
         for frame in range(frames):

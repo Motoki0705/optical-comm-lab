@@ -25,7 +25,11 @@ Layout: ``datasets/<dataset_id>/p<power>/<split>.h5`` with
 * ``tx_symbols``: complex128 ``[F, 2, N]``; ``tx_bits``: uint8 ``[F, 2, N, b]``
 
 Single-polarization channels store zeros in Y of the fields and one row of
-symbols and bits, ``[F, 1, N]`` and ``[F, 1, N, b]``.
+symbols and bits, ``[F, 1, N]`` and ``[F, 1, N, b]``. ``symbols`` of an OFDM split counts
+DAC samples (``n = N * sps_sim`` as above), and the labels are the data subcarriers only.
+
+A split may name the spans that it keeps (``store_spans: [1, 3]``, zero-based). ``S`` is
+then their number, in that order. All spans before the last one are still propagated.
 """
 
 from __future__ import annotations
@@ -67,7 +71,8 @@ from optical_comm.data.storage import (
 )
 from optical_comm.forward.link import ForwardLink
 from optical_comm.forward.single_polarization import channel_from_dict, polarizations
-from optical_comm.simulation.config import ChannelConfig, load_channel_config
+from optical_comm.simulation.channels import AnyChannelConfig
+from optical_comm.simulation.config import load_channel_config
 from optical_comm.simulation.pipeline import simulate_frame
 
 SCHEMA_VERSION = 1
@@ -99,7 +104,8 @@ class SplitSpec:
     frames: int
     symbols: int
     powers_dbm: tuple[float, ...]
-    store_spans: bool = True  # False: keep only x_rx, symbols and bits (counting-only tests)
+    # False: keep only x_rx, symbols and bits (counting-only tests). A tuple: only these spans.
+    store_spans: bool | tuple[int, ...] = True
 
     def __post_init__(self) -> None:
         powers = tuple(float(p) + 0.0 for p in self.powers_dbm)
@@ -111,6 +117,20 @@ class SplitSpec:
                 "need frames >= 1 and symbols >= 1024 without prime factors other than 2, 3, 5, 7"
             )
         object.__setattr__(self, "powers_dbm", powers)
+        if not isinstance(self.store_spans, bool):
+            kept = tuple(self.store_spans)
+            ascending = all(type(k) is int for k in kept) and list(kept) == sorted(set(kept))
+            if not kept or not ascending or kept[0] < 0:
+                raise ValueError("store_spans needs a boolean or ascending zero-based spans")
+            object.__setattr__(self, "store_spans", kept)
+
+    def spans(self, n_spans: int) -> tuple[int, ...]:
+        """Zero-based spans whose fields the files keep, for a link of ``n_spans``."""
+        if isinstance(self.store_spans, bool):
+            return tuple(range(n_spans)) if self.store_spans else ()
+        if self.store_spans[-1] >= n_spans:
+            raise ValueError(f"store_spans {self.store_spans} outside a link of {n_spans} spans")
+        return self.store_spans
 
 
 @dataclass(frozen=True)
@@ -146,7 +166,7 @@ class ForwardDatasetConfig:
         if self.check_spans is not None and (
             type(self.check_spans) is not int
             or self.check_spans < 1
-            or not all(spec.store_spans for spec in self.splits.values())
+            or not all(spec.store_spans is True for spec in self.splits.values())
         ):
             raise ValueError("check_spans needs a positive integer and stored span fields")
 
@@ -173,7 +193,7 @@ class ForwardDatasetConfig:
                 int(s["frames"]),
                 int(s["symbols"]),
                 tuple(s["powers_dbm"]),
-                bool(s.get("store_spans", True)),
+                s.get("store_spans", True),
             )
             for name, s in dict(values["splits"]).items()
         }
@@ -202,7 +222,9 @@ class ForwardDatasetConfig:
                     "frames": spec.frames,
                     "symbols": spec.symbols,
                     "powers_dbm": list(spec.powers_dbm),
-                    "store_spans": spec.store_spans,
+                    "store_spans": spec.store_spans
+                    if isinstance(spec.store_spans, bool)
+                    else list(spec.store_spans),
                 }
                 for name, spec in sorted(self.splits.items())
             },
@@ -218,7 +240,7 @@ def load_forward_dataset_config(path_or_name: str | Path) -> ForwardDatasetConfi
     return ForwardDatasetConfig.from_mapping(values, source=str(path))
 
 
-def dataset_id_for(cfg: ForwardDatasetConfig, channel: ChannelConfig) -> str:
+def dataset_id_for(cfg: ForwardDatasetConfig, channel: AnyChannelConfig) -> str:
     payload = {
         "schema_version": SCHEMA_VERSION,
         "kind": "forward_span_teacher",
@@ -280,27 +302,28 @@ def checked_frame_seeds(
 
 
 def simulate_teacher_frame(
-    channel: ChannelConfig,
+    channel: AnyChannelConfig,
     power_dbm: float,
     n_symbols: int,
     seed: np.random.SeedSequence,
     device: str,
     *,
-    store_spans: bool = True,
+    spans: Sequence[int],
 ) -> dict[str, np.ndarray]:
-    """One frame: optional ``x``/``y`` ``[S, 2, n]``, ``x_rx`` ``[2, n]``, symbols and bits."""
+    """One frame: ``x``/``y`` ``[S, 2, n]`` of ``spans``, ``x_rx`` ``[2, n]``, symbols and bits."""
     link = ForwardLink.build(channel, power_dbm, n_symbols, device)
     bits, symbols, x0 = link.launch(seed)
     xs: list[np.ndarray] = []
     ys: list[np.ndarray] = []
 
     def record(index: int, x: torch.Tensor, y: torch.Tensor) -> None:
-        xs.append(x.cpu().numpy().astype(np.complex64))
-        ys.append(y.cpu().numpy().astype(np.complex64))
+        if index in spans:
+            xs.append(x.cpu().numpy().astype(np.complex64))
+            ys.append(y.cpu().numpy().astype(np.complex64))
 
-    x_rx = link.propagate(x0, seed, on_span=record if store_spans else None)
+    x_rx = link.propagate(x0, seed, on_span=record)
     part: dict[str, np.ndarray] = {}
-    if store_spans:
+    if spans:
         part.update(x=np.stack(xs), y=np.stack(ys))
     part.update(
         x_rx=x_rx.cpu().numpy().astype(np.complex64),
@@ -311,17 +334,16 @@ def simulate_teacher_frame(
 
 
 def _simulate_file(
-    cfg: ForwardDatasetConfig, channel: ChannelConfig, power: float, split: str, device: str
+    cfg: ForwardDatasetConfig, channel: AnyChannelConfig, power: float, split: str, device: str
 ) -> tuple[dict[str, np.ndarray], list[dict[str, Any]], dict[str, Any]]:
     spec = cfg.splits[split]
+    spans = spec.spans(channel.fiber.n_spans)
     arrays: dict[str, np.ndarray] = {}
     frames: list[dict[str, Any]] = []
     started = time.perf_counter()
     for index in range(spec.frames):
         seed = frame_seed(cfg.seed_root(split), split, cfg.seed_power(power, split), index)
-        part = simulate_teacher_frame(
-            channel, power, spec.symbols, seed, device, store_spans=spec.store_spans
-        )
+        part = simulate_teacher_frame(channel, power, spec.symbols, seed, device, spans=spans)
         if not all(np.all(np.isfinite(part[k])) for k in ("x", "y", "x_rx") if k in part):
             raise ValueError(f"non-finite field in {split} frame {index} at {power} dBm")
         check_labels(part["tx_bits"], part["tx_symbols"])
@@ -419,7 +441,8 @@ class SpanSplit:
 
     @property
     def n_symbols(self) -> int:
-        return int(self.tx_symbols.shape[-1])
+        """Frame length of the link. The labels of an OFDM frame are fewer."""
+        return int(self.meta.get("n_symbols", self.tx_symbols.shape[-1]))
 
 
 def generate(
@@ -428,7 +451,7 @@ def generate(
     root: Path | str | None = None,
     device: str = "cuda",
     log: Callable[[str], None] = print,
-    channel: ChannelConfig | None = None,
+    channel: AnyChannelConfig | None = None,
     regenerate: str | None = None,
     file_lock: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
     step_check: Mapping[str, Any] | None = None,
@@ -445,6 +468,8 @@ def generate(
         raise ValueError("resolved channel does not match dataset.channel")
     if cfg.check_spans is not None and cfg.check_spans >= channel.fiber.n_spans:
         raise ValueError("check_spans must be shorter than the link")
+    for spec in cfg.splits.values():
+        spec.spans(channel.fiber.n_spans)  # fail before the first file
     dataset_id = dataset_id_for(cfg, channel)
     dataset_dir = Path(root or default_dataset_root()) / dataset_id
     with generation_lock(dataset_dir):
@@ -596,6 +621,8 @@ def load_span_split(
         "frames": manifest["files"][key]["frames"],
         "steps_per_span": manifest["files"][key]["steps_per_span"],
         "n_spans": int(manifest["channel"]["fiber"]["n_spans"]),
+        "stored_spans": cfg.splits[split].spans(int(manifest["channel"]["fiber"]["n_spans"])),
+        "n_symbols": cfg.splits[split].symbols,
     }
     return SpanSplit(
         x=data.get("x", empty),
