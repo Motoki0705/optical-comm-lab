@@ -40,6 +40,7 @@ def finished(tmp_path_factory):
         {"name": "dsp_only", "method": "dsp_only"},
         {"name": "linear", "method": "linear", "method_options": {"taps": 5}},
         {"name": "mlp", "method": "learned", "model_config": "mlp"},
+        {"name": "dbp", "method": "dbp", "method_options": {"steps_per_span": 1}},
     ]
     path = outputs / "runs.yaml"
     path.write_text(yaml.safe_dump({
@@ -118,7 +119,7 @@ def test_bridge_approaches_the_precise_signal_with_finer_steps(finished):
 
 def test_page_carries_the_reported_and_the_recomputed_numbers(finished):
     path = compare.run_compare(
-        (POWER,), methods=METHODS, entries=("mlp", "linear"), spans=(1, 3), guard=GUARD,
+        (POWER,), methods=METHODS, entries=("mlp", "linear", "dbp"), spans=(1, 3), guard=GUARD,
         device="cpu", forward_root=finished,
     )  # fmt: skip
     page = (path / "explorer.html").read_text()
@@ -127,7 +128,7 @@ def test_page_carries_the_reported_and_the_recomputed_numbers(finished):
     forward, equalizer = shown["tabs"]
     assert forward["distances_km"] == [80.0, 240.0] and equalizer["distances_km"] == [240.0]
     metrics = compare.forward_metrics("ssfm1", POWER)
-    assert forward["cost"][1] == metrics["complexity"]["total"]
+    assert forward["cost"][0][1] == metrics["complexity"]["total"]
     assert forward["curves"][0][1] == pytest.approx([r["nmse"] for r in metrics["chained"]])
     assert forward["curves"][0][0] == [None] * 3  # the reference has no error to draw
     after_dbp = metrics["transmission"]["dbp"]
@@ -137,11 +138,21 @@ def test_page_carries_the_reported_and_the_recomputed_numbers(finished):
     snr = np.array(forward["snr_db"][0])
     assert np.all(np.diff(snr, axis=1) < 0)
     assert np.all(abs(snr[2] - snr[0]) <= abs(snr[1] - snr[0]))
-    assert len(equalizer["models"]) == 3 and equalizer["learned"] == [False, True, False]
+    assert equalizer["learned"] == [False, True, False, False]
+    # The receiver alone adds no cost. DBP records its count per polarization symbol only.
+    mlp, linear, dbp = (
+        json.loads(
+            (compare._record(compare.TRACK, n, POWER).run_dir / "complexity.json").read_text()
+        )
+        for n in ("mlp", "linear", "dbp")
+    )
+    assert equalizer["cost"] == [
+        [None, mlp["rmps_theoretical"] / 2, linear["rmps_theoretical"] / 2, dbp["rmps_theoretical"]]
+    ]
     assert equalizer["score"]["values"][0] == [
         json.loads((p / "metrics/test.json").read_text())["q_db"]
         for p in (compare._record(compare.TRACK, n, POWER).run_dir
-                  for n in ("dsp_only", "mlp", "linear"))
+                  for n in ("dsp_only", "mlp", "linear", "dbp"))
     ]  # fmt: skip
     for tab in shown["tabs"]:
         (sheet,) = tab["sheets"]

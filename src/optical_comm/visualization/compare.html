@@ -84,11 +84,11 @@ function drawIq(id,i){
 }
 function drawAll(){drawIq('iqR',0);drawIq('iqA',P().A);drawIq('iqB',P().B)}
 function numbers(id,i){
-  const t=T(),k=P().dist,v=t.snr_db[S.power][i][k],r=t.snr_db[S.power][0][k],rows=[['この星座図の SNR',v==null?'—':minus(v,1)+' dB']];
+  const t=T(),cost=t.cost[S.power],k=P().dist,v=t.snr_db[S.power][i][k],r=t.snr_db[S.power][0][k],rows=[['この星座図の SNR',v==null?'—':minus(v,1)+' dB']];
   if(i)rows.push(['基準との差',v==null?'—':(v-r>=0.05?'+':'')+minus(v-r,1)+' dB']);
   rows.push([t.score.title,!i&&t.score_is_error?'基準':cell(t.score,i)]);
-  rows.push(['計算量',t.cost[i]==null?'共通処理のみ':sci(t.cost[i])]);
-  if(i&&t.cost[0])rows.push(['基準の計算量の',sci(t.cost[i]/t.cost[0])+' 倍']);
+  rows.push(['計算量',cost[i]!=null?sci(cost[i]):i?'—':'共通処理のみ']);
+  if(i&&cost[0]&&cost[i])rows.push(['基準の計算量の',sci(cost[i]/cost[0])+' 倍']);
   $(id).innerHTML=rows.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
 }
 const role=i=>i===P().A?'a':i===P().B?'b':'';
@@ -113,20 +113,20 @@ function tip(svg,g,x,y,lines){
   svg.querySelector('.tip').innerHTML=`<rect x="${bx}" y="${by}" width="${w}" height="${h}" fill="var(--panel)" stroke="var(--soft)"/>`+lines.map((s,i)=>`<text x="${bx+9}" y="${by+18+i*17}">${esc(s)}</text>`).join('');
 }
 function costChart(){
-  const t=T(),svg=$('cost');if(!svg.clientWidth)return;
+  const t=T(),cost=t.cost[S.power],svg=$('cost');if(!svg.clientWidth)return;
   const score=t.score.values[S.power],x=decades(known(t.cost)),y=t.score_is_error?decades(known(t.score.values)):linear(known(t.score.values),2),g=frame(svg,x,y,'計算量 [実数乗算/シンボル/偏波]');
-  const pts=t.models.map((_,i)=>i).filter(i=>i&&t.cost[i]!=null&&score[i]!=null).sort((i,j)=>!!role(i)-!!role(j));
-  const line=t.cost[0]!=null?`<line x1="${g.X(t.cost[0])}" x2="${g.X(t.cost[0])}" y1="${g.t}" y2="${g.H-g.b}" stroke="var(--ink)" stroke-dasharray="5 4"/>`:score[0]!=null?`<line x1="${g.l}" x2="${g.W-g.r}" y1="${g.Y(score[0])}" y2="${g.Y(score[0])}" stroke="var(--ink)" stroke-dasharray="5 4"/>`:'';
-  const named=pts.filter(role).map(i=>({i,x:g.X(t.cost[i]),y:g.Y(score[i])}));
+  const pts=t.models.map((_,i)=>i).filter(i=>i&&cost[i]!=null&&score[i]!=null).sort((i,j)=>!!role(i)-!!role(j));
+  const line=cost[0]!=null?`<line x1="${g.X(cost[0])}" x2="${g.X(cost[0])}" y1="${g.t}" y2="${g.H-g.b}" stroke="var(--ink)" stroke-dasharray="5 4"/>`:score[0]!=null?`<line x1="${g.l}" x2="${g.W-g.r}" y1="${g.Y(score[0])}" y2="${g.Y(score[0])}" stroke="var(--ink)" stroke-dasharray="5 4"/>`:'';
+  const named=pts.filter(role).map(i=>({i,x:g.X(cost[i]),y:g.Y(score[i])}));
   if(named.length===2&&Math.abs(named[0].y-named[1].y)<18&&Math.abs(named[0].x-named[1].x)<190)(named[0].y<named[1].y?named[0]:named[1]).up=true;
-  svg.innerHTML+=line+pts.map(i=>{const q=role(i),X=g.X(t.cost[i]),Y=g.Y(score[i]),k=q?8:5.5,fill=q?`var(--${q})`:'var(--mute)';
+  svg.innerHTML+=line+pts.map(i=>{const q=role(i),X=g.X(cost[i]),Y=g.Y(score[i]),k=q?8:5.5,fill=q?`var(--${q})`:'var(--mute)';
     return t.learned[i]?`<circle cx="${X}" cy="${Y}" r="${k}" fill="${fill}" stroke="var(--panel)" stroke-width="1.5"/>`:`<path d="M${X} ${Y-k-1}L${X+k+1} ${Y}L${X} ${Y+k+1}L${X-k-1} ${Y}Z" fill="${fill}" stroke="var(--panel)" stroke-width="1.5"/>`}).join('')
    +named.map(({i,x,y,up})=>{const left=x>g.W*.6;return `<text class="name" x="${x+(left?-13:13)}" y="${y+(up?-9:5)}" text-anchor="${left?'end':'start'}">${esc(t.models[i])}</text>`}).join('')+'<g class="tip" pointer-events="none"></g>';
-  const near=e=>{const b=svg.getBoundingClientRect(),d=i=>Math.hypot(g.X(t.cost[i])-e.clientX+b.left,g.Y(score[i])-e.clientY+b.top);const i=pts.reduce((a,c)=>d(c)<d(a)?c:a,pts[0]);return i!=null&&d(i)<36?i:null};
-  svg.onpointermove=e=>{const i=near(e);if(i==null)return svg.onpointerleave();tip(svg,g,g.X(t.cost[i]),g.Y(score[i]),[t.models[i],`${t.score.title} ${cell(t.score,i)}`,`計算量 ${sci(t.cost[i])}`])};
+  const near=e=>{const b=svg.getBoundingClientRect(),d=i=>Math.hypot(g.X(cost[i])-e.clientX+b.left,g.Y(score[i])-e.clientY+b.top);const i=pts.reduce((a,c)=>d(c)<d(a)?c:a,pts[0]);return i!=null&&d(i)<36?i:null};
+  svg.onpointermove=e=>{const i=near(e);if(i==null)return svg.onpointerleave();tip(svg,g,g.X(cost[i]),g.Y(score[i]),[t.models[i],`${t.score.title} ${cell(t.score,i)}`,`計算量 ${sci(cost[i])}`])};
   svg.onpointerleave=()=>{svg.querySelector('.tip').innerHTML=''};svg.onclick=e=>{const i=near(e);if(i!=null)choose(i)};
-  $('costNote').textContent=`縦軸は「${t.score.title}」で、${t.score_is_error?'下':'上'}ほど正確。左ほど計算が少ない。丸は学習型、ひし形は学習しない方式${t.cost[0]!=null?`、破線は「${t.models[0]}」の計算量`:`、破線は「${t.models[0]}」`}`;
-  const out=t.models.filter((_,i)=>i&&(t.cost[i]==null||score[i]==null));$('missing').textContent=out.length?'値がなく図にない方式：'+out.join('、'):'';
+  $('costNote').textContent=`縦軸は「${t.score.title}」で、${t.score_is_error?'下':'上'}ほど正確。左ほど計算が少ない。丸は学習型、ひし形は学習しない方式${cost[0]!=null?`、破線は「${t.models[0]}」の計算量`:`、破線は「${t.models[0]}」`}`;
+  const out=t.models.filter((_,i)=>i&&(cost[i]==null||score[i]==null));$('missing').textContent=out.length?'値がなく図にない方式：'+out.join('、'):'';
 }
 function curveChart(){
   const t=T(),svg=$('curve'),rows=t.curves[S.power],xs=t.curve_x;if(!svg.clientWidth)return;
@@ -145,10 +145,10 @@ function curveChart(){
   $('curveNote').textContent=t.curve_log?'縦の線が、星座図の距離です。押すと近い距離に移ります':'縦の線が、選んだ送信電力です。学習型は、その電力で学習したモデルの値です';
 }
 function table(){
-  const t=T(),v=t.score.values[S.power],best=(i,j)=>(v[i]==null)-(v[j]==null)||(t.score_is_error?v[i]-v[j]:v[j]-v[i]);
+  const t=T(),cost=t.cost[S.power],v=t.score.values[S.power],best=(i,j)=>(v[i]==null)-(v[j]==null)||(t.score_is_error?v[i]-v[j]:v[j]-v[i]);
   const ids=[0,...t.models.map((_,i)=>i).slice(1).sort(best)];
   $('tHead').innerHTML=`<tr><th scope="col">モデル（精度の高い順）</th><th scope="col">種類</th><th scope="col">計算量</th>${t.columns.map(c=>`<th scope="col">${esc(c.title)}</th>`).join('')}</tr>`;
-  $('tBody').innerHTML=ids.map(i=>{const q=role(i);return `<tr><td><span class="tag ${q}">${q.toUpperCase()}</span>${i?`<button type="button" data-i="${i}">${esc(t.models[i])}</button>`:`<span style="padding:0 6px">${esc(t.models[i])}</span>`}</td><td>${i?t.learned[i]?'学習型':'学習しない':'基準'}</td><td>${t.cost[i]==null?'—':sci(t.cost[i])}</td>${t.columns.map(c=>`<td>${cell(c,i)}</td>`).join('')}</tr>`}).join('');
+  $('tBody').innerHTML=ids.map(i=>{const q=role(i);return `<tr><td><span class="tag ${q}">${q.toUpperCase()}</span>${i?`<button type="button" data-i="${i}">${esc(t.models[i])}</button>`:`<span style="padding:0 6px">${esc(t.models[i])}</span>`}</td><td>${i?t.learned[i]?'学習型':'学習しない':'基準'}</td><td>${cost[i]==null?'—':sci(cost[i])}</td>${t.columns.map(c=>`<td>${cell(c,i)}</td>`).join('')}</tr>`}).join('');
 }
 function draw(){
   const t=T(),p=P();

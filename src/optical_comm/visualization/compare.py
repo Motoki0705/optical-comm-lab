@@ -22,6 +22,7 @@ from optical_comm.forward import data, runner, summary
 from optical_comm.forward.evaluate import GUARD_SYMBOLS, eval_positions
 from optical_comm.forward.link import ForwardLink
 from optical_comm.reporting.styles import label_for
+from optical_comm.reporting.tables import rmps_per_pol
 from optical_comm.simulation.config import load_channel_config
 from optical_comm.simulation.transmitter.modulation import constellation
 from optical_comm.visualization import forward_models as models
@@ -65,7 +66,7 @@ class Tab:
     models: list[str]
     learned: list[bool]
     chosen: tuple[int, int]
-    cost: list[float | None]  # real multiplications per polarization symbol
+    cost: list[list[float | None]]  # [power][model], real multiplications per polarization symbol
     score: Column  # vertical axis of the cost chart
     score_is_error: bool  # smaller is better, drawn on a log axis
     columns: list[Column]
@@ -214,7 +215,7 @@ def forward_tab(
         models=["精密 SSFM", *(models.label(m) for m in names[1:])],
         learned=[m not in summary.PHYSICS and m != PRECISE for m in names],
         chosen=_pair(names, "param_seq2seq", "bilstm"),
-        cost=[records[powers[0]][m]["complexity"]["total"] for m in names],
+        cost=[[records[p][m]["complexity"]["total"] for m in names] for p in powers],
         score=Column(
             "DBP 後の SNR のずれ [dB]",
             2,
@@ -280,9 +281,8 @@ def equalizer_tab(
         ],
         learned=[r.learned_method for r in first.records],
         chosen=_pair(names, "bilstm", "dbp_1step_filtered"),
-        cost=[
-            (r.complexity or {}).get("rmps_executed_per_pol_symbol") or None for r in first.records
-        ],
+        # Theoretical counts as in the reports: DBP has no executed one.
+        cost=[[rmps_per_pol(r)[0] or None for r in done[p].records] for p in powers],
         score=quality,
         score_is_error=False,
         columns=[
