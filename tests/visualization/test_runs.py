@@ -12,7 +12,7 @@ from optical_comm.data.generation import generate_dataset, load_dataset_config
 from optical_comm.experiments.runner import run
 from optical_comm.experiments.spec import load_experiment
 from optical_comm.forward import summary
-from optical_comm.visualization import runs
+from optical_comm.visualization import methods, runs
 
 pytestmark = pytest.mark.filterwarnings("ignore:Glyph .* missing from font")
 CHANNEL = "test_dp16qam_32gbd_3x80km"
@@ -108,7 +108,7 @@ def _finished_runs(tmp_path):
     return {spec.name.split("__")[0]: spec.run_dir for spec in specs}
 
 
-def test_compensation_reproduces_every_kind_of_run(tiny_root, tmp_path, monkeypatch):
+def test_finished_runs_of_every_kind_are_reproduced(tiny_root, tmp_path, monkeypatch):
     monkeypatch.setenv("NLC_DATASET_ROOT", str(tiny_root))
     dirs = _finished_runs(tmp_path)
     entries = [name for name in dirs if name != "dsp_only"]
@@ -124,6 +124,27 @@ def test_compensation_reproduces_every_kind_of_run(tiny_root, tmp_path, monkeypa
     assert table["common_comparison/dbp_ideal"]["exceedance"][20] < 1e-2
     with pytest.raises(ValueError, match="not a finished run"):
         runs.run_compensation(["cnn"], 3.0, device="cpu")
+
+    with pytest.raises(ValueError, match="nothing to compare"):  # too short to make errors
+        runs.run_patterns(entries, 3.0, device="cpu")
+    recover, rng = methods.recover_validation, np.random.default_rng(2)
+
+    def noisy(*args):
+        symbols, metrics = recover(*args)
+        return symbols + 0.15 * (rng.normal(size=symbols.shape) + 1j * rng.normal()), metrics
+
+    with monkeypatch.context() as patch:
+        patch.setattr(methods, "recover_validation", noisy)
+        pattern = _load(runs.run_patterns(entries, 3.0, device="cpu"))["results"]
+    counted = sum(pattern["dsp_only_by_rings"]["count"])
+    assert counted == pattern["symbols"]
+    reference = pattern["runs"]["common_comparison/dsp_only"]
+    assert reference["fates"] == {"kept": reference["wrong_symbols"], "removed": 0, "new": 0}
+    assert sum(reference["by_dsp_only_approach"]["wrong"][:10]) == 0
+    for row in pattern["runs"].values():
+        assert row["fates"]["kept"] + row["fates"]["new"] == row["wrong_symbols"]
+        assert row["fates"]["kept"] + row["fates"]["removed"] == reference["wrong_symbols"]
+        assert sum(row["by_neighbour_energy"]["wrong"]) == row["wrong_symbols"]
 
     path = dirs["linear"] / "metrics" / "val.json"
     stored = json.loads(path.read_text())
@@ -153,7 +174,20 @@ def test_waveform_views_are_saved_with_their_numbers(tiny_root):
     assert receiver["conditions"]["split"] == "val"
 
 
+def test_explorer_repeats_the_cause_split():
+    split = _load(runs.run_causes(CHANNEL, [0.0, 4.0], **SIMULATED))["results"]["by_power"]
+    path = runs.run_explorer(CHANNEL, [0.0, 4.0], cells=20, bins=32, **SIMULATED)
+    assert json.loads((path / "run_status.json").read_text())["status"] == "complete"
+    assert (path / "explorer.html").read_text().startswith("<!DOCTYPE html>")
+    numbers = json.loads((path / "data.json").read_text())["results"]
+    assert numbers["symbols"] == 2 * 2 * (1024 - 2 * 128)
+    for row in split:
+        for cause in ("both", "ase", "kerr"):
+            end = numbers[cause][f"{row['power_dbm']:g}"]["snr_db"][-1]
+            assert end == pytest.approx(row[f"snr_{cause}_db"], abs=1e-9)
+
+
 def test_cli_offers_every_view():
     result = CliRunner().invoke(app, ["visualize", "--help"])
-    for name in ("compensation", "power-map", "spectrum", "receiver"):
+    for name in ("compensation", "patterns", "power-map", "spectrum", "receiver", "explorer"):
         assert name in result.output

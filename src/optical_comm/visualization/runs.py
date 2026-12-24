@@ -1,8 +1,8 @@
 """Compute, draw and save one figure with its numbers and conditions.
 
 Every run writes ``<outputs>/visualization/<kind>-<name>-<digest>/`` with
-``figure.png``, ``data.json`` (conditions, summary, provenance), optional
-``arrays.npz`` and ``run_status.json``. The digest covers the conditions, so
+``figure.png`` (or ``explorer.html``), ``data.json`` (conditions, summary,
+provenance), optional ``arrays.npz`` and ``run_status.json``. The digest covers the conditions, so
 equal conditions overwrite the same directory and different ones never do.
 
 These are exploratory views: stored data may come from train or val only, and
@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,11 +33,11 @@ from optical_comm.experiments.runner import _git, environment, gpu_lock, resolve
 from optical_comm.experiments.spec import outputs_root, power_tag
 from optical_comm.forward import summary
 from optical_comm.forward.link import ForwardLink
-from optical_comm.reporting.records import read_record
+from optical_comm.reporting.records import RunRecord, read_record
 from optical_comm.reporting.styles import label_for, style_for
 from optical_comm.simulation.channels import load_channel
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
-from optical_comm.visualization import figures, link, methods, residual, signal
+from optical_comm.visualization import explorer, figures, link, methods, patterns, residual, signal
 
 ROOT_SEED = 20261223  # compensation data use 20261219, forward data 20261220
 SPLITS = ("train", "val")
@@ -45,6 +46,11 @@ SHOWN_DISTANCES = 5
 TRACK = "common_comparison"
 REFERENCE = "dsp_only"
 LEVELS = np.linspace(0, 3, 121)  # error in units of the distance to the decision boundary
+NEIGHBOUR_REACH = 2  # symbols on each side that count as neighbours
+NEIGHBOUR_GROUPS = 6
+MAX_OFFSET = 30
+APPROACH_STEP = 0.1  # 1 = the decision boundary
+APPROACH_BINS = 20
 WAVEFORM_SYMBOLS = 24
 WAVEFORM_SPS = 16
 
@@ -60,16 +66,20 @@ def _save(
     name: str,
     conditions: Mapping[str, Any],
     results: Mapping[str, Any],
-    draw: Any,
+    view: Callable[[], Figure] | str,
     arrays: dict[str, Any] | None = None,
     out: Path | None = None,
 ) -> Path:
     digest = config_digest({"kind": kind, **conditions}, 8)
     target = out or outputs_root() / "visualization" / f"{kind}-{name}-{digest}"
-    with rc_context({"font.family": summary._font()}):
-        figure: Figure = draw()
+    if isinstance(view, str):
         target.mkdir(parents=True, exist_ok=True)
-        figure.savefig(target / "figure.png", dpi=150, metadata={"Software": None})
+        (target / "explorer.html").write_text(view, encoding="utf-8")
+    else:
+        with rc_context({"font.family": summary._font()}):
+            figure = view()
+            target.mkdir(parents=True, exist_ok=True)
+            figure.savefig(target / "figure.png", dpi=150, metadata={"Software": None})
     if arrays:
         np.savez_compressed(target / "arrays.npz", **arrays)
     record = {
@@ -322,18 +332,20 @@ def run_error_correlation(
     )
 
 
-def run_compensation(
-    runs: Sequence[str],
-    power: float,
-    *,
-    max_lag: int = MAX_LAG,
-    device: str = "auto",
-    root: Path | None = None,
-    out: Path | None = None,
-) -> Path:
-    """Residual errors of finished runs on validation data, relative to DSP only.
+@dataclass(frozen=True)
+class Finished:
+    """Finished runs on one dataset and power with their validation outputs, DSP only first."""
 
-    ``runs`` are entry names of the common comparison, or ``<track>/<entry>`` of
+    paths: list[str]
+    records: list[RunRecord]
+    recovered: list[tuple[np.ndarray, dict[str, Any]]]  # symbols [R, 2, N], metrics
+    val: SequenceSplit
+    dataset: str
+    conditions: dict[str, Any]
+
+
+def _finished(runs: Sequence[str], power: float, device: str, root: Path | None) -> Finished:
+    """``runs`` are entry names of the common comparison, or ``<track>/<entry>`` of
     another track on the same dataset.
     """
     paths = [REFERENCE, *(r for r in runs if r != REFERENCE)]
@@ -352,12 +364,27 @@ def run_compensation(
     device, lock = _device(device)
     with lock:
         recovered = [methods.recover_validation(r.run_dir, val, device) for r in records]
+    return Finished(paths, records, recovered, val, dataset, {**conditions, "runs": paths})
+
+
+def run_compensation(
+    runs: Sequence[str],
+    power: float,
+    *,
+    max_lag: int = MAX_LAG,
+    device: str = "auto",
+    root: Path | None = None,
+    out: Path | None = None,
+) -> Path:
+    """Residual errors of finished runs on validation data, relative to DSP only."""
+    done = _finished(runs, power, device, root)
+    val = done.val
     window, order = _window(val), val.modulation_order
     tx = val.tx[:, :, window].astype(np.complex128)
     lag = min(max_lag, tx.shape[-1] - 1)
     views: list[figures.MethodView] = []
     energy = variance = 1.0
-    for record, (symbols, metrics) in zip(records, recovered, strict=True):
+    for record, (symbols, metrics) in zip(done.records, done.recovered, strict=True):
         rx = symbols[:, :, window].astype(np.complex128)
         radial, tangential = residual.error_components(rx, tx)
         _, phase = residual.relative_errors(rx, tx)
@@ -392,14 +419,99 @@ def run_compensation(
             "exceedance": view.exceedance.tolist(),
             "phase_covariance": view.covariance.tolist(),
         }
-        for path, view, (_, metrics) in zip(paths, views, recovered, strict=True)
+        for path, view, (_, metrics) in zip(done.paths, views, done.recovered, strict=True)
     }
     return _save(
         "compensation",
-        f"{dataset}-{power_tag(power)}",
-        {**conditions, "runs": paths, "max_lag": max_lag},
+        f"{done.dataset}-{power_tag(power)}",
+        {**done.conditions, "max_lag": max_lag},
         {"levels": LEVELS.tolist(), "runs": table},
         lambda: figures.compensation_figure(views, LEVELS, power, order),
+        out=out,
+    )
+
+
+def run_patterns(
+    runs: Sequence[str],
+    power: float,
+    *,
+    device: str = "auto",
+    root: Path | None = None,
+    out: Path | None = None,
+) -> Path:
+    """Wrong decisions of finished runs by sent symbol, neighbours and DSP-only output."""
+    done = _finished(runs, power, device, root)
+    val, order = done.val, done.val.modulation_order
+    if order != 16:
+        raise ValueError("the table of rings is laid out for 16QAM")
+    window = _window(val)
+    row = val.tx.astype(np.complex128)
+    tx = row[:, :, window]
+    outputs = [symbols[:, :, window].astype(np.complex128) for symbols, _ in done.recovered]
+    wrong = [patterns.wrong_decisions(rx, tx, order) for rx in outputs]
+    reference = wrong[0]
+    if not reference.any():
+        raise ValueError("DSP only decides every symbol correctly here: nothing to compare")
+
+    ring, pairs = patterns.ring_patterns(row, window)
+    # Rounded, so that equal sums of a few ring energies fall into the same group.
+    energy = np.round(patterns.neighbour_energy(row, window, NEIGHBOUR_REACH), 6)
+    edges = np.quantile(energy, np.linspace(0, 1, NEIGHBOUR_GROUPS + 1)[1:-1])
+    group = np.searchsorted(edges, energy, side="left")
+    centres = np.array([energy[group == g].mean() for g in range(NEIGHBOUR_GROUPS)])
+    moved = np.floor(patterns.approach(outputs[0], tx, order) / APPROACH_STEP).astype(np.int64)
+    views = [
+        figures.PatternView(
+            label=label_for(record),
+            style=style_for(record),
+            wrong=int(bad.sum()),
+            by_neighbours=patterns.rates(bad, group, NEIGHBOUR_GROUPS),
+            by_approach=patterns.rates(bad, moved, APPROACH_BINS),
+            fates=patterns.fates(bad, reference),
+        )
+        for record, bad in zip(done.records, wrong, strict=True)
+    ]
+    by_ring = patterns.rates(reference, ring, 3 * len(pairs))
+    around = patterns.energy_around_errors(reference, row, window, MAX_OFFSET)
+    around["same"][MAX_OFFSET] = np.nan  # the wrong symbol itself is no neighbour
+    white = 1.96 * float(np.std(np.abs(tx) ** 2)) / np.sqrt(reference.sum())
+
+    def counts(rates: patterns.Rates) -> dict[str, list[int]]:
+        return {"wrong": rates.wrong.tolist(), "count": rates.count.tolist()}
+
+    return _save(
+        "patterns",
+        f"{done.dataset}-{power_tag(power)}",
+        {
+            **done.conditions,
+            "neighbour_reach": NEIGHBOUR_REACH,
+            "neighbour_groups": NEIGHBOUR_GROUPS,
+            "max_offset": MAX_OFFSET,
+        },
+        {
+            "symbols": int(tx.size),
+            "dsp_only_by_rings": {"neighbour_rings": pairs, **counts(by_ring)},
+            "dsp_only_energy_around_errors": {
+                "same": [None if np.isnan(v) else v for v in around["same"].tolist()],
+                "other": around["other"].tolist(),
+                "unrelated_95": white,
+            },
+            "neighbour_energy": centres.tolist(),
+            "approach_step": APPROACH_STEP,
+            "runs": {
+                path: {
+                    "label": view.label,
+                    "wrong_symbols": view.wrong,
+                    "fates": view.fates,
+                    "by_neighbour_energy": counts(view.by_neighbours),
+                    "by_dsp_only_approach": counts(view.by_approach),
+                }
+                for path, view in zip(done.paths, views, strict=True)
+            },
+        },
+        lambda: figures.patterns_figure(
+            views, by_ring, pairs, around, white, centres, APPROACH_STEP, power
+        ),
         out=out,
     )
 
@@ -535,5 +647,72 @@ def run_receiver(
             power,
             val.modulation_order,
         ),
+        out=out,
+    )
+
+
+def run_explorer(
+    channel_name: str,
+    powers: Sequence[float],
+    *,
+    frames: int = 2,
+    n_symbols: int = 16384,
+    guard: int = 1024,
+    cells: int = 100,
+    bins: int = 128,
+    device: str = "auto",
+    out: Path | None = None,
+) -> Path:
+    """One HTML page over every distance, launch power and cause."""
+    channel = load_channel_config(channel_name)
+    if not channel.amplifier.ase or channel.gamma == 0:
+        raise ValueError("the split needs a channel with both ASE and the Kerr effect")
+    powers = _powers(powers)
+    conditions = _simulated(channel, powers, frames, n_symbols, guard)
+    order = channel.signal.modulation_order
+    limit = figures.iq_limit(order)
+    results: dict[str, dict[float, explorer.Follow]] = {}
+    device, lock = _device(device)
+    with lock:
+        for cause, overrides in link.CAUSES.items():
+            changed = channel.with_overrides(overrides)
+            results[cause] = {}
+            for power in powers:
+                chain = ForwardLink.build(changed, power, n_symbols, device)
+                results[cause][power] = explorer.follow(
+                    chain, _seeds(power, frames), guard, limit, cells, bins
+                )
+        frequency = signal.bin_centres(chain, bins)
+    symbol_rate, spans = channel.symbol_rate, channel.fiber.n_spans
+    span_km = channel.span_length / 1e3
+    text = explorer.page(
+        results,
+        description=(
+            f"DP-{order}QAM、{symbol_rate / 1e9:g} GBd、{span_km:g} km × {spans} スパンの"
+            f"シミュレーション。各条件 {frames} フレーム × {n_symbols:,} シンボル、"
+            "3つの原因は同じビットと同じ雑音の乱数を使用。分散補償と共通 DSP の後の値。"
+        ),
+        span_km=span_km,
+        frequency_hz=frequency,
+        half_band_hz=(1 + channel.signal.rolloff) / 2 * symbol_rate,
+        limit=limit,
+        order=order,
+    )
+    return _save(
+        "explorer",
+        channel.name,
+        {**conditions, "cells": cells, "bins": bins},
+        {
+            "distance_km": [span_km * k for k in range(1, spans + 1)],
+            "symbols": next(iter(results["both"].values())).decided,
+            **{
+                cause: {
+                    f"{p:g}": {"snr_db": r.snr_db.tolist(), "wrong_symbols": r.wrong.tolist()}
+                    for p, r in by_power.items()
+                }
+                for cause, by_power in results.items()
+            },
+        },
+        text,
         out=out,
     )

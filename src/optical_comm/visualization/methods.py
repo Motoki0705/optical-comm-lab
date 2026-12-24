@@ -24,6 +24,7 @@ from optical_comm.experiments.runner import _dbp_recover, apply_gain, gains_from
 from optical_comm.simulation.channels import load_channel
 from optical_comm.training.checkpoint import load_best
 
+BATCH_DIVISOR = 4  # smaller batches than for scoring, to fit beside other jobs on the GPU
 SNR_TOLERANCE_DB = 0.01  # runs were scored on a GPU; other devices round differently
 
 
@@ -43,10 +44,12 @@ def _recover(
             linear.to(device), val.inputs(), batch, normalization=normalization, device=device
         )
     model, info = load_best(run_dir / "checkpoints" / "best.pt", map_location=device)
+    out = model.context_spec().out
+    blocks = info["prediction_batch_positions"] // out
     return predict_split(
         model,
         val.inputs(),
-        info["prediction_batch_positions"],
+        max(1, blocks // BATCH_DIVISOR) * out,
         normalization=ScalarNormalization.from_dict(info["normalization"]),
         device=device,
         pad_mode=info["pad_mode"],
