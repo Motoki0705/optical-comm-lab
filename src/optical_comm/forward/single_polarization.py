@@ -1,4 +1,4 @@
-"""Single-polarization channels for the scalar NLSE papers (studies 2, 4, 5 and 6).
+"""Single-polarization channels for the scalar NLSE papers (studies 1, 2, 4, 5 and 6).
 
 The shared propagator integrates the Manakov equation, whose Kerr term is
 ``(8/9) gamma (|X|² + |Y|²)``. With ``Y = 0`` and ``gamma = (9/8) gamma_SP`` this is
@@ -12,6 +12,9 @@ the shared simulator as it is and changes only what enters it:
 
 ``to_dict`` carries ``gamma_SP`` and the conversion next to the converted
 ``fiber.gamma_per_w_km``, so both are part of the manifest and the channel hash.
+
+With ``intensity_levels`` the channel launches OOK or PAM4 from ``forward.intensity`` instead
+of the X part of the shared QAM transmitter.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from optical_comm.forward import intensity
 from optical_comm.simulation.amplifier.edfa import ase_noise
 from optical_comm.simulation.channels import AnyChannelConfig
 from optical_comm.simulation.config import MANAKOV_FACTOR, SPEED_OF_LIGHT, ChannelConfig
@@ -46,6 +50,7 @@ class SinglePolarization:
     base: ClassVar[type[ChannelConfig] | type[OfdmChannelConfig]]
     gamma_sp_per_w_km: float = 0.0
     launch_osnr_db: float | None = None  # signal over X-only noise in 0.1 nm at the transmitter
+    intensity_levels: int | None = None  # 2 (OOK) or 4 (PAM4) instead of the shared QAM
 
     def __post_init__(self) -> None:
         if self.signal.n_channels != 1:
@@ -54,19 +59,37 @@ class SinglePolarization:
             raise ValueError("fiber.gamma_per_w_km must be 9/8 of gamma_sp_per_w_km")
         if self.launch_osnr_db is not None and not math.isfinite(self.launch_osnr_db):
             raise ValueError("launch_osnr_db must be finite or null")
+        if self.intensity_levels is not None and (
+            self.intensity_levels not in (2, 4)
+            or self.launch_osnr_db is not None
+            or self.base is not ChannelConfig
+            or self.signal.precompensation_fraction != 0
+        ):
+            raise ValueError(
+                "intensity_levels must be 2 or 4, on a single carrier without precompensation "
+                "or launch noise"
+            )
 
     @classmethod
     def wrap(cls, channel: AnyChannelConfig, values: Mapping[str, Any]) -> SinglePolarization:
         """Convert ``gamma_sp_per_w_km``. The fibre's own gamma is replaced."""
-        known = {"gamma_sp_per_w_km", "launch_osnr_db"}
+        known = {"gamma_sp_per_w_km", "launch_osnr_db", "intensity_levels"}
         if set(values) - known or "gamma_sp_per_w_km" not in values:
-            raise ValueError(f"{SECTION} needs gamma_sp_per_w_km, and may only add launch_osnr_db")
+            raise ValueError(
+                f"{SECTION} needs gamma_sp_per_w_km, and may only add launch_osnr_db or "
+                "intensity_levels"
+            )
         gamma, osnr = float(values["gamma_sp_per_w_km"]), values.get("launch_osnr_db")
         osnr = None if osnr is None else float(osnr)
         plain = cls._plain(channel).with_overrides(
             {"fiber": {"gamma_per_w_km": gamma / MANAKOV_FACTOR}}
         )
-        return cls(**cls._parts(plain), gamma_sp_per_w_km=gamma, launch_osnr_db=osnr)
+        return cls(
+            **cls._parts(plain),
+            gamma_sp_per_w_km=gamma,
+            launch_osnr_db=osnr,
+            intensity_levels=values.get("intensity_levels"),
+        )
 
     @classmethod
     def _parts(cls, channel: AnyChannelConfig) -> dict[str, Any]:
@@ -80,13 +103,19 @@ class SinglePolarization:
         return cls.base(**cls._parts(channel))
 
     def _section(self) -> dict[str, Any]:
-        return {
+        section: dict[str, Any] = {
             "gamma_sp_per_w_km": self.gamma_sp_per_w_km,
             "launch_osnr_db": self.launch_osnr_db,
         }
+        if self.intensity_levels is not None:  # keep the hash of every other channel
+            section["intensity_levels"] = self.intensity_levels
+        return section
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), SECTION: {**self._section(), "conversion": CONVERSION}}
+        notes = {"conversion": CONVERSION}
+        if self.intensity_levels is not None:
+            notes["transmitter"] = intensity.TRANSMITTER
+        return {**super().to_dict(), SECTION: {**self._section(), **notes}}
 
     def with_overrides(
         self, overrides: dict[str, dict[str, Any]], name: str | None = None
@@ -117,12 +146,17 @@ def channel_from_dict(values: Mapping[str, Any]) -> AnyChannelConfig:
     channel = base.from_dict(values)
     if section is None:
         return channel
-    section = {k: v for k, v in section.items() if k != "conversion"}
+    section = {k: v for k, v in section.items() if k not in ("conversion", "transmitter")}
     return SCALAR[base](**SCALAR[base]._parts(channel), **section)
 
 
 def polarizations(channel: AnyChannelConfig) -> int:
     return 1 if isinstance(channel, SinglePolarization) else 2
+
+
+def intensity_levels(channel: AnyChannelConfig) -> int | None:
+    """Levels of an intensity-modulated channel, None for a coherent one."""
+    return channel.intensity_levels if isinstance(channel, SinglePolarization) else None
 
 
 def launch_noise_psd(channel: SinglePolarization, power_w: float) -> float:

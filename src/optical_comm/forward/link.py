@@ -23,7 +23,8 @@ A span function maps ``(x_k, k) -> y_k``. It must not add noise.
 
 Fields of a :class:`SinglePolarization` channel have the same shape with ``Y = 0``. Their
 bits and symbols have one row. On an OFDM channel one symbol of the link is one DAC sample,
-and the labels are those of the data subcarriers (``forward.ofdm``).
+and the labels are those of the data subcarriers (``forward.ofdm``). The labels of an
+intensity-modulated channel are its bits and intensities (``forward.intensity``).
 """
 
 from __future__ import annotations
@@ -35,9 +36,10 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from optical_comm.forward import ofdm
+from optical_comm.forward import intensity, ofdm
 from optical_comm.forward.single_polarization import (
     SinglePolarization,
+    intensity_levels,
     polarizations,
     scalar_launch,
 )
@@ -140,6 +142,11 @@ class ForwardLink:
     # ------------------------------------------------------------------ chain parts
     def launch(self, seed: np.random.SeedSequence) -> tuple[np.ndarray, np.ndarray, torch.Tensor]:
         """Bits, symbols and the launched field ``x_0`` (same as ``simulate_frame``)."""
+        if levels := intensity_levels(self.channel):
+            power = total_launch_power_w(self.channel, self.launch_power_dbm)
+            sps = self.channel.signal.sps_sim
+            bits, symbols, field_tx = intensity.transmit(levels, sps, power, self.n_symbols, seed)
+            return bits, symbols, self.propagator.to_tensor(field_tx)
         args = (self.launch_power_dbm, self.n_symbols, seed)
         if isinstance(self.channel, OfdmChannelConfig):
             bits, symbols, field_tx = ofdm.transmit(self.channel, *args)
