@@ -24,7 +24,7 @@ model:
   windows: [45, 93]
   changes_from_paper:
     - "Shi 2023, ACP/POEM, DOI 10.1109/ACP/POEM59049.2023.10368835. The paper was not available. Known only from the comparison paper (arXiv:2501.07830v3, Table III and Sec. III) and the authors' review: 21 channels, 30 GBd, DP-16QAM, +2.5 dBm per channel, 1200 km, linear physics plus an encoder-only Transformer, trained on data of several spans."
-    - "Common Adam, normalized MSE, budget and validation selection. The original training is unconfirmed."
+    - "Common Adam, normalized MSE, update budget and validation selection. The original training is unconfirmed."
   assumptions:
     - "50 GHz grid, 15 x 80 km, RRC 0.1, NF 5 dB. ASE on in both systems with the same realization."
     - "Three layers, width 80 and FFN 320 from the comparison paper, Table VI, which has five channels. Four heads, fixed sinusoidal positions, post-norm, ReLU, no dropout, one linear head on all time steps."
@@ -42,4 +42,5 @@ training:
     powers_dbm: *powers
     scale_powers_mw: [37.34386761081738]  # total across all 21 carriers
     batch_positions: 512
+    time_limit_s: 5400  # 40,000 updates at window 93 take an estimated 0.49 to 0.89 h
 training_spans: all

@@ -323,6 +323,7 @@ def test_transformer_plan_and_its_baselines_differ_in_the_network_only():
         powers_dbm=[2.5],
         scale_powers_mw=p.training.scale_powers_mw,
         batch_positions=512,
+        time_limit_s=5400,
     )
     assert p.training.scale_powers_mw == [pytest.approx(21 * 10**0.25)]
     assert ch.link_length == 1_200_000 and ch.amplifier.ase
