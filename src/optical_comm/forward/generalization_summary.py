@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,9 +14,46 @@ from matplotlib import rc_context
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
+from optical_comm.data.storage import default_dataset_root, read_manifest
+from optical_comm.forward import data, summary
 from optical_comm.forward import generalization as gen
-from optical_comm.forward import summary
 from optical_comm.forward.generalization import Record
+
+
+def _check_teachers(plan: gen.Plan) -> None:
+    """Dataset IDs cover configuration only. Check the per-array hashes too."""
+    tracked = read_manifest(summary.DATASETS / plan.dataset_id)
+    actual = read_manifest(default_dataset_root() / plan.dataset_id)
+    cfg = plan.dataset
+    files = {f"{data.power_dir(p)}/test.h5": p for p in plan.test.powers_dbm}
+    for manifest in (tracked, actual):
+        if (
+            manifest["dataset_id"] != plan.dataset_id
+            or manifest["config"] != cfg.content()
+            or manifest["channel"] != plan.channel.to_dict()
+            or manifest["channel_hash"] != plan.channel.config_hash()
+            or manifest["files"].keys() != files.keys()
+        ):
+            raise ValueError(f"{plan.dataset_id}: teacher manifest identity/files")
+        for key, power in files.items():
+            record = manifest["files"][key]
+            arrays = record["arrays"]
+            if (
+                record["split"] != "test"
+                or record["power_dbm"] != power
+                or arrays.keys() != set(data.ARRAYS)
+                or not all(re.fullmatch("[0-9a-f]{64}", a["sha256"]) for a in arrays.values())
+                or arrays != tracked["files"][key]["arrays"]
+            ):
+                raise ValueError(f"{plan.dataset_id}: teacher manifest arrays {key}")
+            data.checked_frame_seeds(
+                record["frames"],
+                cfg.root_seed,
+                "test",
+                power,
+                plan.test.frames,
+                seed_power_dbm=cfg.seed_power(power),
+            )
 
 
 def collect(methods: Sequence[str]) -> tuple[list[Record], list[Record]]:
@@ -26,6 +64,7 @@ def collect(methods: Sequence[str]) -> tuple[list[Record], list[Record]]:
     if commit is None:
         raise FileNotFoundError("no generalization records")
     for plan in gen.plans():
+        _check_teachers(plan)
         for power in plan.test.powers_dbm:
             reference = {}
             for method, source in sources.items():
@@ -107,6 +146,11 @@ def _figure(rows: list[Record], *, distance: bool) -> Figure:
             axes[0, 0].set_yscale("symlog", linthresh=threshold)
         else:
             axes[0, 0].set_yscale("log")
+    else:
+        # Keep sub-dB differences visible on the shared, signed power scale.
+        axes[0, 0].set_yscale("symlog", linthresh=0.01)
+        ticks = [-10, -1, -0.1, -0.01, 0, 0.01, 0.1, 1, 10]
+        axes[0, 0].set_yticks(ticks, [f"{t:g}" for t in ticks])
     for ax, (method, points) in zip(axes.flat, groups.items(), strict=False):
         title = f"{summary.LETTERS[method]} {summary.METHOD_NAMES[method]}"
         ax.set_title(title + ("（非対比較）" if method == "cgan" else ""), fontsize=11)
@@ -143,11 +187,19 @@ def summarize(methods: Sequence[str], out: Path) -> None:
                 writer = csv.DictWriter(stream, fields, lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(records)
-        with rc_context({"font.family": summary._font()}):
-            _figure(rows, distance=False).savefig(stage / "power.png", dpi=160)
-            if spans:
-                _figure(spans, distance=True).savefig(stage / "distance.png", dpi=160)
+        with rc_context({"font.family": summary._font(), "svg.hashsalt": "f19"}):
+            for name, records in (("power", rows), ("distance", spans)):
+                if not records:
+                    continue
+                fig = _figure(records, distance=name == "distance")
+                svg = stage / f"{name}.svg"
+                fig.savefig(svg, metadata={"Date": None})
+                svg.write_text(
+                    re.sub(r"[ \t]+\n", "\n", svg.read_text(encoding="utf-8")), encoding="utf-8"
+                )
+                fig.savefig(stage / f"{name}.png", dpi=160)
         for path in stage.iterdir():
             path.replace(out / path.name)
         if not spans:
-            (out / "distance.png").unlink(missing_ok=True)
+            for ext in ("png", "svg"):
+                (out / f"distance.{ext}").unlink(missing_ok=True)

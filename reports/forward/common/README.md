@@ -4,7 +4,7 @@
 
 **3電力とも、固定 SSFM 8分割の主指標の絶対誤差は学習型17方式すべてを下回った。** 0 dBm の |ΔQ| と +3 / +6 dBm の |ΔSNR| は順に 0.00615、0.0435、0.341 dB だった。学習型でこの3値が最小の電力符号付き Seq2Seq-FDD は 0.00926、0.0605、0.462 dB で、実数乗算は約379万回と SSFM 8分割（59,040回）の約64倍だった。両方式とも 0 dBm の ΔQ の95%区間はゼロを含む。点推定の順序から有意差は言えない。
 
-Learned SSFM は 21,120 回の乗算で済み、0 dBm では 0.048 秒と SSFM 8分割の 0.158 秒を下回ったが、+6 dBm の |ΔSNR| は 6.87 dB に広がった。PINO は validation の最良時点でも1段 NMSE が 0.235～0.255 で、test の20段連結 NMSE は全電力で1を超えた。
+Learned SSFM は 21,120 回の乗算で済み、0 dBm では 0.0478 秒と SSFM 8分割の 0.158 秒を下回ったが、+6 dBm の |ΔSNR| は 6.87 dB に広がった。PINO は validation の最良時点でも1段 NMSE が 0.235～0.255 で、test の20段連結 NMSE は全電力で1を超えた。
 
 ## 図の読み方
 
@@ -47,11 +47,36 @@ O・R は第1段38,277更新と転移1,722更新（第1段の4.5%を四捨五入
 
 ## 再生成
 
-リポジトリのルートで実行する。日本語フォントと保存済みの run が必要。重みの読み込みや再推論は行わない。図は SVG と PNG が生成される。ここではテキスト形式の SVG と CSV を収録し、行末の空白を除いた。
+リポジトリ直下で実行する。日本語フォントと保存済みの run が必要。重みの読み込みや再推論は行わない。
+出力先は毎回新しくする。CSV は改行コードをそろえて比較する。
+図は SVG と PNG が生成される。収録した SVG は作成日時と行末空白を除き、描画用の自動 ID とその参照を出現順に付け直して比較する。方式・電力別の点の ID は保持する。
 
 ```bash
+(
+set -e
 M=/home/kamimura/projects/optical-comm-lab
-export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$M/outputs" NLC_DATASET_ROOT="$M/datasets"
-CUDA_VISIBLE_DEVICES="" "$M/.venv-nlc/bin/python" -m optical_comm.forward.summary --out reports/forward/common
-sed -i 's/[[:space:]]*$//' reports/forward/common/{summary.csv,complexity.svg,gpu.svg,loaded.svg}
+out=$(mktemp -d)
+export CUDA_VISIBLE_DEVICES="" PYTHONPATH="$PWD/src"
+export NLC_OUTPUTS_ROOT="$M/outputs" NLC_DATASET_ROOT="$M/datasets"
+"$M/.venv-nlc/bin/python" -m optical_comm.forward.summary --out "$out"
+diff -u --strip-trailing-cr reports/forward/common/summary.csv "$out/summary.csv"
+"$M/.venv-nlc/bin/python" - "$out" <<'PY'
+import re, sys
+from pathlib import Path
+
+def stable(path):
+    ids = {}
+    def rename(m):
+        return ids.setdefault(m[0], f"auto_{len(ids)}")
+    svg = re.sub(r"<dc:date>.*?</dc:date>", "", path.read_text())
+    svg = re.sub(r"\b[mp][0-9a-f]{10}\b", rename, svg)
+    return [s.rstrip() for s in svg.splitlines()]
+
+for name in ("complexity.svg", "gpu.svg", "loaded.svg"):
+    if stable(Path("reports/forward/common") / name) != stable(Path(sys.argv[1]) / name):
+        raise SystemExit(f"図に差があります {name}")
+PY
+)
 ```
+
+[総合報告](../README.md)に計時の注意と論文条件・汎化の再生成先を示す。

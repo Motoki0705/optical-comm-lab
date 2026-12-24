@@ -1,0 +1,307 @@
+# 光ファイバーの順方向伝搬をどこまで速く、正確に近似できるか
+
+PR #112 は共通条件の比較、未学習条件への汎化、論文条件の先行 3 件をまとめた #78 の中間報告で、残る 12 件は後続の PR で扱う。
+
+| 依頼書の「最終成果物」 | 掲載先 |
+|---|---|
+| 同じ距離・全電力の費用対精度図、同一 GPU 時間の図、下限と欠測 | [§1 結論と図](#figures)・[図の読み方](common/README.md) |
+| 入力、設定、選択と独立 test、点の由来と CSV | [§2 試験系](#protocol)・[§3 全方式](#results)・[§4 負の結果](#errors) |
+| 原論文条件の別集計、各研究の再現度と限界 | [§5 部分再現](#papers)・[§6 研究別の差](#ledger) |
+| 誤差の累積と未学習条件への汎化 | [§4 連結誤差](#errors)・[§7 電力と距離](#generalization)・[§8 限界](#limits) |
+| run ID、再生成、テスト結果、GitHub 統合状況 | [§9 再生成と検証](#verify)・[§10 統合](#github) |
+
+<a id="figures"></a>
+## 1. 結論と比較図
+
+送信した光の複素電界から、1,600 km 先の両偏波の電界を予測した。基準は精密な分割ステップ・フーリエ法（SSFM）。受信処理に同じデジタル逆伝搬（DBP）を使い、基準とのずれを比べた。
+
+**共通条件の固定 SSFM 8分割（F）は、3 電力のいずれでも学習型 17 方式すべてより固定 DBP 後の主指標の絶対誤差が小さかった。**
+0 dBm の |ΔQ|、+3、+6 dBm の |ΔSNR| は順に **0.00615、0.0435、0.341 dB**。学習型で最小の電力符号付き Seq2Seq-FDD（R）は **0.00926、0.0605、0.462 dB** だった。
+
+0 dBm の符号付き ΔQ の95%区間は F が [−0.158, +0.170]、R が [−0.155, +0.173] dB。どちらもゼロを含む。これは各方式と基準の差の区間であり、F と R の有意差は判断できない。順位は学習 seed 0 の点推定に限る。
+
+[未学習条件](#generalization)でも 4 電力と 30 スパンの各点で F の主指標の絶対誤差は評価できた全学習型を下回り、+7.5 dBm の |ΔSNR| は F が 0.927 dB、学習型で最小の Seq2Seq-FDD（O）が 2.19 dB だった。
+
+![全方式の実数乗算数と固定 DBP 後の絶対誤差。左は Q、右は SNR](common/complexity.svg)
+
+左下ほど少ない乗算で基準に近い。横軸は対数で、FFT・特徴抽出を含む 1,600 km 全体の計算値。F は偏波シンボル当たり 59,040 回、R はその約 64.2 倍。○・△・□ は 0・+3・+6 dBm。左の × は Q が下限で差を決められない点を示す。
+
+![同じ距離を同じ GPU で伝搬した時間と固定 DBP 後の絶対誤差](common/gpu.svg)
+
+**同一 GPU で測った精密 SSFM 比の高速化率**は、電力順に F が 8.16、10.0、14.9 倍、R が 1.81、2.21、3.31 倍。Learned SSFM（S）は 0 dBm で 27.0 倍だが、+6 dBm の |ΔSNR| は 6.87 dB に達した。[共通 CSV](common/summary.csv) の A は 2–4 行、F は 17–19 行、R は 53–55 行、S は 47–49 行。計時範囲の差は §8 に示す。
+
+![基準 BER を 4% に合わせたときの Q の絶対誤差。左は固定 DBP、右は CDC](common/loaded.svg)
+
+追加雑音を使う補助試験でも、固定 DBP 後の |ΔQ| は全電力で F が R を下回った。CDC の +6 dBm は基準 BER が負荷前に目標を超え、比較できない。[図の読み方と区間の求め方](common/README.md)を参照。
+
+FNO・KNO・PINO は全電力で 20 段連結後の電界誤差エネルギーが基準の電界エネルギーを超えた。Transformer は学習途中に発散した。論文条件では KNO は全点で目安を外れ、Co-LSTM は短い距離だけ目安内、FDD-BiLSTM は全点で原報値より誤差が大きかった。この 3 件は[部分再現](#papers)である。
+
+<a id="protocol"></a>
+## 2. 試験系と選択手順
+
+- **伝送路**　[単一波長 DP-16QAM](../../configs/channel/sc_dp16qam_32gbd_20x80km.yaml)、32 GBd、4 サンプル/シンボル、80 km × 20。電力は両偏波合計。精密 SSFM は非線形位相上限 0.05°、距離上限 1 km。固定 DBP も電力順に各スパン 81、95、137 分割とした。
+- **教師と分割**　精密 SSFM の各スパン入力と増幅器直前の出力を保存した。新たな増幅器雑音（ASE）はその後に足す。先にフレームを分け、窓はフレーム内で巡回させた。各電力で学習用に 8 フレーム、検証用に 2 フレームを使った。いずれも 16,384 シンボル。波形 test は 65,536 シンボルの 4 フレーム。受信評価はこれを含む 64 フレームで両端各 1,024 シンボルを除いた。
+- **学習**　[事前規約 §5](../../docs/forward/README.md)と[設定](../../configs/forward/training/common.yaml)に従い、3 電力を混ぜ、方式ごとに重みを共有した。Adam で 1 更新当たり 4,096 シンボルを出力。学習率 0.003、0.001、0.0003 と窓・段数等の候補を各 2,000 更新で比較した。本学習は最大 40,000 更新または 45 分。1,000 更新ごとと各学習段階の終了時に検証し、8 回連続で改善しなければ停止した。
+- **選択**　候補と最良の重み（best）は validation だけで選んだ。スパン型は電力別の 1 段 NMSE の常用対数の平均を最小化した。全区間の V は受信場 NMSE で同様に選び、W は固定 DBP 後の |ΔSNR| の平均で選んだ。best を読み直し、検証値の一致を確認してから独立 test を評価した。
+- **主指標**　固定 DBP 後の精密 SSFM の誤りは各 32,505,856 ビット中、電力順に 137、0、0。基準だけでフレーム数を決めた。上限でも 100 誤りに届かなかった +3、+6 dBm は Q が下限のため、SNR 差を主に読む。ΔQ の区間はビット独立を仮定し、相関があると狭すぎる可能性がある。
+- **時間**　GeForce RTX 5060 Ti で同期・ウォームアップ後の 5 回の中央値。`propagation_s` は送信場から最終増幅器後まで。乱数生成・転送、送受信処理と DBP を除く。`chain_s` は乱数生成・転送も含む。`propagation_speedup` は同電力の精密 SSFM の秒数を各方式の秒数で割った値。
+
+<a id="results"></a>
+## 3. 方式別の独立 test
+
+[共通 CSV](common/summary.csv) は見出しを 1 行目と数える。Δ は方式 − 精密 SSFM（固定 DBP、追加雑音なし、dB）。秒数は 1 フレームの実測。複数値は 0 / +3 / +6 dBm 順。実数乗算は復元位置当たりの計算値で、全電力で同じ値は一つにまとめた。誤差と時間は有効数字 3 桁まで示す。
+
+研究番号は §6 の一覧に対応する。H の「比較」は [Shi らの比較論文](../../docs/forward/ledger.md)の非分離版。G も同論文の構成を使う。学習型は全て派生版。更新・時間上限では収束を確認できず、早期停止も収束を保証しない。A〜F は学習を伴わない。
+
+| 図 | 方式 | 研究 | 実数乗算（回） | ΔQ 0 | ΔSNR +3 | ΔSNR +6 | 伝搬（秒） | 停止・収束 | CSV 行 |
+|---|---|---|---:|---:|---:|---:|---:|---|---:|
+| A | 精密 SSFM | — | 540,840 / 633,240 / 910,440 | 0 | -1.31e-09 | +7.9e-11 | 1.29 / 1.57 / 2.34 | — | 2–4 |
+| B | 線形 | — | 6,240 | -2.28 | -7.75 | -15.9 | 0.0144 / 0.0138 / 0.0144 | — | 5–7 |
+| C | 固定 SSFM 1分割 | — | 12,840 | -1.36 | -6.03 | -13.9 | 0.0307 / 0.0292 / 0.0294 | — | 8–10 |
+| D | 固定 SSFM 2分割 | — | 19,440 | -0.314 | -1.98 | -7.52 | 0.0517 / 0.0511 / 0.0515 | — | 11–13 |
+| E | 固定 SSFM 4分割 | — | 32,640 | -0.0324 | -0.375 | -2.38 | 0.0869 / 0.0865 / 0.0869 | — | 14–16 |
+| F | 固定 SSFM 8分割 | — | 59,040 | +0.00615 | -0.0435 | -0.341 | 0.158 / 0.157 / 0.157 | — | 17–19 |
+| G | 非分離 BiLSTM | 1・比較 | 93,160,480 | -0.453 | -0.642 | -1.11 | 6.21 / 6.21 / 6.21 | 更新上限・未確認 | 20–22 |
+| H | Transformer | 比較 | 61,753,480 | -10.6 | -11.4 | -11.5 | 9.28 / 9.29 / 9.28 | 早期停止・発散後に復元 | 68–70 |
+| I | DeepONet | 7 | 1,070,180 | -7.17 | -10.1 | -12.6 | 0.203 / 0.218 / 0.191 | 更新上限・未確認 | 29–31 |
+| J | SENO | 15 | 68,808,400 | -1.03 | -1.82 | -4.54 | 8.39 / 8.38 / 8.37 | 時間上限・未確認 | 59–61 |
+| K | FNO | 6 | 253,408.125 | -49.6 | -26.6 | -29.5 | 0.179 / 0.178 / 0.175 | 更新上限・未確認 | 41–43 |
+| L | KNO | 13 | 510,432.5 | -23 | -23.8 | -26.7 | 0.363 / 0.363 / 0.363 | 更新上限・未確認 | 44–46 |
+| M | FDD-BiLSTM | 3 | 18,638,560 | -0.0437 | -0.428 | -1.71 | 2.21 / 2.22 / 2.22 | 更新上限・未確認 | 35–37 |
+| N | FDD-Transformer | 8 | 11,853,160 | -3.94 | -5.56 | -6.76 | 1.38 / 1.39 / 1.38 | 早期停止・発散後に復元 | 38–40 |
+| O | Seq2Seq-FDD | 10 | 3,819,697.5 | +0.0449 | -0.0618 | -0.534 | 0.706 / 0.71 / 0.697 | 転移込み上限・未確認 | 62–64 |
+| P | Co-LSTM | 9 | 1,699,472.5 | -2.83 | -4.71 | -7.42 | 0.542 / 0.538 / 0.532 | 早期停止・未保証 | 26–28 |
+| Q | OFDM Transformer（単一キャリア版） | 5 | 6,165,960 | -0.182 | -0.551 | -1.82 | 0.469 / 0.474 / 0.471 | 更新上限・未確認 | 50–52 |
+| R | 電力符号付き Seq2Seq-FDD | 14 | 3,787,672.578125 | +0.00926 | -0.0605 | -0.462 | 0.714 / 0.711 / 0.707 | 転移込み上限・未確認 | 53–55 |
+| S | Learned SSFM | 11 | 21,120 | -0.216 | -1.76 | -6.87 | 0.0478 / 0.048 / 0.0478 | 早期停止・未保証 | 47–49 |
+| T | S-SSFM＋FNO | 12 | 272,168.125 | -1.36 | -5.4 | -13 | 0.221 / 0.22 / 0.223 | 更新上限・未確認 | 65–67 |
+| U | PINO | 4 | 236,000 | -30.4 | -32.3 | -37.5 | 0.232 / 0.231 / 0.224 | 早期停止・非収束 | 56–58 |
+| V | 直接 BiLSTM | 1 | 57,578,824 | -2.03 | -6.19 | -13.7 | 3.18 / 3.19 / 3.19 | 時間上限・未確認 | 32–34 |
+| W | CGAN | 2 | 550,816 | -4.72 | -10.6 | -18.3 | 0.0655 / 0.066 / 0.0657 | 早期停止・未保証 | 23–25 |
+
+[run ID と選択設定](common/README.md)から各点を追える。CSV には受信器別の ΔQ の区間・欠測理由、転送込みの時間、学習時間、追加 GPU メモリのピークも残した。
+
+<a id="errors"></a>
+## 4. 連結時の誤差と学習の停止
+
+**正解を毎回入力したときの誤差だけでは、長距離の精度を予測できなかった。** 矢印の左は各段に正しい入力を与えた全段合算の正規化平均二乗誤差（NMSE）。右は推定出力を次段へ渡し、基準と同じ ASE を加えた 20 段目の NMSE。両方とも電界の誤差エネルギーを基準エネルギーで割った無次元量である。
+
+| 方式 | 0 dBm | +3 dBm | +6 dBm |
+|---|---:|---:|---:|
+| K FNO | 0.018 → 5.94 | 0.0102 → 3.49 | 0.0106 → 2.17 |
+| L KNO | 0.0143 → 2.15 | 0.00793 → 4.75 | 0.00631 → 2.1 |
+| U PINO | 0.256 → 1.01 | 0.243 → 1.03 | 0.235 → 1.41 |
+
+K・L は正しい入力での誤差が小さくても、連結すると前段の誤差を含む入力を繰り返し処理する。U は正しい入力でも誤差が大きい。どの要因が増幅を支配したかは切り分けていない。出典は §3 の該当行の `one_step_nmse` と `chained_nmse_20`。
+
+- **PINO（U）**　Manakov 方程式の残差と入力境界誤差で学習した。validation の 1 段 NMSE は 26,000 更新で 0.255、0.242、0.235。3 電力の幾何平均が約 0.24 で頭打ちになり、34,000 更新で停止した。[解析解・位相符号・減衰のテスト](../../tests/forward/test_pino.py)で明確な実装誤りは見つからなかった。非収束の原因は未特定。
+- **Transformer（H・N）**　0 dBm の validation の 1 段 NMSE が、H は 5,000 → 6,000 更新で 0.00913 → 38.1、N は 11,000 → 12,000 更新で 0.000121 → 1.00 に急増した。いずれも最良値に戻らず、13,000、19,000 更新で停止した。評価には発散前の 5,000、11,000 更新の重みを読み直した。
+- **SENO（J）と直接 BiLSTM（V）**　45 分に達し、それぞれ 35,302、4,982 更新で停止した。最後の検証が最良だった。追加学習による変化は不明。
+- **Seq2Seq-FDD（O・R）**　第 1 段 38,277 更新に、その 4.5% を丸めた転移 1,722 更新を加え、39,999 更新となった。第 1 段を 1 回増やすと転移も 1 回増え、合計 40,001 回で上限を超える。
+
+検証経過は `outputs/forward/common/<run ID>/train_log.jsonl` の `validation`、採用時点と再読込は `train_summary.json` の `best` と `reload_check` で確認できる。
+
+<a id="papers"></a>
+## 5. 論文条件の部分再現
+
+![左は KNO の終端電界 NMSE、中央は Co-LSTM の偏波別 SNR 差の絶対値、右は FDD-BiLSTM の全帯域 NMSE](paper/comparison.svg)
+
+青が独立 test、橙が原報または総説。以下の行番号は[論文条件 CSV](paper/summary.csv)を指す。各電力 2 フレーム、学習 seed 0。原報の伝送・教師・構成・学習・評価条件が全て一致した例はない。
+
+- **研究13 KNO（50–53 行）**　28 GBd、1,600 km。−3、0、+3、+6 dBm の終端電界 NMSE は 4.68、38.1、1.26×10³、6.51×10⁴。抄録の正規化 MSE < 0.0035 に入ったのは 0/4 点。単波と全段の重み共有を仮定し、分散傾斜を省略した。改良損失の式と分母は未確認。更新上限で停止した。
+- **研究9 Co-LSTM（31–34 行）**　0 dBm、16QAM。CDC 後の ΔSNR は X、Y 順に 800 km で −0.4704、−0.4696 dB、1,600 km で −0.7970、−0.8188 dB。総説が複数変調で示す絶対差 0.5 dB 未満は 2/4 点。系列長を 13,000 から 16,384 シンボルに延ばした。原報の ASE 追跡式は未確認で、共通の ASE 注入を使った。無 ASE の NMSE（36–37 行）は原報側の数値がなく比較できない。
+- **研究3 FDD-BiLSTM（6–10 行）**　5 波、400 km、ASE なし。全帯域 NMSE は全 5 電力で図3(b)の値を上回った。例えば 2 mW/波長では実測 0.00717、原報 0.00699。波長間隔を近似し、PMD を省略した。損失と予算を変更し、更新上限で停止した。
+
+「範囲内」は記載された数値条件を満たすことだけを示す。条件差のある点は「参考」とし、差の原因や原報の成否は断定しない。[個々の値、仮定と判定方法](paper/README.md)を別掲した。
+
+<a id="ledger"></a>
+## 6. 研究別の再現度と未確認事項
+
+番号は[台帳の一覧](../../docs/forward/ledger.md)に従う。2026年12月24日の[合意](../../docs/forward/paper.md)により、論文条件での再現は全 15 研究を対象とする。研究 3・9・13 は実施済みで、残る 12 件の完了まで #78 は開いたままとする。共通欄の英字は全て派生版。表の差は各方式を共通条件へ移した際の主な変更を示す。
+
+| 研究 | 共通（派生） | 論文条件 | 原報からの主な変更 | 未確認事項 |
+|---|---|---|---|---|
+| 1 Wang 直接 BiLSTM | G・V | 未実施 | OOK・PAM4 直接検波から両偏波コヒーレントへ。G はスパン単位、V は全区間 | 窓と層幅、ASE 処理 |
+| 2 Yang CGAN | W | 未実施 | 単偏波から両偏波へ。雑音込みの受信場を生成 | 条件ごとの訓練量の換算 |
+| 3 Yang FDD-BiLSTM | M | 部分再現 | WDM から単波へ。入力次元を縮小 | 全構成の隠れ幅と学習量 |
+| 4 Song PINO | U | 未実施 | 単偏波 NLSE と段間転移から両偏波 Manakov と重み共有へ | 基準の刻み、最適化の詳細 |
+| 5 N. Zhang OFDM Transformer | Q | 未実施 | 単偏波 CO-OFDM から両偏波単一キャリアへ | 原報の図と本文で Encoder／Decoder が不一致 |
+| 6 He FNO | K | 未実施 | 単偏波 28 GBd から両偏波 32 GBd へ | モード数、幅、教師の採取段 |
+| 7 X. Zhang DeepONet | I | 未実施 | 単波・固定距離の構成に限定 | 会議版と論文版の対応、出力結合 |
+| 8 Shi FDD-Transformer | N | 未実施 | 21 波の系から単波へ。比較論文の構成を移植 | 波長間隔、採取段、ヘッド数 |
+| 9 Zheng Co-LSTM | P | 部分再現 | 8 から 4 サンプル/シンボルへ。電力を混合 | 局所窓と幅、ASE 追跡式 |
+| 10 Shi Seq2Seq-FDD | O | 未実施 | 多波長 140 GBd から単波へ。窓を短縮 | 転移時の余白、損失と学習量 |
+| 11 Zheng Learned SSFM | S | 未実施 | 終端教師による全段一括学習からスパン教師へ | 学習係数の共有則と近傍長 |
+| 12 T. Zhang S-SSFM＋FNO | T | 未実施 | 単波 32 GBd で粗い SSFM を補正 | 元の分割数、FNO が出力する量 |
+| 13 Yi KNO | L | 部分再現 | 28 から 32 GBd へ。共通の核と損失を使用 | 入力配置、モード数、改良損失 |
+| 14 Shi パラメータ符号化 | R | 未実施 | 多変数から電力のみの符号化へ | 統合版の条件の組合せ |
+| 15 Teng SENO | J | 未実施 | スパン教師で局所写像を学習 | 局所段長、窓の単位と出力数 |
+
+<a id="generalization"></a>
+## 7. 未学習条件への汎化
+
+[共通条件の学習](../../configs/forward/training/common.yaml)は 20 スパン、0・+3・+6 dBm に限定した。best を固定し、汎化用の 4 フレームで学習電力も測り直した。§3 の 64 フレームと混ぜない。以下は固定 DBP 後、追加雑音なしの点推定である。
+
+### 未学習の電力と距離での受信誤差
+
+精密 SSFM からの絶対差（dB）。C〜F は固定 SSFM の各スパンの分割数。各条件で誤差が小さい学習型 2 方式を併記した。[全方式の表と図](generalization/README.md)には学習電力を含む全点を載せた。
+
+| スパン・電力 | 指標 | C 1分割 | D 2分割 | E 4分割 | F 8分割 | 学習型の上位 2 方式 | CSV 行 |
+|---|---|---:|---:|---:|---:|---|---:|
+| 20・−3 dBm | ΔQ | 0.216 | 0.0449 | 0 | 0.0034 | M 0.0186、S 0.0236 | 2–23 |
+| 20・+1.5 dBm | ΔSNR | 3.16 | 0.807 | 0.138 | 0.0161 | O 0.0262、R 0.0303 | 46–67 |
+| 20・+4.5 dBm | ΔSNR | 9.75 | 4.21 | 0.99 | 0.124 | R 0.155、O 0.173 | 90–111 |
+| 20・+7.5 dBm | ΔSNR | 18.2 | 11.5 | 4.91 | 0.927 | O 2.19、R 2.21 | 134–155 |
+| 30・+3 dBm | ΔSNR | 6.06 | 2 | 0.385 | 0.0472 | R 0.0858、O 0.103 | 156–177 |
+
+出典は [summary.csv](generalization/summary.csv)。見出しを 1 行目とし、`n_spans`、`power_dbm`、`method` で引ける。`dbp_delta_q_status` が `measured` なら `dbp_delta_q_db`、ゼロ誤りで Q が下限なら `dbp_delta_snr_db` を使った。−3 dBm の E は ΔQ が 0 でも ΔSNR は −0.00657 dB。学習型で最小の FDD-BiLSTM（M）を含め、E・F・M の ΔQ の 95% 区間は全てゼロを含む。
+
+- **内挿**　+1.5、+4.5 dBm では、学習型 17 方式の |ΔSNR| はいずれも隣り合う学習電力での値の間にあった。4 分割より小さかったのは+1.5 dBm で O・R、+4.5 dBm で G・M・O・Q・R。8 分割を下回った方式はなかった。
+- **低電力への外挿**　0 → −3 dBm で |ΔQ| が増えたのは J・O・R。SENO（J）は 1.08 → 23.0 dB と悪化した。O・R は 0 dBm で同じ誤り数から ΔQ が 0 となり、−3 dBm では絶対差が 0.0324、0.0307 dB だった。|ΔSNR| も増えたのは J・O だけである。
+- **高電力への外挿**　+6 → +7.5 dBm で全学習型の |ΔSNR| が増えた。Seq2Seq-FDD（O）は 0.532 → 2.19 dB、電力符号付き（R）は 0.461 → 2.21 dB。4 分割より小さかったのは G・M・O・R。電力符号による一貫した優位は見られなかった。
+
+### 20 スパンから 30 スパンへの延長
+
+![+3 dBm のスパン別連結電界 NMSE。縦軸は対数、点線は学習距離](generalization/distance.svg)
+
++3 dBm で全区間型 V・W を除く 20 方式を比較した。**ASE ありの連結電界 NMSE は全方式で 20 段目から 30 段目まで毎段増えた。** 30 スパンで固定 4 分割より |ΔSNR| が小さい学習型は R と O だけだった。R は終端の電界で F より小さい誤差を示したが、固定 DBP 後の |ΔSNR| では F が小さかった。波形誤差と受信誤差の順位は一致しない。
+
+| 方式 | 20 段 | 25 段 | 30 段 | 20〜30 段の CSV 行 |
+|---|---:|---:|---:|---:|
+| F | 0.0003245 | 0.0004189 | 0.0005188 | 2941–2951 |
+| O | 0.000244 | 0.000354 | 0.0005595 | 3211–3221 |
+| R | 0.0001924 | 0.000279 | 0.0004102 | 3301–3311 |
+| K | 3.456 | 3.611 | 3.63 | 3091–3101 |
+| L | 4.015 | 7567 | 7.805×10⁷ | 3121–3131 |
+| U | 1.028 | 1.137 | 1.241 | 3391–3401 |
+
+[spans.csv](generalization/spans.csv) の `n_spans=30`、`power_dbm=3` から、各 `method` の `span` ごとの `nmse` を読んだ。表は受信誤差が小さかった F・O・R と、§4 で連結誤差が大きかった K・L・U。特に KNO（L）は急増し、30 段では ASE なしでも `nmse_without_ase` が 8.80×10⁷ に達した。K・L・U はいずれも 20 段より 30 段の |ΔSNR| が小さいが、30 段でも 20 dB を超える。
+
+<a id="limits"></a>
+## 8. 既知の限界と残課題
+
+- **結論の範囲**　共通条件は学習 seed 0 のみ。収束を確認できない方式があり、PINO の非収束の原因も不明。現時点で論文条件の結果があるのは先行 3 件のみ。汎化の評価は各条件 4 フレームに限る。初期値や標本を変えた場合の順位は未確認。
+- **雑音の対比較**　原則として同じ送信系列と同じ ASE を使う。例外は CGAN（W）。独立な潜在乱数から雑音込みの受信場を生成するため非対比較となる。受信場 NMSE は参考値。線形伝搬からの残差分布は `metrics.json` の `linear_residual_quantiles` にある。[潜在乱数](../../src/optical_comm/forward/surrogate.py)のストリーム番号 3 は直接記述され、[共通の乱数定数](../../src/optical_comm/simulation/pipeline.py)に今後加える番号との重複に注意を要する。
+- **計時**　[固定 SSFM](../../src/optical_comm/simulation/fiber/ssfm.py)は直前の長さの線形伝達関数だけを保存し、長さが変わるたびに計時中に作り直す。[Learned SSFM](../../src/optical_comm/forward/models/ssfm.py)は[計時前](../../src/optical_comm/forward/timing.py)に生成する。実測の差にはこの実装差も含まれる。
+- **物理基準の実行 ID**　[runner](../../src/optical_comm/forward/runner.py) の `metrics.json` だけからはホストの Invocation ID を復元できない。§9 の手順で実行時に記録する。実行表か物理基準 CSV が欠けると、精密 SSFM を参照する学習型も含めて全 69 行が除外される。
+- **再生成時の由来**　[教師生成](../../src/optical_comm/forward/data.py)は HDF5 が欠けた場合、再生成して配列ハッシュを照合した後、manifest の該当ファイルの生成日時と生成環境を更新する。既存ファイルの照合だけなら更新しない。[基準受信シンボルのキャッシュ](../../src/optical_comm/forward/runner.py)の鍵はデータセット ID・電力・受信器。コード版を含まないため、受信処理を変更する際は旧版の再利用に注意が要る。
+- **PINO の学習時間**　学習版 `616e925` は #94（F8d）の異常終了時の部分計時修正を含まない。修正後の[学習器](../../src/optical_comm/forward/train.py)も例外処理中に CUDA イベントの同期や経過時間取得が失敗すると、元の例外をそのまま再送出できない可能性がある。これはコード上の懸念で、今回の実行は早期停止で完了した。
+
+<a id="verify"></a>
+## 9. 入力、再生成と検証
+
+**保存済みの結果を比較する場合**はリポジトリ直下から次の手順を使う。各手順は `mktemp -d` で別の出力先を作る。集計先に収録済みのディレクトリを指定しない。
+
+| 系統 | 集計 CLI（`python -m optical_comm.forward.` に続く部分） | 比較対象と手順 |
+|---|---|---|
+| 共通 | `summary --out "$out"` | [summary.csv と正規化した SVG](common/README.md) |
+| 論文 | `paper_summary --out "$out"` | [summary.csv、比較図、生成される README](paper/README.md) |
+| 汎化 | `generalization summarize --out "$out"` | [電力別・段別 CSV と SVG を比較](generalization/README.md) |
+
+**生成・学習・評価の記録**は main チェックアウトの `outputs/forward/` 以下にある。共通の物理基準は `d4ded33`、学習型は `616e925`、論文条件は `26ea59a`。データは [datasets](../../datasets/) の `<dataset_id>/manifest.json` で seed、配列ハッシュ、生成条件を追える。共通の受信評価には `q_dataset_id` も使う。
+
+- **共通**　[方式別の run ID](common/README.md) と [設定](../../configs/forward/model/) を参照。物理基準は `invocation` から `common/run_log.md` の単位名を引ける。新規実行の手順を下に示す。
+- **論文**　[実行手順](../../docs/forward/paper.md)の `forward.paper --plan <run_id>` に `generate`、`train` を順に指定する。`train` は独立評価まで含む。[設定](../../configs/forward/paper/)と `paper/<run_id>/config.json` を照合する。
+- **汎化**　`generalization/<方式>/<条件>/metrics.json` に記録した。実行コマンドは下記に示す。以上のモジュール名には `python -m optical_comm.` を付ける。
+- **点の確認**　共通・論文の電力別記録は各 run の `p*dBm/metrics.json`。波形、非線形残差、ASE 有無別の連結誤差、受信器別 BER・Q・SNR、計時のうち各方式に該当する指標を保存した。基準のフレーム数の決定は `common/q_frames.json` に残る。
+
+**照合結果（`c278d7d`）**　保存記録から再集計し、共通 CSV の 69 行は改行コードをそろえて一致し、論文 CSV の 74 行は収録版と完全に一致した。共通図は日時・描画 ID・行末空白を正規化して一致し、論文図と論文 README も一致した。§3 の全方式の計算量・差・秒数・停止理由、§4 の NMSE と停止時点、§5 の比較点を CSV と学習記録に照合した。`CUDA_VISIBLE_DEVICES="" python -m pytest -m "not gpu"` は 806 件合格、5 件選択外。
+
+### 共通条件を空の出力先から実行する場合
+
+掲載時はリードが systemd の 18 個の Invocation ID を `common/run_log.md` に記録した。同ログの「物理基準 18 組の完了」と「集計表と再生成」によると、当時は Git 管理外の `common/tmp/summarize_physics.py` でこの表と `q_frames.json`、各組の `metrics.json` を照合し、`physics_summary.csv` を作った。
+
+以下は新規実行の手順。main で [手順 §3](../../docs/forward/README.md) の環境設定と教師・Q 用データの生成を先に済ませる。Q は本報告で決定済みの 64 フレームを使う。物理基準は 1 方式・1 電力ずつ実行する。systemd のユーザーサービス内で実際の ID を読み、成功時に単位名と対にして記録する。既存の結果がある場合は上の再集計手順を使う。
+
+```bash
+(
+set -eu
+wave=fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978
+q=fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0
+root="$NLC_OUTPUTS_ROOT/forward/common"
+mkdir -p "$root"
+test ! -e "$root/run_log.md" && test ! -e "$root/physics_summary.csv" || exit 1
+printf '| 単位名 | Invocation ID |\n|---|---|\n' > "$root/run_log.md"
+for method in precise linear ssfm1 ssfm2 ssfm4 ssfm8; do
+    for p in 0 3 6; do
+        unit="fwd78-physics-$method-p$p"
+        systemd-run --user --wait --pipe --collect --unit="$unit" --working-directory="$M" \
+            /bin/bash -seu -- "$unit" "$method" "$p" "$wave" "$q" \
+            >> "$NLC_OUTPUTS_ROOT/logs/$unit.log" 2>&1 <<'JOB'
+export PYTHONPATH="$PWD/src" NLC_OUTPUTS_ROOT="$PWD/outputs" NLC_DATASET_ROOT="$PWD/datasets"
+[[ $INVOCATION_ID =~ ^[0-9a-f]{32}$ ]]
+"$PWD/.venv-nlc/bin/python" -m optical_comm.forward.runner --dataset "$4" \
+    --methods "$2" --powers "$3" --track common/physics --q-dataset "$5" --device cuda
+printf '| `%s` | `%s` |\n' "$1" "$INVOCATION_ID" >> "$NLC_OUTPUTS_ROOT/forward/common/run_log.md"
+JOB
+    done
+done
+CUDA_VISIBLE_DEVICES="" "$python" -m optical_comm.forward.summary --index-physics
+for spec in configs/forward/model/*.yaml; do
+    method=$(basename "$spec" .yaml)
+    "$python" -m optical_comm.forward.train --config "$method" --dataset "$wave" \
+        --track common --device cuda --evaluate --q-dataset "$q" \
+        >> "$NLC_OUTPUTS_ROOT/logs/fwd78-train-$method.log" 2>&1
+done
+out=$(mktemp -d)
+CUDA_VISIBLE_DEVICES="" "$python" -m optical_comm.forward.summary --out "$out"
+echo "$out"
+)
+```
+
+[`--index-physics`](../../src/optical_comm/forward/summary.py) は 18 組の ID の過不足・重複と、評価記録の伝送条件・乗算数・受信指標・計時を検査し、`physics_summary.csv` を新規作成する。最後の集計で CSV・実行 ID・評価記録を再照合する。`$out/summary.csv` の 69 行すべてで `exclusion_reason` が空であることを確認する。新規実行では ID、計時や時間上限までの更新数が変わり得る。
+
+### 汎化の実行記録
+
+実行版は `3314732`。20 スパンの [`fwd_generalization_20x80km-64c3d4c02869`](../../datasets/fwd_generalization_20x80km-64c3d4c02869/manifest.json) と 30 スパンの [`fwd_generalization_30x80km-b80025f9e328`](../../datasets/fwd_generalization_30x80km-b80025f9e328/manifest.json) の各 manifest に配列別の SHA-256 を収録した。評価時は HDF5 の配列を検証し、集計時は収録版と実行側の manifest を照合する。`outputs/logs/fwd78-generalization.json` の `command_seconds` は生成 333 秒、評価 7,683 秒。ともに終了コード 0。評価はホストメモリ確保のため 1 回再試行し、待ち時間は 121 秒だった。伝搬単体の計時とは区別する。
+
+以下は main での GPU 実行時のコマンド。`lead memory` の指定はホストメモリ（生成 4 GiB、評価 5 GiB）。GPU の排他は各 CLI が共有の `outputs/.gpu.lock` で行う。評価は記録の版が混在すると停止する。保存済みの結果を読む場合は最後の CPU 集計だけを使う。
+
+```bash
+M=/home/kamimura/projects/optical-comm-lab
+cd "$M" && test "$(git branch --show-current)" = main || exit 1
+export PYTHONPATH="$M/src" NLC_OUTPUTS_ROOT="$M/outputs" NLC_DATASET_ROOT="$M/datasets"
+py="$M/.venv-nlc/bin/python"
+lead memory --gib 4 -- "$py" -m optical_comm.forward.generalization generate --device cuda &&
+lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --device cuda
+```
+
+[CPU 集計と図の再生成](generalization/README.md)は、作業ツリーのルートで環境を設定し、`CUDA_VISIBLE_DEVICES="" "$py" -m optical_comm.forward.generalization summarize --out "$out"` で CSV・SVG・PNG を新しい一時ディレクトリに出す。`--methods` で一部だけを集計する場合は、掲載先と異なる `--out` を必ず指定する。
+
+**汎化の照合結果（`5efae81`）**　集計器の重み・検証値・実行版・受信基準・誤差エネルギーの検査を通過した。条件別 176 行（完了 174、対象外 2）とスパン別 3,400 行を実行記録と照合した。§7 の順位・内挿と外挿の比較・段ごとの増加は丸め前の値で確認した。CPU テストは 806 件合格、GPU 対象 5 件は選択外。
+
+<a id="github"></a>
+## 10. GitHub への統合
+
+[親 #78](https://github.com/Motoki0705/optical-comm-lab/issues/78) と[学習モデル #82](https://github.com/Motoki0705/optical-comm-lab/issues/82) を含む #78〜#82 は全件 OPEN（2026-12-22 11:16 JST 確認）。
+[基盤 #79](https://github.com/Motoki0705/optical-comm-lab/issues/79) は #83、[教師 #80](https://github.com/Motoki0705/optical-comm-lab/issues/80) は #84、[評価 #81](https://github.com/Motoki0705/optical-comm-lab/issues/81) は #85、学習モデル #82 の実装は #86 で統合済み。
+
+順方向と関連運用の PR を示す。保存済みの `gh pr list` と Git のマージ履歴を照合した。日付は日本時間。
+
+| PR | マージ日 | 題名 | マージ版 |
+|---|---|---|---|
+| [#83](https://github.com/Motoki0705/optical-comm-lab/pull/83) | 2026-12-20 | 順方向 F1: スパンを差し替えられる基準伝搬と15研究の台帳 | `6f51473` |
+| [#84](https://github.com/Motoki0705/optical-comm-lab/pull/84) | 2026-12-20 | 順方向 F2: 各スパンの入力と EDFA 前出力の固定教師データ | `6a6295a` |
+| [#85](https://github.com/Motoki0705/optical-comm-lab/pull/85) | 2026-12-20 | 順方向 F3: 物理基準・精密 SSFM との比較評価・計数・計時 | `f10e37e` |
+| [#86](https://github.com/Motoki0705/optical-comm-lab/pull/86) | 2026-12-20 | 順方向 F4a: 学習型スパン代理（BiLSTM・Transformer・Seq2Seq-FDD）と学習器 | `b84368b` |
+| [#87](https://github.com/Motoki0705/optical-comm-lab/pull/87) | 2026-12-20 | 順方向 F4b: Learned SSFM・S-SSFM＋FNO・KNO・FNO・DeepONet・Co-LSTM | `633f07f` |
+| [#88](https://github.com/Motoki0705/optical-comm-lab/pull/88) | 2026-12-20 | 順方向 F5: 教師生成の完了と Q 評価フレーム数の決定 | `1fd32ce` |
+| [#89](https://github.com/Motoki0705/optical-comm-lab/pull/89) | 2026-12-21 | forward: datasets and outputs in the main checkout; tracked manifests | `7ad34de` |
+| [#90](https://github.com/Motoki0705/optical-comm-lab/pull/90) | 2026-12-21 | ops: mirror the forward datasets and results to E: | `114ad8c` |
+| [#91](https://github.com/Motoki0705/optical-comm-lab/pull/91) | 2026-12-21 | forward: OFDM Transformer, power-coded Seq2Seq-FDD and SENO span surrogates | `6f1f377` |
+| [#92](https://github.com/Motoki0705/optical-comm-lab/pull/92) | 2026-12-21 | forward: whole-link direct BiLSTM and CGAN, with their evaluation path | `1ef4cb3` |
+| [#93](https://github.com/Motoki0705/optical-comm-lab/pull/93) | 2026-12-21 | forward: PINO trained on the Manakov residual alone | `616e925` |
+| [#94](https://github.com/Motoki0705/optical-comm-lab/pull/94) | 2026-12-21 | forward: PINO cost on divergence, attenuation test, ledger wording | `a28cee4` |
+| [#95](https://github.com/Motoki0705/optical-comm-lab/pull/95) | 2026-12-21 | forward: summary table and comparison figures for the common track | `593136d` |
+| [#96](https://github.com/Motoki0705/optical-comm-lab/pull/96) | 2026-12-21 | forward: plan for the paper-condition reproductions | `882b781` |
+| [#97](https://github.com/Motoki0705/optical-comm-lab/pull/97) | 2026-12-21 | forward: paper track from plan to independent test | `77d9450` |
+| [#98](https://github.com/Motoki0705/optical-comm-lab/pull/98) | 2026-12-21 | forward: full-band NMSE evaluation for paper study 3 | `5d50e2c` |
+| [#99](https://github.com/Motoki0705/optical-comm-lab/pull/99) | 2026-12-21 | forward: distance-matched CDC and per-polarization SNR for study 9 | `b0fab29` |
+| [#100](https://github.com/Motoki0705/optical-comm-lab/pull/100) | 2026-12-21 | forward: reject unsupported paper studies and off-condition study 9 | `90d5d77` |
+| [#101](https://github.com/Motoki0705/optical-comm-lab/pull/101) | 2026-12-21 | forward: one list of paper studies with an evaluation | `3a2f025` |
+| [#102](https://github.com/Motoki0705/optical-comm-lab/pull/102) | 2026-12-21 | forward: label every point of the summary figures by method | `4a0660a` |
+| [#103](https://github.com/Motoki0705/optical-comm-lab/pull/103) | 2026-12-21 | forward: fix the figure letters and keep leaders off other labels | `4b5703b` |
+| [#105](https://github.com/Motoki0705/optical-comm-lab/pull/105) | 2026-12-22 | forward: 共通条件 17 方式＋物理基準 6 方式の本学習結果（seed 0） | `50c837e` |
+| [#106](https://github.com/Motoki0705/optical-comm-lab/pull/106) | 2026-12-22 | forward: 共通 checkpoint の未学習電力・30 スパンへの汎化評価 | `f7bb3dd` |
+| [#108](https://github.com/Motoki0705/optical-comm-lab/pull/108) | 2026-12-22 | forward: 論文条件の再現結果と原報値の対応集計 | `c278d7d` |
+| 本報告 PR | 未マージ | 順方向伝搬の日本語報告と汎化結果 | — |

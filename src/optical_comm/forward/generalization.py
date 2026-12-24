@@ -381,7 +381,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         cmd.add_argument("--device", default="cuda")
     for cmd in (evaluate_args, report_args):
         cmd.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
-    report_args.add_argument("--out", type=Path, default=Path("reports/forward/generalization"))
+    report_args.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     if args.action == "generate":
         generate(args.device)
@@ -390,7 +390,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     else:
         from optical_comm.forward.generalization_summary import summarize
 
-        summarize(args.methods, args.out)
+        default = Path("reports/forward/generalization")
+        if set(args.methods) != set(METHODS) and (
+            args.out is None or args.out.resolve() == default.resolve()
+        ):
+            report_args.error("partial --methods requires --out outside the published report")
+        summarize(args.methods, args.out or default)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,66 @@ from matplotlib.text import Text
 from optical_comm.forward import data, runner, summary, train
 from optical_comm.forward import generalization as gen
 from optical_comm.forward.evaluate import GUARD_SYMBOLS, fixed_dbp
-from optical_comm.forward.generalization_summary import collect
+from optical_comm.forward.generalization_summary import _check_teachers, _figure, collect
+
+
+def test_power_scale_preserves_small_signed_differences():
+    rows = [
+        dict(
+            method=method,
+            n_spans=20,
+            power_dbm=0,
+            training_power=True,
+            dbp_delta_snr_db=-0.005,
+            cdc_delta_snr_db=0.005,
+        )
+        for method in ("ssfm8", "param_seq2seq")
+    ]
+    fig = _figure(rows, distance=False)
+    for ax in fig.axes:
+        assert ax.get_yscale() == "symlog"
+        assert ax.yaxis.get_transform().linthresh == 0.01
+        assert {-0.01, 0, 0.01} <= set(ax.get_yticks())
+
+
+@pytest.mark.parametrize("error", [0.0, 0.01])
+def test_distance_scale_keeps_zero_visible(error):
+    rows = [dict(method="ssfm8", n_spans=30, span=1, nmse=error, nmse_without_ase=0.02)]
+    ax = _figure(rows, distance=True).axes[0]
+    assert ax.get_yscale() == ("symlog" if error == 0 else "log")
+    if error == 0:
+        assert ax.yaxis.get_transform().linthresh == 0.02
+
+
+@pytest.mark.parametrize("plan", gen.plans(), ids=lambda p: p.dataset_id)
+def test_tracked_teachers(plan, tmp_path, monkeypatch):
+    monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path))
+    directory = tmp_path / plan.dataset_id
+    directory.mkdir()
+    manifest = data.read_manifest(summary.DATASETS / plan.dataset_id)
+    path = directory / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    _check_teachers(plan)
+    manifest["files"]["p+3.0dBm/test.h5"]["arrays"]["y"]["sha256"] = "0" * 64
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="teacher manifest arrays"):
+        _check_teachers(plan)
+    monkeypatch.setattr(summary, "DATASETS", tmp_path / "missing")
+    with pytest.raises(FileNotFoundError, match="manifest"):
+        _check_teachers(plan)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_partial_report_requires_separate_output(tmp_path, monkeypatch, capsys, explicit):
+    monkeypatch.chdir(tmp_path)
+    published = tmp_path / "reports/forward/generalization"
+    published.mkdir(parents=True)
+    (published / "distance.svg").write_text("keep")
+    args = ["--out", str(published)] if explicit else []
+    with pytest.raises(SystemExit) as exc:
+        gen.main(["summarize", "--methods", "cgan", *args])
+    assert exc.value.code == 2 and "--out" in capsys.readouterr().err
+    assert (published / "distance.svg").read_text() == "keep"
 
 
 def test_preregistered_conditions():
@@ -46,6 +105,7 @@ def test_preregistered_conditions():
 @pytest.fixture
 def tiny(tmp_path, monkeypatch):
     monkeypatch.setenv("NLC_DATASET_ROOT", str(tmp_path / "data"))
+    monkeypatch.setattr(summary, "DATASETS", tmp_path / "data")
     monkeypatch.setenv("NLC_OUTPUTS_ROOT", str(tmp_path / "out"))
     monkeypatch.setattr(runner, "_git", lambda: dict(git_commit="a" * 40, git_dirty_src=False))
     plans = []
@@ -292,8 +352,15 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny, common):
     assert {row["training_power"] for row in rows} == {"True", "False"}
     assert sum(row["status"] == "unavailable" for row in rows) == 2
     assert len((out / "spans.csv").read_text().splitlines()) == 1 + 3 * (20 + 20 + 30)
+    repeat = tmp_path / "repeat"
+    gen.main(["summarize", "--methods", *methods, "--out", str(repeat)])
     for name in ("power", "distance"):
         assert (out / f"{name}.png").read_bytes().startswith(b"\x89PNG")
+        payload = (out / f"{name}.svg").read_bytes()
+        assert payload == (repeat / f"{name}.svg").read_bytes()
+        assert all(line == line.rstrip() for line in payload.splitlines())
+        svg = payload.decode()
+        assert "<svg " in svg and "<dc:date>" not in svg
 
     # A crash before atomic publication can leave a directory, but no final JSON.
     path.unlink()
