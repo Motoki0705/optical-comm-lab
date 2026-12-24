@@ -1,0 +1,45 @@
+study: 10
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    signal: {symbol_rate_gbaud: 140.0, rolloff: 0.05, n_channels: 5, channel_spacing_ghz: 150.0, sps_sim: 20}
+    fiber: {n_spans: 15}
+    amplifier: {ase: true}
+    ssfm: {max_step_km: 0.01}
+dataset:
+  name: fwd_paper_seq2seq_fdd
+  channel: paper_seq2seq_fdd
+  root_seed: 780010
+  splits:
+    # 16800 x 150/140 = 18000 bins, and 28 blocks of 600.
+    train: {frames: 4, symbols: 16800, powers_dbm: &powers [8.5]}
+    val:   {frames: 1, symbols: 16800, powers_dbm: *powers}
+    test:  {frames: 2, symbols: 16800, powers_dbm: *powers}
+model:
+  name: seq2seq_fdd
+  model: staged_seq2seq
+  # block and the pads candidate describe inference and validation, the rest the two stages.
+  config: {fdd: true, layers: 3, hidden: 240, block: 600, initial_pad: 20, transfer_block: 600, transfer_pad: 20}
+  pads: [200]
+  changes_from_paper:
+    - "Shi 2025, Opt. Lett. 50, 2286. 5 channels, DP-16QAM, 140 GBd, 150 GHz, RRC 0.05, +8.5 dBm per channel, 80 km spans, NF 5 dB, 20 sps, linear physics plus a 3-layer BiLSTM (input 80, hidden 240), 20+20+20 then k = 600 for 4.5% of stage 1's updates."
+    - "Teacher steps of at most 0.05 degrees and 0.01 km. The paper uses at most 0.005 of nonlinear phase and a fixed 0.005 km. check-steps compares 0.01 and 0.005 km before training."
+    - "Common Adam, normalized MSE, budget and validation selection. 16800 instead of 250000 symbols per test frame."
+  assumptions:
+    - "15 spans = 1200 km, the distance of the reported NMSE 0.0037. ASE on in both systems with the same realization. ASE treatment of the reported NMSE unconfirmed."
+    - "All 15 spans of every training frame. Sampled spans and training symbols unconfirmed."
+    - "Margins 20 in stage 2. Stage-2 margins unconfirmed."
+    - "Margins 200 on each side in inference and validation. The paper pads 400 symbols at test, split unconfirmed. The nonlinear memory is about 302 symbols. Test block 600, the paper varies it from 200 to 10000."
+    - "Total nominal power of all five carriers as scale. Pre-EDFA full-band field NMSE."
+    - "Other settings from common including 1550 nm, no precompensation, loss 0.2 dB/km, D 17, beta3 zero, gamma 1.3."
+    - "Frame counts, length and seeds above. Seed 0. 4200 instead of 4096 positions per update so that 20 and 600 divide it."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [35.3972892192069]  # total across all five carriers
+    batch_positions: 4200  # 210 x 20 and 7 x 600
+    initial_block: 20
+    transfer_min_updates: 1  # exactly 4.5% of the updates of stage 1
+training_spans: all

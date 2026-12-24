@@ -1,4 +1,4 @@
-"""Generate teachers or train and evaluate one original-paper plan (forward #78)."""
+"""Check the steps, generate teachers or train and evaluate one original-paper plan (#78)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from optical_comm.forward import data, runner, train
 from optical_comm.forward.models import MODELS
 from optical_comm.forward.models.ssfm import span_parameters
 from optical_comm.forward.paper_studies import STUDIES
+from optical_comm.forward.teacher_steps import compare_steps
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
 
@@ -95,6 +96,23 @@ def load_plan(name: str | Path) -> PaperPlan:
     return plan
 
 
+def _lock(device: str) -> contextlib.AbstractContextManager[Any]:
+    return gpu_lock() if torch.device(device).type == "cuda" else contextlib.nullcontext()
+
+
+def check_steps(plan: PaperPlan, device: str) -> dict[str, Any]:
+    """Fail when the teacher's step error is not negligible for this study."""
+    rule = STUDIES[plan.study].step_rule
+    if rule is None:
+        raise ValueError(f"study {plan.study} has no teacher step check")
+    with _lock(device):
+        record = compare_steps(plan, rule, device)
+    print(json.dumps(record), flush=True)
+    if not record["passed"]:
+        raise RuntimeError(f"study {plan.study}: the teacher step error is above the limit")
+    return record
+
+
 def generate(plan: PaperPlan, device: str) -> str:
     source = shlex.quote(data._relative(plan.dataset.source))
     return data.generate(
@@ -110,10 +128,13 @@ def generate(plan: PaperPlan, device: str) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, help="forward/paper name or YAML path")
-    parser.add_argument("action", choices=("generate", "train"))
+    parser.add_argument("action", choices=("check-steps", "generate", "train"))
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args(argv)
     plan = load_plan(args.plan)
+    if args.action == "check-steps":
+        check_steps(plan, args.device)
+        return
     if args.action == "generate":
         print(json.dumps({"dataset_id": generate(plan, args.device)}))
         return

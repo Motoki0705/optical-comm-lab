@@ -1,4 +1,4 @@
-"""Single-carrier paper comparisons on independent frames, after checkpoint selection."""
+"""Paper comparisons on independent frames, after checkpoint selection."""
 
 from __future__ import annotations
 
@@ -134,7 +134,7 @@ def _cdc(
     link: ForwardLink,
     measure_time: bool,
     spans: Sequence[int],
-    count: Record,
+    count: Record | None,
     *,
     per_span: bool = False,
 ) -> Record:
@@ -258,6 +258,32 @@ def _deeponet(
         comparison="Reference only. Abstract MSE denominator unknown. R §3.7.2 SNR "
         "at 0 dBm only, journal correspondence unconfirmed. No SNR calibration.",
         variable_distance_skipped="Fixed trunk query at each 80 km span end",
+        **result,
+    )
+
+
+# The common counting rule is radix 2 only. WDM frames also need the factors 3, 5 and 7.
+NO_FFT_COUNT = "The radix-2 counting rule requires a power-of-two FFT length (this run: {})"
+
+
+def _seq2seq(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool
+) -> Record:
+    result = _cdc(factory, split, link, measure_time, (link.n_spans,), None, per_span=True)
+    final = result["chained"][-1]
+    return dict(
+        study_id=10,
+        figure_table="式(1)・図3–5",
+        reported_values=_reported(10, "NMSE"),
+        full_band_nmse=dict(
+            distance_km=link.channel.link_length / 1000, nmse=final["nmse"], **_divergence(final)
+        ),
+        comparison="Reported 0.0037 at 1200 km is the full-band field error energy over the SSFM "
+        "energy, as here. Original ASE treatment, frame length, stage-2 margins, sampled spans "
+        "and test block unconfirmed. Post-CDC SNR of the centre channel is for information.",
+        fft_length=link.n_samples,
+        complexity_skipped=NO_FFT_COUNT.format(link.n_samples),
+        speed_ratio_skipped="Reported times use other sequence lengths, steps and hardware",
         **result,
     )
 
@@ -446,6 +472,10 @@ def evaluate_seno(
     ):
         raise ValueError("study 15 model and teacher disagree on the 20 km step count")
     return _evaluate(_seno, name, factory, dataset_id, power_dbm, **kwargs)
+
+
+def evaluate_seq2seq(*args: Any, **kwargs: Any) -> Record:
+    return _evaluate(_seq2seq, *args, **kwargs)
 
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:

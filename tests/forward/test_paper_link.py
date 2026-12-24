@@ -425,6 +425,9 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     keys = ("dataset_id", "channel_hash", "candidates", "training", "training_spans")
     plans = [paper.load_plan(name).resolved() for name in PLANS]
     assert config_digest([{k: plan[k] for k in keys} for plan in plans]) == "c47d94d26882"
+    # Study 11 as added after that, computed at b4be8ae.
+    plan = paper.load_plan(NAME).resolved()
+    assert config_digest([{k: plan[k] for k in keys}]) == "9c56e7b746c6"
 
     # The common Learned SSFM still learns from single spans, on synthetic pairs.
     spec = train.load_model_spec(NAME)
@@ -444,3 +447,31 @@ def test_existing_models_plans_and_span_training_are_unchanged(tmp_path):
     pairs = train.Examples(x, y, cfg.powers_dbm)
     train._Trainer(spec, cfg, pairs, pairs, tmp_path, summary).fit()
     assert summary["best"]["validation"]["score"] == pytest.approx(0.27030297135837417, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("name", "score"),
+    [("seq2seq_fdd", -0.003510824514650799), ("param_seq2seq", -0.004753990932131852)],
+)
+def test_common_seq2seq_training_is_unchanged(name, score, tmp_path):
+    # Values computed at b4be8ae, before models had separate windows for stage 2.
+    spec = train.load_model_spec(name)
+    spec = replace(spec, config=dict(spec.config, block=32, hidden=8, layers=1), pads=[8])
+    cfg = replace(
+        train.load_training_config(),
+        batch_positions=128,
+        candidate_updates=2,
+        max_updates=12,
+        validation_interval=4,
+        transfer_min_updates=4,
+    )
+    generator = torch.Generator().manual_seed(1)
+    x = torch.randn(6, 256, 16, generator=generator)
+    y = x + 0.1 * torch.randn(6, 256, 16, generator=generator)
+    (tmp_path / "tmp").mkdir()
+    summary = dict(sps=4, candidates=[], stages=[], updates=0)
+    pairs = train.Examples(x, y, cfg.powers_dbm)
+    train._Trainer(spec, cfg, pairs, pairs, tmp_path, summary).fit()
+    stages = [(s["stage"], s["block"], s["updates"]) for s in summary["stages"]]
+    assert stages == [("main", 16, 8), ("transfer", 32, 4)]
+    assert summary["best"]["validation"]["score"] == pytest.approx(score, abs=1e-6)

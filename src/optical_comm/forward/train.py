@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
 type TrainingSpans = Literal["all"] | list[int]
 
-SEQ_MODELS = ("seq2seq", "param_seq2seq")
+SEQ_MODELS = ("seq2seq", "param_seq2seq", "staged_seq2seq")
 # Their configs carry the fibre constants and scale of the channel they are trained on.
 PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino")
 
@@ -586,7 +586,7 @@ class _Trainer:
         candidate = stage == "candidate"
         model.train()
         if isinstance(model, Seq2SeqSpan):
-            model.set_block(model.config.block if stage == "transfer" else cfg.initial_block)
+            model.start_stage(stage == "transfer", cfg.initial_block)
         ctx = model.context()
         power_mw = (
             self.train.power_mw()
@@ -721,7 +721,13 @@ class _Trainer:
         budget = cfg.first_stage_budget() if seq else cfg.max_updates
         if seq:
             block = self.spec.config["block"]
-            if block < 1 or cfg.batch_positions % block or self.val.n_symbols % block:
+            # Stage 2 trains on the inference block unless the model names its own.
+            trained = self.spec.config.get("transfer_block", block)
+            if (
+                min(block, trained) < 1
+                or cfg.batch_positions % trained
+                or self.val.n_symbols % block
+            ):
                 raise ValueError("Seq2Seq block must divide batch_positions and validation length")
         for config in self.spec.candidates():
             for rate in cfg.learning_rates:
