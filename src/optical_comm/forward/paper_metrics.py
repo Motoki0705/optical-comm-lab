@@ -158,11 +158,18 @@ def _cdc(
     )
 
 
-def _hybrid(
-    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool, count: Record
+def _against_coarse(
+    factory: SpanFnFactory,
+    split: SpanSplit,
+    link: ForwardLink,
+    measure_time: bool,
+    spans: Sequence[int],
+    count: Record,
+    *,
+    per_span: bool = False,
 ) -> Record:
-    spans = (10, 20, 30)
-    corrected = _cdc(factory, split, link, measure_time, spans, count)
+    """The model and the fixed one-step SSFM on the same frames and ASE."""
+    corrected = _cdc(factory, split, link, measure_time, spans, count, per_span=per_span)
     coarse = _cdc(
         physics.coarse_ssfm(1),
         split,
@@ -170,12 +177,16 @@ def _hybrid(
         measure_time,
         spans,
         runner.physics_count("ssfm1", link),
+        per_span=per_span,
     )
     improvements = []
     for i, point in enumerate(corrected["transmission"]["cdc"]):
         baseline = coarse["transmission"]["cdc"][i]
         before, after = baseline["abs_delta_snr_db"], point["abs_delta_snr_db"]
-        raw, fitted = coarse["chained"][i], corrected["chained"][i]
+        raw, fitted = (
+            next(r for r in rows["chained"] if r["span"] == point["span"])
+            for rows in (coarse, corrected)
+        )
         failure = _divergence(baseline, point, raw, fitted)
         improvements.append(
             dict(
@@ -186,15 +197,35 @@ def _hybrid(
             )
         )
     corrected.update(_divergence(corrected, coarse))
+    return dict(coarse_ssfm=coarse, improvement=improvements, **corrected)
+
+
+def _hybrid(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool, count: Record
+) -> Record:
     return dict(
         study_id=12,
         reported_values=_reported(12, "SNR誤差"),
         comparison="Reference only. Original SNR definition unconfirmed. "
         "Reduction = one coarse step alone minus corrected error.",
         speed_ratio_skipped="Hardware and timing scope of the reported SSFM ratios unconfirmed",
-        coarse_ssfm=coarse,
-        improvement=improvements,
-        **corrected,
+        **_against_coarse(factory, split, link, measure_time, (10, 20, 30), count),
+    )
+
+
+def _learned_link(
+    factory: SpanFnFactory, split: SpanSplit, link: ForwardLink, measure_time: bool, count: Record
+) -> Record:
+    return dict(
+        study_id=11,
+        reported_values=_reported(11, "星座SNR差"),
+        comparison="Reference only. Original modulation, rate, power, span length and SNR "
+        "definition unconfirmed. Reduction = fixed one-step SSFM minus learned error.",
+        one_step_scope="Diagnostic. Training saw only the output of the last span, so "
+        "single spans may compensate for one another.",
+        speed_ratio_skipped="Reported ratio uses other SSFM settings and unconfirmed hardware",
+        wdm_skipped="Seven channels omitted: rate, spacing and power unconfirmed",
+        **_against_coarse(factory, split, link, measure_time, (10,), count, per_span=True),
     )
 
 
@@ -407,6 +438,10 @@ def evaluate_seno(
 
 def evaluate_hybrid(*args: Any, **kwargs: Any) -> Record:
     return _evaluate(_hybrid, *args, **kwargs)
+
+
+def evaluate_learned_link(*args: Any, **kwargs: Any) -> Record:
+    return _evaluate(_learned_link, *args, **kwargs)
 
 
 def evaluate_deeponet(*args: Any, **kwargs: Any) -> Record:

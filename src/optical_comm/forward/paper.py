@@ -44,7 +44,7 @@ class PaperPlan:
         """Keep the base/override choices as well as all defaults used for this run."""
         config_type = MODELS[self.model.model][1]
         candidates = self.model.candidates()
-        if self.model.model == "ssfm_fno":
+        if self.model.model in train.PHYSICS_MODELS:
             for candidate in candidates:
                 candidate["physics"] = span_parameters(self.channel, self.training.scale)
         return {

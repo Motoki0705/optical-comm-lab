@@ -11,6 +11,7 @@ import yaml
 
 from optical_comm.data.storage import config_digest
 from optical_comm.forward import (
+    data,
     evaluate,
     link,
     paper,
@@ -530,6 +531,53 @@ def test_cdc_divergence_skips_invalid_dsp_and_timing(tiny, name, index, bad):
         for row in rest:
             assert row["status"] == "diverged"
             assert row["nmse_reduction"] is row["abs_snr_error_reduction_db"] is None
+
+
+@pytest.mark.parametrize("field_first", [True, False])
+def test_mixed_frame_failures_keep_the_earliest_span(tiny, monkeypatch, field_first):
+    plan = tiny("deeponet")
+    split = runner.load_span_split(plan.dataset_id, 0, "test", arrays=("x", "tx_symbols"))
+    meta = split.meta
+    seeds = [data.frame_seed(meta["root_seed"], "test", 0, i) for i in range(2)]
+    two = replace(
+        split,
+        x=np.repeat(split.x, 2, axis=0),
+        tx_symbols=np.repeat(split.tx_symbols, 2, axis=0),
+        meta={
+            **meta,
+            "n_frames": 2,
+            "frames": [{"frame": i, "seed": data._seed_record(s)} for i, s in enumerate(seeds)],
+        },
+    )
+    test = link.ForwardLink.build(plan.channel, 0, split.n_symbols, "cpu")
+    # One frame loses its field at span 4, the other only fails in the receiver at span 10.
+    lost, frame, received = (0 if field_first else 1), -1, 0
+    recover = evaluate.recovered_symbols
+
+    def factory(test):
+        def span(x, k):
+            nonlocal frame
+            frame += k == 0
+            y = test.reference_span(x, k)
+            return y * math.nan if (frame, k) == (lost, 3) else y
+
+        return span
+
+    def receiver(*args):
+        nonlocal received
+        received += 1
+        # Reference then model in each frame. The lost frame never reaches the model call.
+        if received == (3 if field_first else 2):
+            raise FloatingPointError
+        return recover(*args)
+
+    monkeypatch.setattr(evaluate, "recovered_symbols", receiver)
+    errors = evaluate.SpanErrors([10])
+    (point,) = evaluate.cdc_by_distance(factory, two, test, [10], errors=errors)
+    assert received == 3 and frame == 1
+    assert point["status"] == "diverged" and point["first_diverged_span"] == 4
+    assert "field" in point["reason"] and "receiver" not in point["reason"]
+    assert errors.report()["chained"][0]["first_diverged_span"] == 4
 
 
 def test_nonfinite_reference_fails_run(tiny, monkeypatch):

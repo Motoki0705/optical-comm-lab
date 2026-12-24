@@ -56,6 +56,7 @@ from optical_comm.forward.surrogate import (
     surrogate_factory,
     to_target,
 )
+from optical_comm.forward.terminal_training import TerminalFrames
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 from optical_comm.training.schedulers import WarmupCosine
 
@@ -65,6 +66,8 @@ if TYPE_CHECKING:
 type TrainingSpans = Literal["all"] | list[int]
 
 SEQ_MODELS = ("seq2seq", "param_seq2seq")
+# Their configs carry the fibre constants and scale of the channel they are trained on.
+PHYSICS_MODELS = ("learned_ssfm", "learned_ssfm_link", "ssfm_fno", "pino")
 
 
 @dataclass(frozen=True)
@@ -79,12 +82,16 @@ class ModelSpec:
     steps: Sequence[int] = ()
 
     def candidates(self) -> list[dict[str, Any]]:
-        if self.model in ("learned_ssfm", "seno_samples"):
+        if self.model in ("learned_ssfm", "learned_ssfm_link", "seno_samples"):
             if self.pads or self.windows or not self.steps or min(self.steps) < 1:
                 raise ValueError(
                     f"{self.model} needs positive step counts without window or pad grids"
                 )
-            return [dict(self.config, steps=k) for k in self.steps]
+            grid = [dict(self.config, steps=k) for k in self.steps]
+            if self.model != "learned_ssfm_link":
+                return grid
+            # The config lists the sharing rules to compare.
+            return [dict(config, shared=shared) for config in grid for shared in config["shared"]]
         if self.model == "seno":
             if (
                 self.pads
@@ -445,14 +452,8 @@ def _direct_backward(model: DirectBiLSTM, x: Tensor, target: Tensor) -> Tensor:
     return total
 
 
-@torch.no_grad()
-def validate(
-    model: SpanSurrogate, val: Examples | LinkValidation, batch_positions: int
-) -> dict[str, Any]:
-    """Evaluate the declared selection metric in the inference context."""
-    if isinstance(val, LinkValidation):
-        return val.score(model, batch_positions)
-    model.eval()
+def _nmse(model: SpanSurrogate, val: Examples, batch_positions: int) -> list[float]:
+    """Span errors per power, pooled over its rows before division."""
     predicted = predict_steps(
         model,
         val.inputs,
@@ -463,7 +464,20 @@ def validate(
     def energy(x: Tensor) -> Tensor:
         return x.reshape(len(val.powers), -1).square().sum(dim=1, dtype=torch.float64)
 
-    ratios = (energy(predicted - val.targets) / energy(val.targets)).tolist()
+    return (energy(predicted - val.targets) / energy(val.targets)).tolist()
+
+
+@torch.no_grad()
+def validate(
+    model: SpanSurrogate, val: Examples | LinkValidation | TerminalFrames, batch_positions: int
+) -> dict[str, Any]:
+    """Evaluate the declared selection metric in the inference context."""
+    if isinstance(val, LinkValidation):
+        return val.score(model, batch_positions)
+    model.eval()
+    ratios = (
+        val.nmse(model) if isinstance(val, TerminalFrames) else _nmse(model, val, batch_positions)
+    )
     if not all(math.isfinite(r) for r in ratios):
         raise FloatingPointError("non-finite validation NMSE")
     # Keep records JSON-serializable even for an exact zero-error test double.
@@ -518,8 +532,8 @@ def _training_output(model: SpanSurrogate, x: Tensor, ctx: SpanContext) -> Tenso
 class _Trainer:
     spec: ModelSpec
     cfg: TrainingConfig
-    train: Examples | Launches
-    val: Examples | LinkValidation
+    train: Examples | Launches | TerminalFrames
+    val: Examples | LinkValidation | TerminalFrames
     directory: Path
     summary: dict[str, Any]
 
@@ -630,6 +644,9 @@ class _Trainer:
                     x = self.train.sample(model, later, cfg.batch_positions, generator)
                     residual, boundary = model.losses(x, generator)
                     loss = residual + boundary
+                    loss.backward()
+                elif isinstance(self.train, TerminalFrames):
+                    loss = self.train.loss(model, cfg.batch_positions, generator)
                     loss.backward()
                 else:
                     assert isinstance(self.train, Examples)
@@ -866,11 +883,11 @@ def run_training(
                 ):
                     raise ValueError("teacher manifest does not match the paper plan")
             summary["sps"] = channel.signal.sps_sim
-            if spec.model in ("learned_ssfm", "ssfm_fno", "pino"):
+            if spec.model in PHYSICS_MODELS:
                 params = span_parameters(channel, cfg.scale)
                 spec = replace(spec, config=dict(spec.config, physics=params))
-            train: Examples | Launches
-            val: Examples | LinkValidation
+            train: Examples | Launches | TerminalFrames
+            val: Examples | LinkValidation | TerminalFrames
             if spec.model == "pino":
                 train = Launches.build(
                     data.ForwardDatasetConfig.from_mapping(manifest["config"]),
@@ -885,6 +902,19 @@ def run_training(
             elif spec.model in ("direct_bilstm", "cgan"):
                 train, val = _link_examples(
                     dataset_id, cfg, channel, device, dataset_root, cgan=spec.model == "cgan"
+                )
+            elif spec.model == "learned_ssfm_link":
+                train, val = (
+                    TerminalFrames.load(
+                        dataset_id,
+                        split,
+                        cfg.powers_dbm,
+                        cfg.scale,
+                        channel,
+                        device,
+                        dataset_root,
+                    )
+                    for split in ("train", "val")
                 )
             else:
                 config_type = MODELS[spec.model][1]

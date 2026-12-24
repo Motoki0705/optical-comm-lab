@@ -27,6 +27,8 @@ from optical_comm.forward.models.seno import SampleSENOConfig, SampleSENOSpan, S
 from optical_comm.forward.models.ssfm import (
     LearnedSSFMConfig,
     LearnedSSFMSpan,
+    LinkSSFMConfig,
+    LinkSSFMSpan,
     SSFMFNOConfig,
     SSFMFNOSpan,
 )
@@ -48,6 +50,7 @@ MODELS: dict[str, tuple[type[SpanSurrogate], type]] = {
     "seq2seq": (Seq2SeqSpan, Seq2SeqConfig),
     "transformer": (TransformerSpan, TransformerConfig),
     "learned_ssfm": (LearnedSSFMSpan, LearnedSSFMConfig),
+    "learned_ssfm_link": (LinkSSFMSpan, LinkSSFMConfig),
     "ssfm_fno": (SSFMFNOSpan, SSFMFNOConfig),
     "kno": (KNOSpan, KNOConfig),
     "fno": (FNOSpan, FNOConfig),

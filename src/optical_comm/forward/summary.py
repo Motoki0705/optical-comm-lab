@@ -112,7 +112,7 @@ def check_selection(
     config_class = MODELS[spec.model][1]
     expected: list[tuple[str, float]] = []
     for config in spec.candidates():
-        if spec.model in ("learned_ssfm", "ssfm_fno", "pino"):
+        if spec.model in train.PHYSICS_MODELS:
             config["physics"] = span_parameters(channel, cfg.scale)
         params = canonical_json(asdict(config_class(**config)))
         expected.extend((params, rate) for rate in cfg.learning_rates)

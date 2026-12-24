@@ -128,7 +128,7 @@ class SpanMap:
         ):
             raise ValueError("model and link disagree on span physics or normalization")
         with torch.no_grad():
-            predict = model.inference_map(link.n_symbols)
+            rule = model.span_rules(link.n_symbols, link.n_spans)
         power_mw = None
         if model.requires_power:
             power_mw = launch_powers_mw([link.launch_power_dbm], link.device)
@@ -136,7 +136,7 @@ class SpanMap:
 
         @torch.no_grad()
         def span(field: Tensor, index: int) -> Tensor:
-            del index
+            predict = rule(index)
             x = (field / scale).to(model.input_dtype)
             if model.kind == "field":
                 target = predict(x)

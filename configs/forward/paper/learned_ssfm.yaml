@@ -1,0 +1,43 @@
+study: 11
+track: paper
+channel:
+  base: sc_dp16qam_32gbd_20x80km
+  overrides:
+    fiber: {n_spans: 10}
+    amplifier: {ase: true}
+    ssfm: {max_step_km: 0.1}
+dataset:
+  name: fwd_paper_learned_ssfm
+  channel: paper_learned_ssfm
+  root_seed: 780011
+  splits:
+    train: {frames: 4, symbols: 16384, powers_dbm: &powers [0.0]}
+    val:   {frames: 1, symbols: 16384, powers_dbm: *powers}
+    test:  {frames: 2, symbols: 16384, powers_dbm: *powers}
+model:
+  name: learned_ssfm
+  model: learned_ssfm_link
+  # shared lists the two candidates: coefficients per span, or one set for all spans.
+  config: {fdd: false, taps: 17, block: 16384, pad: 0, n_spans: 10, shared: [false, true]}
+  steps: [1]
+  changes_from_paper:
+    - "Zheng 2025, Opt. Commun. 591, 132116, Introduction and Figs. 1(a), 2–3 preview. Single wavelength, 80 km learned step, 0.1 km teacher, fixed distance, all steps trained by back-propagation from the last span's output, ASE tracked."
+    - "Exclude the seven-channel case (10 km step, 0.01 km teacher): rate, spacing and power unconfirmed."
+    - "Common Adam, budget and validation selection replace the unavailable training settings."
+  assumptions:
+    - "80 km x 10 = 800 km, inside the reported range beyond 640 km. Span length and evaluated distance unconfirmed."
+    - "DP-16QAM, 32 GBd, 4 sps, 0 dBm. Polarization, modulation, rate and power unconfirmed."
+    - "Sharing rule unconfirmed. Compare independent coefficients per span with one set for all spans on validation only."
+    - "Equation, learned list and tap count unavailable. Per step one dispersion length fraction, one normalized Manakov phase coefficient and 17 real taps on total DP intensity (±2 symbols). Fixed loss. Start at the fixed symmetric one-step SSFM."
+    - "ASE update unconfirmed. Replay the teacher's EDFA noise from the frame seeds as constants of the loss."
+    - "Loss = terminal field energy error over teacher energy at the output of span 10 before its EDFA. Whole periodic frames, one per update. No intermediate loss."
+    - "Same ASE, pooled post-CDC constellation SNR at 800 km. Original SNR and NMSE definitions unconfirmed."
+    - "Other channel settings from common including RRC 0.1, 1550 nm, no precompensation, loss 0.2 dB/km, D 17, beta3 zero, gamma 1.3, NF 5 dB, phase cap 0.05 degrees."
+    - "Frame counts, length and seeds above. Seed 0. 16384 instead of 4096 positions per update because a frame is the smallest unit without boundary error."
+training:
+  base: common
+  overrides:
+    powers_dbm: *powers
+    scale_powers_mw: [1.0]
+    batch_positions: 16384
+training_spans: all
