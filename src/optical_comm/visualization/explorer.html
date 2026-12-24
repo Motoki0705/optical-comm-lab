@@ -13,7 +13,7 @@ main{max-width:1240px;margin:auto;padding:20px max(2vw,16px) 32px}
 h1{font-size:clamp(24px,3vw,32px);line-height:1.2;margin:0 0 4px}h2{font-size:16px;margin:0}
 p{margin:0}.soft{color:var(--soft);font-size:14px}
 #controls{position:sticky;top:0;z-index:2;background:var(--bg);display:grid;grid-template-columns:1fr 1fr auto;gap:6px 28px;padding:12px 0;align-items:end}
-label{display:grid;gap:0}label span{display:flex;justify-content:space-between;align-items:baseline}output{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+label{display:grid;gap:0}label span{display:flex;justify-content:space-between;align-items:baseline}label span{white-space:nowrap}output{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
 input[type=range]{width:100%;height:36px;margin:0;accent-color:var(--ink);cursor:pointer}
 fieldset{border:0;padding:0;margin:0;display:flex}legend{padding:0;font-size:16px;margin-bottom:4px}
 button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--soft);height:44px;padding:0 14px;cursor:pointer;white-space:nowrap}
@@ -32,7 +32,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:ta
 tr[aria-current]{font-weight:700;background:var(--bg)}.scroll{overflow-x:auto}
 @media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}#controls{grid-template-columns:1fr 1fr;gap:4px 18px}#controls fieldset{grid-column:1/-1}}
 @media(min-width:561px) and (max-width:860px){.view{display:grid;grid-template-columns:3fr 2fr;gap:20px}.nums{grid-template-columns:1fr}}
-@media(max-width:560px){.right{grid-template-columns:minmax(0,1fr)}fieldset button{flex:1;padding:0 6px}}
+@media(max-width:560px){.right{grid-template-columns:minmax(0,1fr)}fieldset button{flex:1;padding:0 6px}output{font-size:17px}#controls{gap:4px 14px}}
 </style></head><body><main>
 <h1>距離と送信電力で、信号はどう崩れるか</h1>
 <p class="soft" id="about"></p>
