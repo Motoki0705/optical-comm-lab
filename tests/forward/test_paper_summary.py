@@ -146,9 +146,9 @@ def broken_link(test):
     return span
 
 
-def train_all(root, names, patch):
-    """Teachers, training and evaluation of short frames, with the real checks of a run."""
-    plans, cap = {}, {}
+def shorten(root, patch):
+    """Allow a few teacher steps per span, set in the returned mapping, on one thread."""
+    cap = {}
 
     def grid(span, power_w, max_phase_rad, max_step):
         n = round(cap["m"] / max_step)
@@ -172,18 +172,30 @@ def train_all(root, names, patch):
     patch.setattr(pipeline, "nonlinear_phase_steps", grid)
     patch.setattr(evaluate, "dbp_equalize", one_step)
     patch.setattr(paper, "read_plan", windowed)
+    return cap
+
+
+def short_plan(root, name, cap):
+    """A plan from its shortened file, with its coarse teacher steps."""
+    path = root / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(shrink(name)))
+    plan = paper.load_plan(path)
+    # One teacher step per span, or two where the model itself takes one.
+    cap["m"] = 1000 * plan.channel.ssfm.max_step_km * (1 + (plan.study in (11, 12)))
+    return plan
+
+
+def train_all(root, names, patch):
+    """Teachers, training and evaluation of short frames, with the real checks of a run."""
+    plans, cap = {}, shorten(root, patch)
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
     try:
         for name in names:
-            path = root / f"{name}.yaml"
-            path.write_text(yaml.safe_dump(shrink(name)))
-            plan = paper.load_plan(path)
+            plan = short_plan(root, name, cap)
             if name == "param_seq2seq":  # its second stage takes at least 500 updates
                 plan = replace(plan, training=replace(plan.training, transfer_min_updates=1))
             plans[name] = plan
-            # One teacher step per span, or two where the model itself takes one.
-            cap["m"] = 1000 * plan.channel.ssfm.max_step_km * (1 + (plan.study in (11, 12)))
             paper.generate(plan, "cpu")
             train.run_training(
                 plan.model,
@@ -303,6 +315,11 @@ def test_comparison(records, tmp_path, monkeypatch):
     assert b"\r" not in (out / "summary.csv").read_bytes()
     with (out / "summary.csv").open() as stream:
         rows = list(csv.DictReader(stream))
+    # Readers by position: the columns of the first report, then the two that came later.
+    assert list(rows[0])[-10:] == (
+        ["status", "run_id", "dataset_id", "git_commit", "updates", "stop_reason"]
+        + ["possibly_unconverged", "run_reason", "series", "ratio"]
+    )
     with (repo_root() / "docs/forward/reported_values.csv").open() as stream:
         for ref in csv.DictReader(stream):
             assert any(ref.items() <= row.items() for row in rows)
@@ -452,7 +469,7 @@ QUEUES = {
             "gpu_lock_wait_timeout",
         )
     },
-    "no row at all": ([], ("未完了", "キュー記録なし")),
+    "no row at all": ([], ("完了", "キュー記録なし")),
 }
 
 
@@ -464,6 +481,60 @@ def test_queue_states(records, rows, expected):
     write_queue(rows[1::2][::-1])
     write_queue(rows[::2], "fwd78-paper-a.json")
     assert state(records) == expected
+
+
+@pytest.mark.filterwarnings("ignore:Glyph .*:UserWarning")
+def test_the_documented_commands_reach_the_summary(unrun, tmp_path, monkeypatch):
+    """``generate`` and ``train`` as in docs/forward/paper.md, which write no queue record."""
+    cap = shorten(tmp_path, monkeypatch)
+    plan = short_plan(tmp_path, "kno", cap)
+    for action in ("generate", "train"):
+        paper.main(["--plan", str(tmp_path / "kno.yaml"), action, "--device", "cpu"])
+    monkeypatch.setattr(paper, "load_plan", (unrun | {"kno": plan}).__getitem__)
+    monkeypatch.setattr(paper_summary.summary, "_font", lambda: "DejaVu Sans")
+    tracked = tmp_path / "tracked"
+    monkeypatch.setattr(paper_summary.summary, "DATASETS", tracked)
+    root = runner.outputs_root() / "paper"
+    assert state(root) == ("未完了", f"追跡する manifest.json なし（datasets/{plan.dataset_id}/）")
+    (tracked / plan.dataset_id).mkdir(parents=True)
+    manifest = Path(plan.dataset_id) / "manifest.json"
+    shutil.copyfile(default_dataset_root() / manifest, tracked / manifest)
+    paper_summary.main(["--out", str(tmp_path / "report")])
+    with (tmp_path / "report/summary.csv").open() as stream:
+        rows = {r["point"]: r for r in csv.DictReader(stream) if r["run_id"] == "kno"}
+    assert {(r["status"], r["run_reason"]) for r in rows.values()} == {("完了", "キュー記録なし")}
+    assert float(rows["6 dBm"]["measured"]) == metrics(root, "kno", 6)["chained"][19]["nmse"]
+    assert "| 完了（キュー記録なし）" in (tmp_path / "report/README.md").read_text()
+    # Every other check still applies to a direct run.
+    altered(root, "kno", None, assign("git_dirty_src", value=True))
+    assert state(root) == ("除外", "記録不整合 training git")
+    (root / "kno/run_status.json").write_text(
+        json.dumps(dict(run="kno", track="paper", status="failed"))
+    )
+    assert state(root) == ("未完了", "run_status=failed")
+
+
+@pytest.mark.parametrize("text", ["[{", "{}x", '[{"study": 13}]', "[1]"])
+def test_damaged_queue_file(records, text):
+    """Only a plan without a completed training in another file becomes uncertain."""
+    logs = runner.outputs_root().parent / "logs"
+    write_queue([row(paper.load_plan(n), "train") for n in ("kno", "co_lstm")])
+    (logs / "fwd78-paper-gpu9.json").write_text(text)
+    assert state(records, "kno") == state(records, "co_lstm") == ("完了", "")
+    named = ("未完了", "読めないキュー記録 fwd78-paper-gpu9.json")
+    assert state(records, "fdd_bilstm") == state(records, "deeponet") == named
+
+
+def test_a_running_plan_does_not_disturb_the_others(records):
+    before = [r for r in paper_summary.collect(records) if r["study_id"] != "15"]
+    plan = paper.load_plan("seno_p10")
+    write_queue([row(plan, "generate"), row(plan, "train", "running", 1)], "fwd78-paper-f20.json")
+    (records / "seno_p10").mkdir()
+    (records / "seno_p10/run_status.json").write_text("{")
+    rows = paper_summary.collect(records)
+    assert [r for r in rows if r["study_id"] != "15"] == before
+    (penalty,) = {(r["status"], r["run_reason"]) for r in rows if "seno_p10" in r["run_id"]}
+    assert penalty == ("未実施", "seno: run・キュー記録なし、seno_p10: キュー train=running")
 
 
 def test_queue_before_the_run_exists(records):

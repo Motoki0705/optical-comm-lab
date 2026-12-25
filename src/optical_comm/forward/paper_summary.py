@@ -1383,72 +1383,84 @@ def _imdd(run: Run) -> Values:
     return values
 
 
-def _jobs(root: Path, plan: PaperPlan) -> list[Record]:
-    """This plan's rows in all queue records, oldest first."""
-    rows = []
+class Unfinished(Exception):
+    """A run without a result yet: its status and the reason."""
+
+
+def _queue(root: Path) -> tuple[dict[tuple[int, str], list[Record]], list[str]]:
+    """The rows of all queue records by study and plan, and the files that cannot be read."""
+    rows: dict[tuple[int, str], list[Record]] = {}
+    damaged = []
     for path in sorted((root.parents[1] / "logs").glob("fwd78-paper-*.json")):
-        for job in json.loads(path.read_text()):
-            if (job["study"], job["name"]) == (plan.study, plan.model.name):
-                run_dir = Path(job["run_dir"]).resolve()
-                _check(run_dir == (root / plan.model.name).resolve(), "queue run_dir")
-                rows.append(job)
-    return sorted(rows, key=lambda job: datetime.fromisoformat(job["started"]))
+        try:
+            jobs = [((job["study"], job["name"]), job) for job in json.loads(path.read_text())]
+        except INVALID:
+            damaged.append(path.name)
+            continue
+        for plan, job in jobs:
+            rows.setdefault(plan, []).append(job)
+    return rows, damaged
 
 
-def _queued(jobs: list[Record], exists: bool) -> tuple[Record | None, str]:
-    """The completed training, or why there is none. The newest row of the plan decides.
+def _queued(jobs: list[Record], damaged: list[str], path: Path) -> Record | None:
+    """The completed training behind a run, where the newest row of its plan decides. None for
+    a run without any row, as the documented commands leave it.
 
     ``skipped_complete`` repeats the checks of an earlier job, so it only confirms one."""
+    for job in jobs:
+        _check(Path(job["run_dir"]).resolve() == path.resolve(), "queue run_dir")
+    jobs = sorted(jobs, key=lambda job: datetime.fromisoformat(job["started"]))
+    done = [j for j in jobs if (j["action"], j["status"]) == ("train", "complete")]
+    if damaged and not done:
+        raise Unfinished("未完了", f"読めないキュー記録 {'、'.join(damaged)}")
     if not jobs:
-        return None, "キュー記録なし" if exists else ""
+        if path.exists():
+            return None
+        raise Unfinished("未実施", "run・キュー記録なし")
     newest = jobs[-1]
     state = f"キュー {newest['action']}={newest['status']}"
-    done = [j for j in jobs if (j["action"], j["status"]) == ("train", "complete")]
     if newest["action"] == "train" and newest["status"] in ("complete", "skipped_complete"):
         if done:
-            return done[-1], ""
+            return done[-1]
         state += "、complete の記録なし"
-    return None, state if exists else state + "、run未作成"
+    raise Unfinished("未完了", state if path.exists() else state + "、run未作成")
 
 
-def _run(root: Path, plan: PaperPlan) -> Run:
+def _run(root: Path, plan: PaperPlan, jobs: list[Record], damaged: list[str]) -> Run:
     path = root / plan.model.name
     info = dict(
         status="未完了",
-        run_reason="",
         run_id=path.name,
         dataset_id=plan.dataset_id,
         git_commit="",
         updates="",
         stop_reason="",
         possibly_unconverged="",
+        run_reason="",
     )
     records: list[Record] = []
     try:
-        jobs = _jobs(root, plan)
-        job, info["run_reason"] = _queued(jobs, path.exists())
-        if not jobs and not path.exists():
-            info.update(status="未実施", run_reason="run・キュー記録なし")
-        if job is None:
-            return Run(info, records, plan)
+        job = _queued(jobs, damaged, path)
         status = _read(path / "run_status.json")
         _check(status["run"] == path.name and status["track"] == "paper", "run_status identity")
         if status["status"] != "complete":
-            info["run_reason"] = f"run_status={status['status']}"
-            return Run(info, records, plan)
+            raise Unfinished("未完了", f"run_status={status['status']}")
         s = _training(path, plan)
         _check(
-            job["exit_code"] == 0
+            job is None
+            or job["exit_code"] == 0
             and job["git_commit"] == s["git_commit"]
             and Path(job["dataset_dir"]).resolve()
             == (default_dataset_root() / plan.dataset_id).resolve(),
             "queue train",
         )
         if not (summary.DATASETS / plan.dataset_id / "manifest.json").is_file():
-            info["run_reason"] = f"追跡する manifest.json なし（datasets/{plan.dataset_id}/）"
-            return Run(info, records, plan)
+            missing = f"追跡する manifest.json なし（datasets/{plan.dataset_id}/）"
+            raise Unfinished("未完了", missing)
         _check_teachers(plan)
         records = _records(path, plan, s)
+    except Unfinished as exc:
+        info["status"], info["run_reason"] = exc.args
     except FileNotFoundError as exc:
         info["run_reason"] = f"記録欠落 {Path(exc.filename).name}"
     except INVALID as exc:
@@ -1460,6 +1472,7 @@ def _run(root: Path, plan: PaperPlan) -> Run:
             updates=s["updates"],
             stop_reason=s["stop_reason"],
             possibly_unconverged=s["possibly_unconverged"],
+            run_reason="" if job else "キュー記録なし",
         )
     return Run(info, records, plan)
 
@@ -1572,6 +1585,9 @@ def _measure(measure: Callable[..., Values], runs: Sequence[Run]) -> tuple[Recor
     info = dict(infos[0])
     if len(infos) > 1:
         info = {k: " + ".join(dict.fromkeys(str(i[k]) for i in infos)) for k in info}
+        if len({i["run_reason"] for i in infos}) > 1:
+            reasons = [f"{i['run_id']}: {i['run_reason']}" for i in infos if i["run_reason"]]
+            info["run_reason"] = "、".join(reasons)
     failed = [i for i in infos if i["status"] != "完了"]
     if not failed:
         try:
@@ -1580,8 +1596,6 @@ def _measure(measure: Callable[..., Values], runs: Sequence[Run]) -> tuple[Recor
             info.update(status="除外", run_reason=f"記録不整合 {exc}")
     elif len(infos) > 1:
         info["status"] = failed[0]["status"]
-        if len(failed) < len(infos) or " + " in info["run_reason"]:
-            info["run_reason"] = "、".join(f"{i['run_id']}: {i['run_reason']}" for i in failed)
     info.update(dict.fromkeys(("git_commit", "updates", "stop_reason", "possibly_unconverged"), ""))
     return info, {}
 
@@ -1629,7 +1643,12 @@ def _rows(ref: Record, rule: Rule, info: Record, values: Values) -> list[Record]
 
 
 def collect(root: Path) -> list[Record]:
-    runs = {n: _run(root, paper.load_plan(n)) for study in STUDIES.values() for n in study.plans}
+    queue, damaged = _queue(root)
+    runs = {
+        name: _run(root, paper.load_plan(name), queue.get((number, name), []), damaged)
+        for number, study in STUDIES.items()
+        for name in study.plans
+    }
     with (repo_root() / "docs/forward/reported_values.csv").open(encoding="utf-8") as stream:
         sources = list(csv.DictReader(stream))
     rules = RULES.copy()
@@ -1819,6 +1838,9 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 条件差や未確認事項があれば judgment は「参考」、発散したモデルは数値なしの「発散」、
 対応する測定がなければ「比較不可」。理由は reason にある。ratio は図の値。
 run もキュー記録もなければ未実施、生成中・実行中・失敗・記録欠落は未完了、不整合は除外。
+キュー記録があれば最新の行で決め、キューを通さない直接実行は run_status.json が complete
+なら同じ検査で採否を決めて run_reason に「キュー記録なし」と残す。読めないキュー記録が
+あるときは、他に学習完了の行がない研究だけを未完了とし、ファイル名を示す。
 run_reason に理由を残し、run の全検査を通るまで測定値を空欄にする。
 run_id と dataset_id は計画上の識別子、git_commit は採用した実行の版。
 
