@@ -867,7 +867,7 @@ def _check_errors(r: Record, plan: PaperPlan) -> None:
             _check_point(point, plan)
         if written.receivers:
             _check(list(part.get("receivers", [])) == list(written.receivers), "missing receivers")
-            _receivers(part)
+            _receivers(part, plan)
     if written.cdc or written.receivers:
         _check_reference(r, plan)
     if not written.fields or not plan.dataset.splits["test"].store_spans:
@@ -889,14 +889,19 @@ def _check_errors(r: Record, plan: PaperPlan) -> None:
             )
 
 
+def _same(found: float | None, expected: float | None) -> bool:
+    """Equal in dB up to the rounding of another library version, or both undefined."""
+    if found is None or expected is None:
+        return found is expected
+    return math.isclose(found, expected, abs_tol=1e-9)
+
+
+def _snr(error: float, signal: float) -> float | None:
+    return 10 * math.log10(signal / error) if error else None
+
+
 def _check_snr(row: Record) -> None:
-    error, signal = _energies(row)
-    _check(
-        math.isclose(row["snr_db"], 10 * math.log10(signal / error), abs_tol=1e-12)
-        if error
-        else row["snr_db"] is None,
-        "SNR",
-    )
+    _check(_same(row["snr_db"], _snr(*_energies(row))), "SNR")
 
 
 def _delta(pol: Record) -> float | None:
@@ -931,13 +936,8 @@ def _check_point(
     # Otherwise also pooled over the polarizations before the logarithm.
     for system in ("reference",) if lost else ("reference", "model"):
         rows = [pol[system] for pol in pols.values()]
-        error, signal = (sum(r[k] for r in rows) for k in ("sum_sq_error", "sum_sq_signal"))
-        pooled = 10 * math.log10(signal / error) if error else None
-        found = point[f"{system}_snr_db"]
-        _check(
-            found is pooled if pooled is None else math.isclose(found, pooled, abs_tol=1e-9),
-            "pooled SNR",
-        )
+        pooled = _snr(*(sum(r[k] for r in rows) for k in ("sum_sq_error", "sum_sq_signal")))
+        _check(_same(point[f"{system}_snr_db"], pooled), "pooled SNR")
     if point["abs_delta_snr_db"] is not None:
         delta = abs(point["model_snr_db"] - point["reference_snr_db"])
         _check(point["abs_delta_snr_db"] == delta, "abs_delta_snr_db")
@@ -1098,29 +1098,61 @@ def _test_file(plan: PaperPlan) -> Record:
     return manifest["files"][f"{power_dir(power)}/test.h5"]
 
 
-def _receivers(row: Record) -> None:
-    """Differences and states of each receiver against the counts and SNRs behind them."""
-    for r in row["receivers"].values():
-        error, status = r["error_db"], r["error_status"]
-        if _lost(r):
-            _check(r["model"] is None and set(error.values()) == {None}, "diverged receiver")
-            continue
-        paired = evaluate.paired_difference(r["model"], r["reference"])
-        errors = [r[s]["ber"]["errors"] for s in ("reference", "model")]
-        few = status["q"] == "too_few_errors"
-        _check(
-            error["snr"] == paired["delta_snr_db"]
-            and error["q"] == paired["delta_q_db"]
-            and (few or status["q"] == paired["delta_q_status"])
-            and (
-                few == (min(errors) < paper_metrics.MIN_BIT_ERRORS)
-                if error["q"] is not None
-                else not few
+def _receivers(row: Record, plan: PaperPlan) -> None:
+    """Q, its state and every difference again from the error counts, the BERs and the SNRs."""
+    test, guard = plan.dataset.splits["test"], evaluate.GUARD_SYMBOLS
+    labels = int(math.log2(plan.channel.signal.modulation_order))
+    bits = data.polarizations(plan.channel) * (test.symbols - 2 * guard) * labels
+    for name, r in row["receivers"].items():
+        lost, error, status = _lost(r), r["error_db"], r["error_status"]
+        systems = [r["reference"]] + ([] if lost else [r["model"]])
+        for own in systems:
+            frames, found = own["per_frame"], own["ber"]
+            _check(
+                frames["bits"] == [bits] * test.frames
+                and found["bits"] == sum(frames["bits"])
+                and own["guard_symbols"] == guard,
+                f"bits/guard of {name}",
             )
-            and status["q_noise_loaded"] == r["noise_loaded"]["status"]
-            and error["q_noise_loaded"] == r["noise_loaded"]["delta_q_db"]
-            and r["reference"]["guard_symbols"] == evaluate.GUARD_SYMBOLS,
-            "receiver differences",
+            again = evaluate.ber_report(sum(frames["errors"]), found["bits"])
+            _check(
+                all(0 <= n <= bits for n in frames["errors"])
+                and all(found[k] == again[k] for k in ("errors", "ber", "zero_errors"))
+                and all(q["q_is_lower_bound"] == again["zero_errors"] for q in (own, found))
+                and all(_same(q["q_db"], again["q_db"]) for q in (own, found)),
+                f"Q of {name} from its error count",
+            )
+        if lost:
+            _check(
+                r["model"] is None
+                and set(error.values()) == {None}
+                and set(status.values()) == {"diverged"},
+                "diverged receiver",
+            )
+            continue
+        paired, noise = evaluate.paired_difference(r["model"], r["reference"]), r["noise_loaded"]
+        bers = noise["ber_model"], noise["ber_reference"]
+        _check(
+            noise["target_ber"] == evaluate.PAPER_TARGET_BER and all(0 <= b <= 1 for b in bers),
+            f"noise-loaded BER of {name}",
+        )
+        loaded = summary._difference(*map(evaluate.q_from_ber, bers))
+        # The evaluator drops the difference afterwards unless both systems met the target.
+        state = evaluate.loaded_q_status({**noise, "delta_q_db": loaded}, r["reference"]["ber"])
+        _check(
+            noise["status"] == state
+            and _same(noise["delta_q_db"], loaded if state == "target_met" else None),
+            f"noise-loaded Q of {name}",
+        )
+        direct, snr = paired["delta_q_status"], paired["delta_snr_db"]
+        errors = [own["ber"]["errors"] for own in systems]
+        if direct == "measured" and min(errors) < paper_metrics.MIN_BIT_ERRORS:
+            direct = "too_few_errors"
+        _check(
+            error == dict(q=paired["delta_q_db"], q_noise_loaded=noise["delta_q_db"], snr=snr)
+            and status["q"] == direct
+            and status["q_noise_loaded"] == state,
+            f"receiver differences of {name}",
         )
 
 

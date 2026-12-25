@@ -1116,6 +1116,85 @@ def test_penalty_needs_both_runs_on_one_test(new_records):
     assert "seno: 完了" in line and "seno + seno_p10: 除外" in line
 
 
+def loaded(ber):
+    """A noise loading that ended at another reference BER but claims the target."""
+
+    def change(r):
+        noise = r["noise_loaded"]
+        delta = evaluate.q_from_ber(noise["ber_model"]) - evaluate.q_from_ber(ber)
+        noise.update(ber_reference=ber, delta_q_db=delta, status="target_met")
+
+    return change
+
+
+def miscounted(system, errors=0, divisor=1, **stated):
+    """Other counts of one system, where the report states Q for them or keeps the old one."""
+
+    def change(r):
+        own = r[system]
+        frames = own["per_frame"]
+        frames["errors"][0] += errors
+        frames["bits"] = [n // divisor for n in frames["bits"]]
+        own["ber"]["errors"] += errors
+        if divisor > 1:
+            own["ber"] = evaluate.ber_report(sum(frames["errors"]), sum(frames["bits"]))
+            stated.update({k: own["ber"][k] for k in ("q_db", "q_is_lower_bound")})
+        own.update(stated)
+
+    return change
+
+
+Q_ORIGINS = {
+    "target met at BER 0.1": (loaded(0.1), "noise-loaded Q of cdc"),
+    "target just missed": (loaded(0.0405), "noise-loaded Q of cdc"),
+    "one error more, in one place": (
+        assign("model", "ber", "errors", value=lambda n: n + 1),
+        "Q of cdc from its error count",
+    ),
+    "500 errors more under the old Q": (miscounted("model", 500), "Q of cdc from its error count"),
+    "no lower bound at zero errors": (
+        miscounted("reference", q_is_lower_bound=False, q_db=12.0),
+        "Q of cdc from its error count",
+    ),
+    "half the bits in the model": (miscounted("model", divisor=2), "bits/guard of cdc"),
+    "half the bits in both": (
+        lambda r: [miscounted(s, divisor=2)(r) for s in ("model", "reference")],
+        "bits/guard of cdc",
+    ),
+    "another guard in the model": (assign("model", "guard_symbols", value=0), "bits/guard of cdc"),
+}
+
+
+@pytest.mark.parametrize(("change", "reason"), Q_ORIGINS.values(), ids=Q_ORIGINS)
+@pytest.mark.parametrize(
+    ("name", "power"),
+    [("param_seq2seq", 3.5), ("fdd_transformer", 2.5), ("pino", 0), ("cgan", 0), ("fno", 0)],
+)
+def test_q_must_follow_from_its_counts(new_records, name, power, change, reason):
+    """Every copy of a difference fits here, so only what lies behind it is wrong."""
+
+    def tamper(record):
+        points = record.get("points", [record])
+        r = points[-1]["receivers"]["cdc"]
+        change(r)
+        paired = evaluate.paired_difference(r["model"], r["reference"])
+        r["error_db"].update(q=paired["delta_q_db"], q_noise_loaded=r["noise_loaded"]["delta_q_db"])
+        status = paired["delta_q_status"]
+        if (
+            status == "measured"
+            and min(r[s]["ber"]["errors"] for s in ("model", "reference")) < 100
+        ):
+            status = "too_few_errors"
+        r["error_status"].update(q=status, q_noise_loaded=r["noise_loaded"]["status"])
+        for metric in ("q", "q_noise_loaded") if name == "param_seq2seq" else ():
+            mean = paper_metrics._mean_error(points, "cdc", metric)
+            record["mean_error"]["cdc"][metric]["all"] = mean
+
+    root = new_records(name)
+    altered(root, name, power, tamper)
+    assert_rejected(root, name, reason)
+
+
 @pytest.mark.parametrize(
     ("name", "power", "change", "reason"),
     [
