@@ -620,6 +620,175 @@ def test_recompute_every_validation(records, stage, bad, reason):
     assert_rejected(records, "co_lstm", reason)
 
 
+def retrained(root, name, change):
+    """Change the stages of a training record, and make its log, its best and the metrics fit."""
+    path = root / name
+    s, log = read(path / "train_summary.json"), path / "train_log.jsonl"
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    n = len(s["candidates"])
+    candidates, main = events[:n], events[n:]
+    change(s, candidates, main)
+    for stage in s["stages"]:
+        last = [e for e in main if e["stage"] == stage["stage"]][-1]
+        stage["validation"] = last["validation"]
+        last.update(stage)
+    winner = min(main, key=lambda e: e["validation"]["score"])
+    s["best"].update(
+        {k: winner[k] for k in ("stage", "learning_rate", "validation")},
+        updates=winner["main_updates"],
+    )
+    s["reload_check"]["validation"] = winner["validation"]
+    stops = [stage["stop_reason"] for stage in s["stages"]]
+    s.update(
+        updates=main[-1]["main_updates"],
+        stop_reason="time_limit" if "time_limit" in stops else stops[0],
+        possibly_unconverged=stops[0] != "early_stopping" or stops[-1] == "time_limit",
+    )
+    (path / "train_summary.json").write_text(json.dumps(s))
+    log.write_text("".join(json.dumps(event) + "\n" for event in candidates + main))
+    for file in path.glob("*/metrics.json"):
+        record = read(file)
+        record["provenance"].update(s["best"])
+        file.write_text(json.dumps(record))
+
+
+def ends(updates, reason, seconds=1.0):
+    """The main stage ends after some updates, for this reason and after this time."""
+
+    def change(s, _, main):
+        del main[updates:]
+        s["stages"][0].update(updates=updates, stop_reason=reason, wall_time_s=seconds)
+        s["main_wall_time_s"] = seconds + 0.01
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (ends(2, "max_updates"), ""),
+        (ends(1, "max_updates"), "main stop_reason"),
+        (ends(1, "early_stopping"), "main stop_reason"),
+        (ends(2, "early_stopping"), "main stop_reason"),
+        # The time limit of the plan is 2700 s, and nothing else may pass it.
+        (ends(1, "time_limit", 2700.4), ""),
+        (ends(2, "time_limit", 2700.4), ""),
+        (ends(1, "time_limit", 2690), "main stop_reason"),
+        (ends(2, "max_updates", 2700.4), "main stop_reason"),
+        (lambda s, *_: s["stages"][0].update(budget=3), "main budget"),
+    ],
+)
+def test_why_a_stage_ended(records, change, reason):
+    retrained(records, "kno", change)
+    if reason:
+        assert_rejected(records, "kno", reason)
+    else:
+        rows = [r for r in paper_summary.collect(records) if r["run_id"] == "kno"]
+        assert {(r["status"], r["possibly_unconverged"]) for r in rows} == {("完了", True)}
+
+
+@pytest.mark.parametrize("patience", [1, 2])
+def test_early_stopping_needs_its_stale_validations(runs, records, monkeypatch, patience):
+    """Two updates and two validations, the second without a new best."""
+    plan = paper.load_plan("kno")
+    changed = replace(plan, training=replace(plan.training, patience=patience))
+    monkeypatch.setattr(paper, "load_plan", (runs[0] | {"kno": changed}).__getitem__)
+
+    def change(s, _, main):
+        ends(2, "early_stopping")(s, _, main)
+        s["training"]["patience"] = patience
+        main[1]["validation"] = main[0]["validation"]
+
+    retrained(records, "kno", change)
+    (records / "kno/config.json").write_text(json.dumps(changed.resolved()))
+    if patience == 1:
+        rows = [r for r in paper_summary.collect(records) if r["run_id"] == "kno"]
+        assert {(r["status"], r["possibly_unconverged"]) for r in rows} == {("完了", False)}
+    else:
+        assert_rejected(records, "kno", "main stop_reason")
+
+
+def test_candidate_budget(records):
+    def change(s, candidates, _):
+        for candidate in (*s["candidates"], s["selected"], *candidates):
+            candidate["budget"] = 7
+
+    retrained(records, "kno", change)
+    assert_rejected(records, "kno", "candidate budget")
+
+
+def one_stage(seconds):
+    """Seq2Seq with the updates of both stages in the first."""
+
+    def change(s, _, main):
+        first, second = s["stages"]
+        s["stages"] = [first | dict(updates=2, budget=2, wall_time_s=seconds)]
+        main[1].update(s["stages"][0], validation=second["validation"])
+        s["main_wall_time_s"] = seconds + 0.01
+
+    return change
+
+
+def without_transfer(seconds):
+    def change(s, _, main):
+        del main[1:], s["stages"][1:]
+        s["stages"][0].update(wall_time_s=seconds, stop_reason="time_limit")
+        s["main_wall_time_s"] = seconds + 0.01
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (one_stage(1.0), "training stages"),
+        (one_stage(2700.1), "main budget"),
+        # Half of the time belongs to the first stage here. The second one gets what is left.
+        (without_transfer(1351), "training stages"),
+        (without_transfer(2701), ""),
+        (lambda s, *_: s["stages"][1].update(budget=2), "transfer budget"),
+    ],
+)
+def test_the_two_stages_of_seq2seq(new_records, change, reason):
+    root = new_records("seq2seq_fdd")
+    retrained(root, "seq2seq_fdd", change)
+    if reason:
+        assert_rejected(root, "seq2seq_fdd", reason)
+    else:
+        rows = [r for r in paper_summary.collect(root) if r["run_id"] == "seq2seq_fdd"]
+        assert {(r["status"], r["stop_reason"]) for r in rows} == {("完了", "time_limit")}
+
+
+@pytest.mark.parametrize(("span", "stage"), [(1, "main"), (3, "transfer")])
+@pytest.mark.parametrize(
+    ("bad", "reason"), [(dict(budget=5), "budget"), (dict(stop_reason="time_limit"), "stop_reason")]
+)
+def test_budget_of_every_span_network(new_records, span, stage, bad, reason):
+    root = new_records("pino")
+    log = root / f"pino/span{span}/train_log.jsonl"
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    events[-1].update(bad)
+    log.write_text("".join(json.dumps(event) + "\n" for event in events))
+
+    def change(record):
+        record["spans"][span - 1]["stages"][0].update(bad)
+        if "stop_reason" in bad:
+            record["stop_reason"] = "time_limit"
+
+    altered(root, "pino", None, change)
+    assert_rejected(root, "pino", f"{stage} {reason}")
+
+
+def test_the_real_budgets_of_the_plans(unrun):
+    """docs/forward/paper.md: 38,277 updates and a transfer of 4.5 % in study 10."""
+    record = dict(stages=[dict(updates=38_277)])
+    (main, transfer) = paper_summary._stages(record, unrun["seq2seq_fdd"])
+    assert (main.budget, transfer.budget, transfer.deadline_s) == (38_277, 1_722, 2700)
+    assert main.deadline_s == pytest.approx(2700 * 38_277 / 40_000)
+    for name, budget in (("ofdm_transformer", 768_000), ("pino", 60_000), ("cgan_1000km", 160_000)):
+        assert [p.budget for p in paper_summary._stages(record, unrun[name])] == [budget]
+
+
 @pytest.mark.parametrize("source", ["quiet", "other power", "both series"])
 def test_kno_reference_energy(records, source):
     root = records / "kno"

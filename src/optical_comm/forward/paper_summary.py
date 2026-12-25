@@ -651,24 +651,62 @@ def _check_score(validation: Record, plan: PaperPlan) -> None:
     _check(validation["score"] == score, "validation score")
 
 
-def _replay(s: Record, directory: Path, plan: PaperPlan) -> None:
+class Planned(NamedTuple):
+    """The limits of one stage, as the trainer takes them from the plan."""
+
+    stage: str
+    budget: int
+    deadline_s: float  # since the start of the first stage
+
+
+def _stages(s: Record, plan: PaperPlan) -> list[Planned]:
+    """``train._Trainer.fit``: the whole budget, or for Seq2Seq two stages that share it."""
+    cfg = plan.training
+    if plan.model.model not in train.SEQ_MODELS:
+        return [Planned("main", cfg.max_updates, cfg.time_limit_s)]
+    first = cfg.first_stage_budget()
+    return [
+        Planned("main", first, cfg.time_limit_s * first / cfg.max_updates),
+        Planned("transfer", cfg.transfer_updates(s["stages"][0]["updates"]), cfg.time_limit_s),
+    ]
+
+
+def _replay(s: Record, directory: Path, plan: PaperPlan, planned: list[Planned]) -> None:
     """Follow one trainer through its log: candidates, every stage and the best validation."""
-    best, stages = s["best"], s["stages"]
-    # Diverged candidates have no validation. check_selection requires their stop reason.
+    best, stages, cfg = s["best"], s["stages"], plan.training
     for candidate in s["candidates"]:
+        ran, reason = candidate["updates"], candidate["stop_reason"]
+        # A diverged candidate has no validation. Otherwise it uses its whole budget.
+        whole = ran == cfg.candidate_updates and reason == "max_updates"
+        diverged = 0 <= ran <= cfg.candidate_updates and reason == "diverged"
+        _check(
+            candidate["budget"] == cfg.candidate_updates
+            and (whole if "validation" in candidate else diverged),
+            "candidate budget",
+        )
         if "validation" in candidate:
             _check_score(candidate["validation"], plan)
     _check(s["reload_check"]["matched"] is True, "reload_check")
     _check_score(s["reload_check"]["validation"], plan)
     # A stage summary has only the last validation, which need not be the best.
     log = [json.loads(line) for line in (directory / "train_log.jsonl").read_text().splitlines()]
-    n, end, step = len(s["candidates"]), 0, plan.training.validation_interval
+    n, end, step = len(s["candidates"]), 0, cfg.validation_interval
     for candidate, event in zip(s["candidates"], log[:n], strict=True):
         _check(candidate.items() <= event.items(), "candidate log")
     main = rest = log[n:]
     for event in main:
         _check_score(event["validation"], plan)
-    for stage in stages:
+    # From before the first stage until after the last. A stage's own time starts a little later.
+    elapsed: float = s.get("main_wall_time_s", s["wall_time_s"])
+    spent, lowest = 0.0, math.inf
+    _check(
+        [stage["stage"] for stage in stages] == [p.stage for p in planned]
+        # Only a used-up time limit skips the second stage.
+        or [stage["stage"] for stage in stages] == ["main"]
+        and elapsed >= planned[-1].deadline_s,
+        "training stages",
+    )
+    for i, (stage, (name, budget, deadline)) in enumerate(zip(stages, planned, strict=False)):
         start, end = end, end + stage["updates"]
         updates = [*range((start // step + 1) * step, end, step), end]
         events, rest = rest[: len(updates)], rest[len(updates) :]
@@ -679,12 +717,28 @@ def _replay(s: Record, directory: Path, plan: PaperPlan) -> None:
                 and all(e[key] == stage[key] for key in ("stage", "config", "learning_rate"))
                 for e in events
             )
-            and stage.items() <= events[-1].items()
-            and stage["stop_reason"] in ("early_stopping", "max_updates", "time_limit"),
+            and stage.items() <= events[-1].items(),
             "main log",
         )
+        _check(stage["budget"] == budget and 0 < stage["updates"] <= budget, f"{name} budget")
+        # Validations without a new best of all stages. The count starts again in each stage.
+        stale = [0]
+        for score in (e["validation"]["score"] for e in events):
+            stale.append(0 if score < lowest else stale[-1] + 1)
+            lowest = min(lowest, score)
+        full, reason = stage["updates"] == budget, "nothing in the plan"
+        if stale[-1] >= cfg.patience and (full or end % step == 0):
+            reason = "early_stopping"
+        elif full:
+            reason = "max_updates"
+        spent += stage["wall_time_s"]
+        if stage["stop_reason"] == "time_limit":
+            timed = elapsed - sum(later["wall_time_s"] for later in stages[i + 1 :]) >= deadline
+        else:
+            timed = spent < deadline and stage["stop_reason"] == reason
+        _check(timed and max(stale[:-1]) < cfg.patience, f"{name} stop_reason")
     _check(not rest, "main log")
-    _check(0 < best["updates"] <= s["updates"] == end <= plan.training.max_updates, "updates")
+    _check(0 < best["updates"] <= s["updates"] == end, "updates")
     winner = min(main, key=lambda e: e["validation"]["score"])
     _check(
         winner["main_updates"] == best["updates"]
@@ -703,18 +757,19 @@ def _spans(s: Record, path: Path, plan: PaperPlan) -> list[str]:
     _check([p["span"] for p in parts] == list(range(1, plan.channel.fiber.n_spans + 1)), "spans")
     summary.check_selection(dict(first, model=asdict(spec)), spec, cfg, plan.channel)
     rate = first["selected"]["learning_rate"] * cfg.transfer_lr_ratio
+    # transfer_training.LinkTrainer.fit gives every later span the same share of the first.
+    share = cfg.transfer_updates(first["updates"]), cfg.time_limit_s * cfg.transfer_fraction
     for part in parts:
-        _replay(part, path / f"span{part['span']}", plan)
+        planned = _stages(first, plan) if part is first else [Planned("transfer", *share)]
+        _replay(part, path / f"span{part['span']}", plan, planned)
         before, after = part["best"]["validation"], part["reload_check"]["validation"]
         _check(train.validation_matches(before, after), "reload_check")
     for part in later:
         (stage,) = part["stages"]
         _check(
             part["candidates"] == []
-            and stage["stage"] == "transfer"
             and stage["config"] == part["best"]["config"] == first["selected"]["config"]
-            and math.isclose(stage["learning_rate"], rate)
-            and stage["budget"] == cfg.transfer_updates(first["updates"]),
+            and math.isclose(stage["learning_rate"], rate),
             "span transfer",
         )
     # The assembled link repeats the validation of its spans.
@@ -756,7 +811,7 @@ def _training(path: Path, plan: PaperPlan) -> Record:
         stops = _spans(s, path, plan)
         stop, unconverged = stops[-1], any(stop != "early_stopping" for stop in stops)
     else:
-        _replay(s, path, plan)
+        _replay(s, path, plan, _stages(s, plan))
         summary.check_selection(s, plan.model, plan.training, plan.channel)
         # Stage 2 of Seq2Seq always runs a fixed share of stage 1, so stage 1 decides.
         stops = [stage["stop_reason"] for stage in s["stages"]]
