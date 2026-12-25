@@ -49,6 +49,8 @@ O・R は第1段38,277更新と転移1,722更新（第1段の4.5%を四捨五入
 
 ## 再生成
 
+掲載した CSV と図は、物理基準の `d4ded33` と学習型の `616e925` の run から、`56add2e` の集計コードで再現できる。`fno`・`kno`・`ssfm_fno` は再学習の前に `outputs/forward/superseded/common/<方式>-616e925/` へ移す。移した後は、下の手順は掲載版と一致しない（再学習が終わるまでは 3 方式の行が除外になる）。再学習が終わった後に掲載版を再現するには、`56add2e` のチェックアウトで、[古い run を元の位置に見せるシェル](#old-runs)の中から同じ手順を実行する。
+
 リポジトリ直下で実行する。日本語フォントと保存済みの run が必要。重みの読み込みや再推論は行わない。
 出力先は毎回新しくする。CSV は改行コードをそろえて比較する。
 図は SVG と PNG が生成される。収録した SVG は作成日時と行末空白を除き、描画用の自動 ID とその参照を出現順に付け直して比較する。方式・電力別の点の ID は保持する。
@@ -79,6 +81,18 @@ for name in ("complexity.svg", "gpu.svg", "loaded.svg"):
         raise SystemExit(f"図に差があります {name}")
 PY
 )
+```
+
+<a id="old-runs"></a>
+**古い run を元の位置に見せるシェル**　次のコマンドは、専用のマウント名前空間でシェルを開く。その中でだけ、移した 3 方式の run が元のパスに見える。実際のディレクトリは変わらず、`exit` で元に戻る。CSV は run の絶対パスを含むため、写しではなくこの方法を使う。
+
+```bash
+forward=/home/kamimura/projects/optical-comm-lab/outputs/forward
+unshare --user --map-root-user --mount bash -c '
+    for name in fno kno ssfm_fno; do
+        mount --bind "$1/superseded/common/$name-616e925" "$1/common/$name" || exit
+    done
+    exec bash' old-runs "$forward"
 ```
 
 [総合報告](../README.md)に計時の注意と論文条件・汎化の再生成先を示す。

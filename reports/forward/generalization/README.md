@@ -72,6 +72,8 @@
 
 ## 再生成と比較
 
+掲載した CSV と図は、評価 `3314732`、学習型の重み `616e925`、集計コードと[重みの一覧](../../../configs/forward/generalization_checkpoints.yaml) `56add2e` による。`fno`・`kno`・`ssfm_fno` の古い重みは、再学習の前に `outputs/forward/superseded/common/<方式>-616e925/` へ移す。移した後は、新しい重みの一覧と評価がそろうまで、`evaluate` と `summarize` はこの 3 方式で停止する。再学習が終わった後に掲載版を再現するには、`56add2e` のチェックアウトで、[古い run を元の位置に見せるシェル](../common/README.md#old-runs)の中から下の手順を実行する。3 方式の評価の記録を後で移す場合は、その場所もここに追記する。
+
 リポジトリ直下で実行する。保存済みの汎化記録、共通の重みと学習記録、日本語フォントが必要。各点の元記録は `metrics_path` で確認できる。
 
 `summarize` は CSV と、同じ軸設定の SVG・PNG を一度に生成する。SVG は作成日時を除き、描画用 ID の生成に固定値を使い、行末の空白を取り除く。以下では収録した CSV と SVG をバイト単位で比較する。図の比較には同じ Matplotlib とフォントを使う。
