@@ -145,7 +145,7 @@ def test_checkpoint_list_refuses_short_commits_and_other_methods(tmp_path, monke
         "b" * 40,
         None,
     )
-    assert pins["kno"]["training_git_commit"] == before
+    assert pins["bilstm"]["training_git_commit"] == before  # has none of its own
     change(values)
     path.write_text(yaml.safe_dump(values))
     with pytest.raises(ValueError, match="invalid common checkpoint list"):
