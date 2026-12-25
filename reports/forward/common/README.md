@@ -2,6 +2,8 @@
 
 単一波長 DP-16QAM、32 GBd、80 km × 20 スパンで、学習型17方式と物理基準6方式を精密 SSFM に対して比較した。[共通手順](../../../docs/forward/README.md)に従い、学習型の設定と重みを validation で選び、3電力共通の重みを独立 test で評価した。全69行を採用した。原論文条件、未学習の電力・距離、学習 seed 間のばらつきは対象外である。
 
+> **FNO・KNO・S-SSFM＋FNO（K・L・T）の値は、不具合のあったコードによる。** 学習で更新されない係数が、フレーム全体の評価で周波数 0 の近くの成分に掛かっていた。コードは修正した。再学習と再評価はこれから行う（[総合報告の注記](../README.md#spectral-fix)）。
+
 **3電力とも、固定 SSFM 8分割の主指標の絶対誤差は学習型17方式すべてを下回った。** 0 dBm の |ΔQ| と +3 / +6 dBm の |ΔSNR| は順に 0.00615、0.0435、0.341 dB だった。学習型でこの3値が最小の電力符号付き Seq2Seq-FDD は 0.00926、0.0605、0.462 dB で、実数乗算は約379万回と SSFM 8分割（59,040回）の約64倍だった。両方式とも 0 dBm の ΔQ の95%区間はゼロを含む。点推定の順序から有意差は言えない。
 
 Learned SSFM は 21,120 回の乗算で済み、0 dBm では 0.0478 秒と SSFM 8分割の 0.158 秒を下回ったが、+6 dBm の |ΔSNR| は 6.87 dB に広がった。PINO は validation の最良時点でも1段 NMSE が 0.235～0.255 で、test の20段連結 NMSE は全電力で1を超えた。
@@ -47,6 +49,8 @@ O・R は第1段38,277更新と転移1,722更新（第1段の4.5%を四捨五入
 
 ## 再生成
 
+掲載した CSV と図は、物理基準の `d4ded33` と学習型の `616e925` の run から、`56add2e` の集計コードで再現できる。`fno`・`kno`・`ssfm_fno` は再学習の前に `outputs/forward/superseded/common/<方式>-616e925/` へ移す。移した後は、下の手順は掲載版と一致しない（再学習が終わるまでは 3 方式の行が除外になる）。再学習が終わった後に掲載版を再現するには、`56add2e` のチェックアウトで、[古い run を元の位置に見せるシェル](#old-runs)の中から同じ手順を実行する。
+
 リポジトリ直下で実行する。日本語フォントと保存済みの run が必要。重みの読み込みや再推論は行わない。
 出力先は毎回新しくする。CSV は改行コードをそろえて比較する。
 図は SVG と PNG が生成される。収録した SVG は作成日時と行末空白を除き、描画用の自動 ID とその参照を出現順に付け直して比較する。方式・電力別の点の ID は保持する。
@@ -77,6 +81,18 @@ for name in ("complexity.svg", "gpu.svg", "loaded.svg"):
         raise SystemExit(f"図に差があります {name}")
 PY
 )
+```
+
+<a id="old-runs"></a>
+**古い run を元の位置に見せるシェル**　次のコマンドは、専用のマウント名前空間でシェルを開く。その中でだけ、移した 3 方式の run が元のパスに見える。実際のディレクトリは変わらず、`exit` で元に戻る。CSV は run の絶対パスを含むため、写しではなくこの方法を使う。
+
+```bash
+forward=/home/kamimura/projects/optical-comm-lab/outputs/forward
+unshare --user --map-root-user --mount bash -c '
+    for name in fno kno ssfm_fno; do
+        mount --bind "$1/superseded/common/$name-616e925" "$1/common/$name" || exit
+    done
+    exec bash' old-runs "$forward"
 ```
 
 [総合報告](../README.md)に計時の注意と論文条件・汎化の再生成先を示す。

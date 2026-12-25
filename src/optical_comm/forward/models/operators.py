@@ -55,6 +55,11 @@ class _Spectral(nn.Module):
         weights = torch.view_as_complex(self.weights)
         if symbols == self.symbols:
             return torch.bmm(bins, weights)
+        # Matrix 0 also serves the bins next to DC on a longer frame. On the training crop it serves
+        # DC alone, where the inverse FFT drops the imaginary part of a real signal's response.
+        # That part is never trained, so only the real part may act.
+        dc = weights[:1].real
+        weights = torch.cat((torch.complex(dc, torch.zeros_like(dc)), weights[1:]))
         # The physical frequency is bin * Rs / symbols. Limit the temporary
         # expanded weights to 2048 matrices (16 MiB at width 32, complex64).
         # Only split the products: the FFT period is always the whole frame.
