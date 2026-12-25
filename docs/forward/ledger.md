@@ -197,6 +197,6 @@ Song 2022 の PINO は[両偏波 Manakov 方程式を使う派生版](README.md)
 
 全区間型の `direct_bilstm`（Wang 2020）と `cgan`（Yang 2021）は[共通条件への派生版](README.md)を実装し、共通条件の本学習と独立 test の評価を終えています。直接 BiLSTM は 45 分の時間上限により 4,982 更新で、CGAN は早期停止により 19,000 更新で止まりました。0・+3・+6 dBm の固定 DBP 後の SNR 差は、順に −2.03・−6.19・−13.7 dB と −4.96・−10.6・−18.3 dB です。
 
-3 方式の数値は[共通条件の報告](../../reports/forward/common/README.md)にあります。原論文条件の計画（F23・F25）は未実施です。
+3 方式の数値は[共通条件の報告](../../reports/forward/common/README.md)にあります。原論文条件では、CGAN（F23）の200 kmと1000 kmを実行し、[結果](paper.md#研究2の結果)を載せました。PINO（F23）と直接BiLSTM（F25）の計画は未実施です。
 
 研究ごとの実施状況は #78 のチェックリストと、報告書（`reports/forward/`）の表で更新します。
