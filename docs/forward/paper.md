@@ -198,6 +198,8 @@ done
 
 数値と判定は[論文条件の報告](../../reports/forward/paper/README.md)と[CSV](../../reports/forward/paper/summary.csv)にあります。どちらも原報の水準に届きませんでした。訓練データと検証データの誤差を比べるため、学習後の重みを評価し直しました（CPU、独立試験は不使用、再学習なし）。
 
+研究12・13の値は、[不具合のあったコード](../../reports/forward/README.md#spectral-fix)によるものです。この節の研究12の診断も修正前のコードで行いました。どちらも再学習と再評価はこれからです。
+
 **手順**
 
 - 重みは3c5de7aで学習した `outputs/forward/paper/ssfm_fno/best.pt` と `outputs/forward/paper/deeponet/best.pt`、評価のコードはde6b9c4です。計算用のスクリプトと出力は追跡していません。

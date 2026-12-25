@@ -2,6 +2,8 @@
 
 **+6 から +7.5 dBm に上げると、学習型 17 方式の全てで固定 DBP 後の |ΔSNR| が増えた。** 低電力側では SENO の悪化が大きい。+3 dBm で距離を延ばすと、連結した全方式で 20 段目以降も誤差が積み上がった。[総合報告 §7](../README.md#generalization)に固定 SSFM との比較を示す。
 
+> **FNO・KNO・S-SSFM＋FNO（K・L・T）の値は、不具合のあったコードによる。** 学習で更新されない係数が、フレーム全体の評価で周波数 0 の近くの成分に掛かっていた。コードは修正した。再学習と再評価はこれから行う（[総合報告の注記](../README.md#spectral-fix)）。
+
 ## 何を固定し、何を変えたか
 
 [共通伝送路](../../../configs/channel/sc_dp16qam_32gbd_20x80km.yaml)は 80 km × 20 スパン。[学習電力](../../../configs/forward/training/common.yaml)は 0・+3・+6 dBm だけだった。[事前規約 §2](../../../docs/forward/README.md)に従い、未学習電力を 20 スパンで、未学習距離を +3 dBm で評価した。学習 seed は 0。学習型は [共通の best](../../../configs/forward/generalization_checkpoints.yaml) のハッシュと validation の再計算値を照合した。追加学習や test による選び直しはしていない。
@@ -69,6 +71,8 @@
 直接 BiLSTM（V）と CGAN（W）は 20 スパン全体を一度に写す。距離入力も再利用できる 1 スパンの写像も持たない。30 スパンは `summary.csv` の 176・177 行に `status=unavailable` と理由を残した。20 スパンでも両方式の波形指標は `received_nmse` のみ。`spans.csv` はスパン型と物理基準だけを含む。
 
 ## 再生成と比較
+
+掲載した CSV と図は、評価 `3314732`、学習型の重み `616e925`、集計コードと[重みの一覧](../../../configs/forward/generalization_checkpoints.yaml) `56add2e` による。`fno`・`kno`・`ssfm_fno` の古い重みは、再学習の前に `outputs/forward/superseded/common/<方式>-616e925/` へ移す。移した後は、新しい重みの一覧と評価がそろうまで、`evaluate` と `summarize` はこの 3 方式で停止する。再学習が終わった後に掲載版を再現するには、`56add2e` のチェックアウトで、[古い run を元の位置に見せるシェル](../common/README.md#old-runs)の中から下の手順を実行する。3 方式の評価の記録を後で移す場合は、その場所もここに追記する。
 
 リポジトリ直下で実行する。保存済みの汎化記録、共通の重みと学習記録、日本語フォントが必要。各点の元記録は `metrics_path` で確認できる。
 
