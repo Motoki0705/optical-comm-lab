@@ -326,5 +326,5 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#124](https://github.com/Motoki0705/optical-comm-lab/pull/124) | 2026-12-25 | Forward: paper-condition plan for study 5 (single-polarization CO-OFDM) | `deb9d62` |
 | [#125](https://github.com/Motoki0705/optical-comm-lab/pull/125) | 2026-12-25 | Forward: paper-condition plans for study 1 (OOK and PAM4 with direct detection) | `31c68a3` |
 | [#126](https://github.com/Motoki0705/optical-comm-lab/pull/126) | 2026-12-25 | Forward: paper-condition results of all 15 studies in one report, with studies 12 and 7 | `427c2b8` |
-| [#127](https://github.com/Motoki0705/optical-comm-lab/pull/127) | 未マージ | Forward: paper-condition results and diagnosis of study 15 (SENO) | — |
-| 本結果の PR | 未マージ | 研究 11・10 の論文条件の結果 | — |
+| [#127](https://github.com/Motoki0705/optical-comm-lab/pull/127) | 2026-12-25 | Forward: paper-condition results and diagnosis of study 15 (SENO) | `30cec25` |
+| [#128](https://github.com/Motoki0705/optical-comm-lab/pull/128) | 未マージ | Forward: paper-condition results of studies 11 (Learned SSFM) and 10 (Seq2Seq-FDD) | — |
