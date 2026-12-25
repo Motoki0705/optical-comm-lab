@@ -1,0 +1,2543 @@
+{
+  "dataset_id": "fwd_paper_seno-d17b254804aa",
+  "schema_version": 1,
+  "kind": "forward_span_teacher",
+  "config": {
+    "name": "fwd_paper_seno",
+    "channel": "paper_seno",
+    "root_seed": 780015,
+    "test_root_seed": 780315,
+    "splits": {
+      "test": {
+        "frames": 2,
+        "symbols": 16384,
+        "powers_dbm": [
+          5.0
+        ],
+        "store_spans": true
+      },
+      "train": {
+        "frames": 200,
+        "symbols": 16384,
+        "powers_dbm": [
+          5.0
+        ],
+        "store_spans": true
+      },
+      "val": {
+        "frames": 1,
+        "symbols": 16384,
+        "powers_dbm": [
+          5.0
+        ],
+        "store_spans": true
+      }
+    }
+  },
+  "channel": {
+    "name": "paper_seno",
+    "description": "",
+    "signal": {
+      "modulation_order": 16,
+      "symbol_rate_gbaud": 30.0,
+      "rolloff": 0.1,
+      "rrc_span_symbols": null,
+      "wavelength_nm": 1550.0,
+      "sps_sim": 4,
+      "sps_store": 2,
+      "precompensation_fraction": 0.0,
+      "n_channels": 1,
+      "channel_spacing_ghz": 50.0
+    },
+    "fiber": {
+      "n_spans": 1,
+      "span_length_km": 80.0,
+      "alpha_db_per_km": 0.2,
+      "dispersion_ps_per_nm_km": 17.0,
+      "beta3_ps3_per_km": 0.0,
+      "gamma_per_w_km": 1.3
+    },
+    "amplifier": {
+      "noise_figure_db": 5.0,
+      "ase": false
+    },
+    "ssfm": {
+      "max_nonlinear_phase_deg": 0.05,
+      "max_step_km": 0.1,
+      "precision": "complex128"
+    }
+  },
+  "channel_hash": "5c7a1aa446fcea568df8891a0c5423830042e848c95ab00a85770c7dfeb76fda",
+  "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000; test only uses test_root_seed and P=0",
+  "teacher": "precise SSFM of forward.link.ForwardLink (bit-identical to simulate_frame); y_k is the span output before its EDFA, without new ASE",
+  "regenerate": "python -m optical_comm.forward.paper --plan configs/forward/paper/seno.yaml generate --device cuda",
+  "files": {
+    "p+5.0dBm/train.h5": {
+      "split": "train",
+      "power_dbm": 5.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "f488e51ed30e81f917a064c69588be4d849716128a283291911fb6d2465bdabe",
+          "dtype": "|u1",
+          "shape": [
+            200,
+            2,
+            16384,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "da37217bb486bdad6d81dcfbd8d51f1315010e8ca8acf4844e2a0325e88e101f",
+          "dtype": "<c16",
+          "shape": [
+            200,
+            2,
+            16384
+          ]
+        },
+        "x": {
+          "sha256": "31f84d6d8efa6bb488d0349969b51a37a801b17e4674e10a6890aa8d55dbe894",
+          "dtype": "<c8",
+          "shape": [
+            200,
+            1,
+            2,
+            65536
+          ]
+        },
+        "x_rx": {
+          "sha256": "a6c9f3638647c292ec1677440d474eb9e27e736a91c8690145d59c1e8d4fff06",
+          "dtype": "<c8",
+          "shape": [
+            200,
+            2,
+            65536
+          ]
+        },
+        "y": {
+          "sha256": "d4cb5d03c927078fad31dd528c305c2f9bb68b421575ce82f55c541c0f797f67",
+          "dtype": "<c8",
+          "shape": [
+            200,
+            1,
+            2,
+            65536
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              3
+            ]
+          }
+        },
+        {
+          "frame": 4,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              4
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              5
+            ]
+          }
+        },
+        {
+          "frame": 6,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              6
+            ]
+          }
+        },
+        {
+          "frame": 7,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              7
+            ]
+          }
+        },
+        {
+          "frame": 8,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              8
+            ]
+          }
+        },
+        {
+          "frame": 9,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              9
+            ]
+          }
+        },
+        {
+          "frame": 10,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              10
+            ]
+          }
+        },
+        {
+          "frame": 11,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              11
+            ]
+          }
+        },
+        {
+          "frame": 12,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              12
+            ]
+          }
+        },
+        {
+          "frame": 13,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              13
+            ]
+          }
+        },
+        {
+          "frame": 14,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              14
+            ]
+          }
+        },
+        {
+          "frame": 15,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              15
+            ]
+          }
+        },
+        {
+          "frame": 16,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              16
+            ]
+          }
+        },
+        {
+          "frame": 17,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              17
+            ]
+          }
+        },
+        {
+          "frame": 18,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              18
+            ]
+          }
+        },
+        {
+          "frame": 19,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              19
+            ]
+          }
+        },
+        {
+          "frame": 20,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              20
+            ]
+          }
+        },
+        {
+          "frame": 21,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              21
+            ]
+          }
+        },
+        {
+          "frame": 22,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              22
+            ]
+          }
+        },
+        {
+          "frame": 23,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              23
+            ]
+          }
+        },
+        {
+          "frame": 24,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              24
+            ]
+          }
+        },
+        {
+          "frame": 25,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              25
+            ]
+          }
+        },
+        {
+          "frame": 26,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              26
+            ]
+          }
+        },
+        {
+          "frame": 27,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              27
+            ]
+          }
+        },
+        {
+          "frame": 28,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              28
+            ]
+          }
+        },
+        {
+          "frame": 29,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              29
+            ]
+          }
+        },
+        {
+          "frame": 30,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              30
+            ]
+          }
+        },
+        {
+          "frame": 31,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              31
+            ]
+          }
+        },
+        {
+          "frame": 32,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              32
+            ]
+          }
+        },
+        {
+          "frame": 33,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              33
+            ]
+          }
+        },
+        {
+          "frame": 34,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              34
+            ]
+          }
+        },
+        {
+          "frame": 35,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              35
+            ]
+          }
+        },
+        {
+          "frame": 36,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              36
+            ]
+          }
+        },
+        {
+          "frame": 37,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              37
+            ]
+          }
+        },
+        {
+          "frame": 38,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              38
+            ]
+          }
+        },
+        {
+          "frame": 39,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              39
+            ]
+          }
+        },
+        {
+          "frame": 40,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              40
+            ]
+          }
+        },
+        {
+          "frame": 41,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              41
+            ]
+          }
+        },
+        {
+          "frame": 42,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              42
+            ]
+          }
+        },
+        {
+          "frame": 43,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              43
+            ]
+          }
+        },
+        {
+          "frame": 44,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              44
+            ]
+          }
+        },
+        {
+          "frame": 45,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              45
+            ]
+          }
+        },
+        {
+          "frame": 46,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              46
+            ]
+          }
+        },
+        {
+          "frame": 47,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              47
+            ]
+          }
+        },
+        {
+          "frame": 48,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              48
+            ]
+          }
+        },
+        {
+          "frame": 49,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              49
+            ]
+          }
+        },
+        {
+          "frame": 50,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              50
+            ]
+          }
+        },
+        {
+          "frame": 51,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              51
+            ]
+          }
+        },
+        {
+          "frame": 52,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              52
+            ]
+          }
+        },
+        {
+          "frame": 53,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              53
+            ]
+          }
+        },
+        {
+          "frame": 54,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              54
+            ]
+          }
+        },
+        {
+          "frame": 55,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              55
+            ]
+          }
+        },
+        {
+          "frame": 56,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              56
+            ]
+          }
+        },
+        {
+          "frame": 57,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              57
+            ]
+          }
+        },
+        {
+          "frame": 58,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              58
+            ]
+          }
+        },
+        {
+          "frame": 59,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              59
+            ]
+          }
+        },
+        {
+          "frame": 60,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              60
+            ]
+          }
+        },
+        {
+          "frame": 61,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              61
+            ]
+          }
+        },
+        {
+          "frame": 62,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              62
+            ]
+          }
+        },
+        {
+          "frame": 63,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              63
+            ]
+          }
+        },
+        {
+          "frame": 64,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              64
+            ]
+          }
+        },
+        {
+          "frame": 65,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              65
+            ]
+          }
+        },
+        {
+          "frame": 66,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              66
+            ]
+          }
+        },
+        {
+          "frame": 67,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              67
+            ]
+          }
+        },
+        {
+          "frame": 68,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              68
+            ]
+          }
+        },
+        {
+          "frame": 69,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              69
+            ]
+          }
+        },
+        {
+          "frame": 70,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              70
+            ]
+          }
+        },
+        {
+          "frame": 71,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              71
+            ]
+          }
+        },
+        {
+          "frame": 72,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              72
+            ]
+          }
+        },
+        {
+          "frame": 73,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              73
+            ]
+          }
+        },
+        {
+          "frame": 74,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              74
+            ]
+          }
+        },
+        {
+          "frame": 75,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              75
+            ]
+          }
+        },
+        {
+          "frame": 76,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              76
+            ]
+          }
+        },
+        {
+          "frame": 77,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              77
+            ]
+          }
+        },
+        {
+          "frame": 78,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              78
+            ]
+          }
+        },
+        {
+          "frame": 79,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              79
+            ]
+          }
+        },
+        {
+          "frame": 80,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              80
+            ]
+          }
+        },
+        {
+          "frame": 81,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              81
+            ]
+          }
+        },
+        {
+          "frame": 82,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              82
+            ]
+          }
+        },
+        {
+          "frame": 83,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              83
+            ]
+          }
+        },
+        {
+          "frame": 84,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              84
+            ]
+          }
+        },
+        {
+          "frame": 85,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              85
+            ]
+          }
+        },
+        {
+          "frame": 86,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              86
+            ]
+          }
+        },
+        {
+          "frame": 87,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              87
+            ]
+          }
+        },
+        {
+          "frame": 88,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              88
+            ]
+          }
+        },
+        {
+          "frame": 89,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              89
+            ]
+          }
+        },
+        {
+          "frame": 90,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              90
+            ]
+          }
+        },
+        {
+          "frame": 91,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              91
+            ]
+          }
+        },
+        {
+          "frame": 92,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              92
+            ]
+          }
+        },
+        {
+          "frame": 93,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              93
+            ]
+          }
+        },
+        {
+          "frame": 94,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              94
+            ]
+          }
+        },
+        {
+          "frame": 95,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              95
+            ]
+          }
+        },
+        {
+          "frame": 96,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              96
+            ]
+          }
+        },
+        {
+          "frame": 97,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              97
+            ]
+          }
+        },
+        {
+          "frame": 98,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              98
+            ]
+          }
+        },
+        {
+          "frame": 99,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              99
+            ]
+          }
+        },
+        {
+          "frame": 100,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              100
+            ]
+          }
+        },
+        {
+          "frame": 101,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              101
+            ]
+          }
+        },
+        {
+          "frame": 102,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              102
+            ]
+          }
+        },
+        {
+          "frame": 103,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              103
+            ]
+          }
+        },
+        {
+          "frame": 104,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              104
+            ]
+          }
+        },
+        {
+          "frame": 105,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              105
+            ]
+          }
+        },
+        {
+          "frame": 106,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              106
+            ]
+          }
+        },
+        {
+          "frame": 107,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              107
+            ]
+          }
+        },
+        {
+          "frame": 108,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              108
+            ]
+          }
+        },
+        {
+          "frame": 109,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              109
+            ]
+          }
+        },
+        {
+          "frame": 110,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              110
+            ]
+          }
+        },
+        {
+          "frame": 111,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              111
+            ]
+          }
+        },
+        {
+          "frame": 112,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              112
+            ]
+          }
+        },
+        {
+          "frame": 113,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              113
+            ]
+          }
+        },
+        {
+          "frame": 114,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              114
+            ]
+          }
+        },
+        {
+          "frame": 115,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              115
+            ]
+          }
+        },
+        {
+          "frame": 116,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              116
+            ]
+          }
+        },
+        {
+          "frame": 117,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              117
+            ]
+          }
+        },
+        {
+          "frame": 118,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              118
+            ]
+          }
+        },
+        {
+          "frame": 119,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              119
+            ]
+          }
+        },
+        {
+          "frame": 120,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              120
+            ]
+          }
+        },
+        {
+          "frame": 121,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              121
+            ]
+          }
+        },
+        {
+          "frame": 122,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              122
+            ]
+          }
+        },
+        {
+          "frame": 123,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              123
+            ]
+          }
+        },
+        {
+          "frame": 124,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              124
+            ]
+          }
+        },
+        {
+          "frame": 125,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              125
+            ]
+          }
+        },
+        {
+          "frame": 126,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              126
+            ]
+          }
+        },
+        {
+          "frame": 127,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              127
+            ]
+          }
+        },
+        {
+          "frame": 128,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              128
+            ]
+          }
+        },
+        {
+          "frame": 129,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              129
+            ]
+          }
+        },
+        {
+          "frame": 130,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              130
+            ]
+          }
+        },
+        {
+          "frame": 131,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              131
+            ]
+          }
+        },
+        {
+          "frame": 132,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              132
+            ]
+          }
+        },
+        {
+          "frame": 133,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              133
+            ]
+          }
+        },
+        {
+          "frame": 134,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              134
+            ]
+          }
+        },
+        {
+          "frame": 135,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              135
+            ]
+          }
+        },
+        {
+          "frame": 136,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              136
+            ]
+          }
+        },
+        {
+          "frame": 137,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              137
+            ]
+          }
+        },
+        {
+          "frame": 138,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              138
+            ]
+          }
+        },
+        {
+          "frame": 139,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              139
+            ]
+          }
+        },
+        {
+          "frame": 140,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              140
+            ]
+          }
+        },
+        {
+          "frame": 141,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              141
+            ]
+          }
+        },
+        {
+          "frame": 142,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              142
+            ]
+          }
+        },
+        {
+          "frame": 143,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              143
+            ]
+          }
+        },
+        {
+          "frame": 144,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              144
+            ]
+          }
+        },
+        {
+          "frame": 145,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              145
+            ]
+          }
+        },
+        {
+          "frame": 146,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              146
+            ]
+          }
+        },
+        {
+          "frame": 147,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              147
+            ]
+          }
+        },
+        {
+          "frame": 148,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              148
+            ]
+          }
+        },
+        {
+          "frame": 149,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              149
+            ]
+          }
+        },
+        {
+          "frame": 150,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              150
+            ]
+          }
+        },
+        {
+          "frame": 151,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              151
+            ]
+          }
+        },
+        {
+          "frame": 152,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              152
+            ]
+          }
+        },
+        {
+          "frame": 153,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              153
+            ]
+          }
+        },
+        {
+          "frame": 154,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              154
+            ]
+          }
+        },
+        {
+          "frame": 155,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              155
+            ]
+          }
+        },
+        {
+          "frame": 156,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              156
+            ]
+          }
+        },
+        {
+          "frame": 157,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              157
+            ]
+          }
+        },
+        {
+          "frame": 158,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              158
+            ]
+          }
+        },
+        {
+          "frame": 159,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              159
+            ]
+          }
+        },
+        {
+          "frame": 160,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              160
+            ]
+          }
+        },
+        {
+          "frame": 161,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              161
+            ]
+          }
+        },
+        {
+          "frame": 162,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              162
+            ]
+          }
+        },
+        {
+          "frame": 163,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              163
+            ]
+          }
+        },
+        {
+          "frame": 164,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              164
+            ]
+          }
+        },
+        {
+          "frame": 165,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              165
+            ]
+          }
+        },
+        {
+          "frame": 166,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              166
+            ]
+          }
+        },
+        {
+          "frame": 167,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              167
+            ]
+          }
+        },
+        {
+          "frame": 168,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              168
+            ]
+          }
+        },
+        {
+          "frame": 169,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              169
+            ]
+          }
+        },
+        {
+          "frame": 170,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              170
+            ]
+          }
+        },
+        {
+          "frame": 171,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              171
+            ]
+          }
+        },
+        {
+          "frame": 172,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              172
+            ]
+          }
+        },
+        {
+          "frame": 173,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              173
+            ]
+          }
+        },
+        {
+          "frame": 174,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              174
+            ]
+          }
+        },
+        {
+          "frame": 175,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              175
+            ]
+          }
+        },
+        {
+          "frame": 176,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              176
+            ]
+          }
+        },
+        {
+          "frame": 177,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              177
+            ]
+          }
+        },
+        {
+          "frame": 178,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              178
+            ]
+          }
+        },
+        {
+          "frame": 179,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              179
+            ]
+          }
+        },
+        {
+          "frame": 180,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              180
+            ]
+          }
+        },
+        {
+          "frame": 181,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              181
+            ]
+          }
+        },
+        {
+          "frame": 182,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              182
+            ]
+          }
+        },
+        {
+          "frame": 183,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              183
+            ]
+          }
+        },
+        {
+          "frame": 184,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              184
+            ]
+          }
+        },
+        {
+          "frame": 185,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              185
+            ]
+          }
+        },
+        {
+          "frame": 186,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              186
+            ]
+          }
+        },
+        {
+          "frame": 187,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              187
+            ]
+          }
+        },
+        {
+          "frame": 188,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              188
+            ]
+          }
+        },
+        {
+          "frame": 189,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              189
+            ]
+          }
+        },
+        {
+          "frame": 190,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              190
+            ]
+          }
+        },
+        {
+          "frame": 191,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              191
+            ]
+          }
+        },
+        {
+          "frame": 192,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              192
+            ]
+          }
+        },
+        {
+          "frame": 193,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              193
+            ]
+          }
+        },
+        {
+          "frame": 194,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              194
+            ]
+          }
+        },
+        {
+          "frame": 195,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              195
+            ]
+          }
+        },
+        {
+          "frame": 196,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              196
+            ]
+          }
+        },
+        {
+          "frame": 197,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              197
+            ]
+          }
+        },
+        {
+          "frame": 198,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              198
+            ]
+          }
+        },
+        {
+          "frame": 199,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              0,
+              1005000,
+              199
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 800,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 1.053671194739536e-08,
+        "rx_predsp_rms": 0.03984303027391434,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 63.16404514107853,
+      "generated_at": "2026-12-24T20:54:55+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3c5de7a83c49d459c9c2714acb94ea42b0681077",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+5.0dBm/val.h5": {
+      "split": "val",
+      "power_dbm": 5.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "cb87b625f8e743bfeceda35203cf8e883d3374722b2816c796dc7f047372ec3a",
+          "dtype": "|u1",
+          "shape": [
+            1,
+            2,
+            16384,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "9adae77d6d4ca0fc6aff5b439365c5262729762fa4f440407b3cb11328c13784",
+          "dtype": "<c16",
+          "shape": [
+            1,
+            2,
+            16384
+          ]
+        },
+        "x": {
+          "sha256": "136d8477c6952c1d29378f8dfe91d356c58c4a4c06c2b3ff6f6c15f0956b733c",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            1,
+            2,
+            65536
+          ]
+        },
+        "x_rx": {
+          "sha256": "35fe96182e6713d2d42e8aae3196c3b9b417ffab2108f36efce5ebe4291c71be",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            2,
+            65536
+          ]
+        },
+        "y": {
+          "sha256": "506704da9200b08a0fb89640217c3fab98355d51a0836377db3005501287aa6a",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            1,
+            2,
+            65536
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780015",
+            "spawn_key": [
+              1,
+              1005000,
+              0
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 800,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 1.4901161193847656e-08,
+        "rx_predsp_rms": 0.03984981030225754,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 0.4813702581450343,
+      "generated_at": "2026-12-24T20:54:56+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3c5de7a83c49d459c9c2714acb94ea42b0681077",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+5.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 5.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "afb7368b6856a1ce3e52f2c2b9729cfc4e7f423dffdeccc86bad0656e6eeaa65",
+          "dtype": "|u1",
+          "shape": [
+            2,
+            2,
+            16384,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "06fc764ca1db2ecaee54436234dcdc3b9d2eb42cec1198c7d3949655e87384b9",
+          "dtype": "<c16",
+          "shape": [
+            2,
+            2,
+            16384
+          ]
+        },
+        "x": {
+          "sha256": "479c3cb558118a9debf9c7e70ed0513f06d8cae5c01e64f373339b3862e130ff",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            1,
+            2,
+            65536
+          ]
+        },
+        "x_rx": {
+          "sha256": "eed966c3f2bd9982cd8cbffea6cb4384b72bbcb40d010ba8ef99b8a1385f7708",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            2,
+            65536
+          ]
+        },
+        "y": {
+          "sha256": "4043a60c5feeb1a5a581f7f595e08678399e1e288ffa20ccb4da9219dbaac756",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            1,
+            2,
+            65536
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780315",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780315",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 800,
+      "simulate_frame_check": {
+        "frame": 0,
+        "tx_bits_equal": true,
+        "rx_predsp_max_abs_diff": 8.33000246558413e-09,
+        "rx_predsp_rms": 0.03976301848888397,
+        "note": "x_rx is stored as complex64; simulate_frame keeps complex128 to the front-end"
+      },
+      "runtime_s": 0.7507108659483492,
+      "generated_at": "2026-12-24T20:54:57+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "3c5de7a83c49d459c9c2714acb94ea42b0681077",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    }
+  }
+}
