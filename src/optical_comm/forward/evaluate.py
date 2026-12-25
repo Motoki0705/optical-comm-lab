@@ -160,11 +160,11 @@ def received_nmse(fields: Sequence[np.ndarray], split: SpanSplit) -> float:
     return sums.error / sums.signal
 
 
-def waveform_errors(
+def waveform_sums(
     fields: Sequence[np.ndarray], references: Sequence[np.ndarray] | np.ndarray
-) -> dict[str, float]:
-    """``sum((f(model) - f(reference))²) / sum(f(reference)²)`` over all frames and samples,
-    for the complex field, its amplitude and its power."""
+) -> dict[str, dict[str, float]]:
+    """``sum((f(model) - f(reference))²)`` and ``sum(f(reference)²)`` over all frames and
+    samples, for the complex field, its amplitude and its power."""
     forms: dict[str, Callable[[np.ndarray], np.ndarray]] = {
         "nmse": lambda e: e,
         "amplitude_nmse": np.abs,
@@ -178,8 +178,19 @@ def waveform_errors(
     with np.errstate(over="ignore", invalid="ignore"):  # the caller checks for finite values
         for name, form in forms.items():
             pairs = [(form(y), form(x)) for y, x in zip(fields, references, strict=True)]
-            result[name] = sum(energy(y - x) for y, x in pairs) / sum(energy(x) for _, x in pairs)
+            result[name] = {
+                "sum_sq_error": sum(energy(y - x) for y, x in pairs),
+                "sum_sq_signal": sum(energy(x) for _, x in pairs),
+            }
     return result
+
+
+def waveform_errors(
+    fields: Sequence[np.ndarray], references: Sequence[np.ndarray] | np.ndarray
+) -> dict[str, float]:
+    """The ratio of the two ``waveform_sums`` of each form."""
+    sums = waveform_sums(fields, references)
+    return {name: s["sum_sq_error"] / s["sum_sq_signal"] for name, s in sums.items()}
 
 
 def residual_quantiles(

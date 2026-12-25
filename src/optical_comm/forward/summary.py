@@ -51,6 +51,13 @@ WAVE = "fwd_sc_dp16qam_32gbd_20x80km-b0a21cf13978"
 Q64 = "fwd_sc_dp16qam_32gbd_20x80km_q64-438f34ab7fb0"
 DATASETS = repo_root() / "datasets"
 COST = "real_mults_per_pol_symbol"
+# Validation metric that ranks the checkpoints. All other models use the span "nmse".
+SELECTION_METRICS = {
+    "direct_bilstm": "received_nmse",
+    "direct_bilstm_sp": "received_nmse",
+    "cgan": "abs_delta_snr_db",
+    "cgan_sp": "received_power_nmse",
+}
 RX_FIELDS = (
     "delta_snr_db delta_q_db delta_q_status delta_q_low95_db delta_q_high95_db "
     "loaded_delta_q_db loaded_status loaded_reference_ber"
@@ -151,7 +158,7 @@ def check_selection(
     # Match the tolerances used by _Trainer.fit when it reloads best.pt.
     before = best["validation"]
     after = s["reload_check"]["validation"]
-    metric = {"direct_bilstm": "received_nmse", "cgan": "abs_delta_snr_db"}.get(spec.model, "nmse")
+    metric = SELECTION_METRICS.get(spec.model, "nmse")
     _check(
         before.keys() == after.keys() == {"score", metric}
         and before[metric].keys() == set(map(str, cfg.powers_dbm))

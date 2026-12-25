@@ -80,6 +80,12 @@ study_id,study,figure_table,condition,metric,relation,value,unit,source,extracti
 15,Teng 2026 SENO,抄録,未学習距離,最悪NMSE,=,-58.83,dB,原報,抄録
 15,Teng 2026 SENO,補足図S1(c–d),距離汎化 5 dBm 80 km学習→100/120 km評価,最大相対劣化,=,2.70,dB,原報,補足§2本文
 15,Teng 2026 SENO,補足図S1(a–b),電力汎化 400 km 5 dBm学習→10 dBm評価,相対劣化,=,4.24,dB,原報,補足§2本文
+15,Teng 2026 SENO,補足図S1(a–b),電力汎化 400 km 5 dBm学習→9 dBm評価,相対劣化,=,1.53,dB,原報,補足§2本文
+15,Teng 2026 SENO,補足図S1(a–b),電力汎化 400 km 5 dBm学習→8 dBm評価,相対劣化,=,0.54,dB,原報,補足§2本文
+15,Teng 2026 SENO,補足図S1(a–b),電力汎化 400 km 5 dBm学習→0〜7 dBm評価,最大相対劣化,≤,0.16,dB,原報,補足§2本文
+15,Teng 2026 SENO,補足図S1(a–b),電力汎化 400 km 5 dBm学習→0〜10 dBm評価,汎化NMSEの最悪値,=,-32.05,dB,原報,補足§2本文
+15,Teng 2026 SENO,補足図S1(c–d),距離汎化 5 dBm 80 km学習→80 km未満評価,汎化NMSE,<,-65.05,dB,原報,補足§2本文
+15,Teng 2026 SENO,補足図S1(c–d),距離汎化 5 dBm 80 km学習→80 km未満評価,最大相対劣化,≤,0.43,dB,原報,補足§2本文
 15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,SENO推論時間,=,6.32,s,原報,表
 15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,SSFM時間,=,21.51,s,原報,表
 15,Teng 2026 SENO,表1・補足表S2,400 km RTX 3060 Ti 131072 samples,Full-link時間,=,1.20,s,原報,表

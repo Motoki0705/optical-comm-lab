@@ -342,6 +342,7 @@ def test_run_reload_and_evaluate_once(name, tiny, teachers, monkeypatch):
         difference = np.abs(predicted[0].numpy()) - np.abs(reference)
         expected = np.sum(difference**2) / np.sum(np.abs(reference) ** 2)
         assert r["amplitude_nmse"] == pytest.approx(expected, rel=1e-5)
+        assert_sums(r, reference)
         assert min(r["nmse"], r["power_nmse"], r["spectrum"]["nmse"]) > 0
         assert 0 < r["spectrum"]["error_share_outside"] < 1
         detection = r["direct_detection"]
@@ -366,6 +367,26 @@ def measure(plan, label, change, power=0.0):
 ERRORS = ("nmse", "amplitude_nmse", "power_nmse")
 
 
+def assert_sums(record, reference, diverged=False):
+    """Every ratio is its own quotient, over sums of the stored field ``reference``."""
+    lines = np.abs(np.fft.fft(reference)) ** 2
+    energy, squares = np.sum(np.abs(reference) ** 2), np.sum(np.abs(reference) ** 4)
+    expected = [
+        *zip(ERRORS, (energy, energy, squares), strict=True),
+        ("nmse", np.sum(lines**2)),
+        ("nmse_without_carrier", np.sum(lines[1:] ** 2)),
+    ]
+    rows = [record] * 3 + [record["spectrum"]] * 2
+    for row, (key, signal) in zip(rows, expected, strict=True):
+        sums = row["sums"][key]
+        assert sums["sum_sq_signal"] == pytest.approx(signal, rel=1e-12)
+        if diverged:
+            assert row[key] is None and sums["sum_sq_error"] is None
+        else:
+            assert row[key] == sums["sum_sq_error"] / sums["sum_sq_signal"]
+    assert [len(row["sums"]) for row in (record, record["spectrum"])] == [3, 2]
+
+
 @pytest.mark.parametrize("name", [OOK, PAM4])
 def test_errors_from_known_changes(name, tiny):
     plan, levels = tiny(name), IMDD_PLANS[name][0]
@@ -385,7 +406,9 @@ def test_errors_from_known_changes(name, tiny):
     split, known = (
         load_span_split(plan.dataset_id, 0, s, arrays=arrays) for s in ("test", "train")
     )
-    lines = np.abs(np.fft.fft(split.x_rx[0, 0].astype(complex))) ** 2
+    reference = split.x_rx[0, 0].astype(complex)
+    assert_sums(r, reference)
+    lines = np.abs(np.fft.fft(reference)) ** 2
     frequency = np.abs(np.fft.fftfreq(8192, 1 / 80))
     inside, below = (
         lines[f(frequency)].sum() / lines.sum()
@@ -410,6 +433,7 @@ def test_errors_from_known_changes(name, tiny):
     assert r["nmse"] == pytest.approx(1e-4, rel=1e-4) == r["amplitude_nmse"]
     squared = [r["power_nmse"], *(r["spectrum"][k] for k in ("nmse", "nmse_without_carrier"))]
     assert squared == pytest.approx([0.0201**2] * 3, rel=1e-4)
+    assert_sums(r, reference)
     assert r["spectrum"]["error_share_outside"] == pytest.approx(1 - inside, rel=1e-3)
     # A constant phase moves the field only. The detector and the spectrum cannot see it.
     r = measure(plan, "phase", lambda y: y * complex(math.cos(0.1), math.sin(0.1)))
@@ -455,7 +479,10 @@ def test_divergence_at_one_power(tiny):
     plan = tiny(PAM4)
     r = measure(plan, "diverged", lambda y: y * math.inf, 5.0)
     assert r["status"] == "diverged" and r["first_diverged_span"] == 1 and r["reason"]
-    assert [r[k] for k in ERRORS] == [None] * 3 and r["spectrum"] is None
+    # The precise SSFM keeps its sums and its band.
+    split = load_span_split(plan.dataset_id, 5, "test", arrays=("x_rx",))
+    assert_sums(r, split.x_rx[0, 0].astype(complex), diverged=True)
+    assert r["spectrum"]["band_ghz"] > 0 and r["spectrum"]["error_share_outside"] is None
     detection = r["direct_detection"]
     assert detection["model"] is None and detection["reference"]["symbol_errors"] == 0
     assert r["timing_skipped"]

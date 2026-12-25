@@ -1,6 +1,6 @@
 # 光ファイバーの順方向伝搬をどこまで速く、正確に近似できるか
 
-PR #112 は共通条件の比較、未学習条件への汎化、論文条件の先行 3 件をまとめた #78 の中間報告で、残る 12 件は後続の PR で扱う。
+本報告は、共通条件の比較、未学習条件への汎化、論文条件の部分再現 5 件（[研究](#ledger) 3・7・9・12・13）をまとめた #78 の中間報告である。初版は PR #112 で、研究 7・12 は後から加えた。残る 10 件は計画と実装までを終え、実規模の実行はこれからである。
 
 | 依頼書の「最終成果物」 | 掲載先 |
 |---|---|
@@ -34,7 +34,7 @@ PR #112 は共通条件の比較、未学習条件への汎化、論文条件の
 
 追加雑音を使う補助試験でも、固定 DBP 後の |ΔQ| は全電力で F が R を下回った。CDC の +6 dBm は基準 BER が負荷前に目標を超え、比較できない。[図の読み方と区間の求め方](common/README.md)を参照。
 
-FNO・KNO・PINO は全電力で 20 段連結後の電界誤差エネルギーが基準の電界エネルギーを超えた。Transformer は学習途中に発散した。論文条件では KNO は全点で目安を外れ、Co-LSTM は短い距離だけ目安内、FDD-BiLSTM は全点で原報値より誤差が大きかった。この 3 件は[部分再現](#papers)である。
+FNO・KNO・PINO は全電力で 20 段連結後の電界誤差エネルギーが基準の電界エネルギーを超えた。Transformer は学習途中に発散した。論文条件では KNO は全点で目安を外れ、Co-LSTM は短い距離だけ目安内、FDD-BiLSTM は全点で原報値より誤差が大きかった。後から加えた S-SSFM＋FNO と DeepONet も、比較した全点で原報や総説の値に届かなかった。この 5 件は[部分再現](#papers)である。
 
 <a id="protocol"></a>
 ## 2. 試験系と選択手順
@@ -104,20 +104,24 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 <a id="papers"></a>
 ## 5. 論文条件の部分再現
 
-![左は KNO の終端電界 NMSE、中央は Co-LSTM の偏波別 SNR 差の絶対値、右は FDD-BiLSTM の全帯域 NMSE](paper/comparison.svg)
+![論文条件の測定値を原報・総説の値で割った比。15 研究を縦に並べ、横軸は対数。測定のある研究 3・7・9・12・13 に点があり、ほかは未実施と記す](paper/comparison.svg)
 
-青が独立 test、橙が原報または総説。以下の行番号は[論文条件 CSV](paper/summary.csv)を指す。各電力 2 フレーム、学習 seed 0。原報の伝送・教師・構成・学習・評価条件が全て一致した例はない。
+点は独立 test の測定値を原報・総説の値（または上限）で割った比で、破線の 1 が原報・総説の値、左ほど誤差が小さい。以下の数値は[論文条件 CSV](paper/summary.csv)の `study_id`（研究番号）と `point`（各項の括弧内）で引ける。各電力 2 フレーム、学習 seed 0。原報の伝送・教師・構成・学習・評価条件が全て一致した例はない。条件は研究ごとに違い、図から方式の順位は付けられない。
 
-- **研究13 KNO（50–53 行）**　28 GBd、1,600 km。−3、0、+3、+6 dBm の終端電界 NMSE は 4.68、38.1、1.26×10³、6.51×10⁴。抄録の正規化 MSE < 0.0035 に入ったのは 0/4 点。単波と全段の重み共有を仮定し、分散傾斜を省略した。改良損失の式と分母は未確認。更新上限で停止した。
-- **研究9 Co-LSTM（31–34 行）**　0 dBm、16QAM。CDC 後の ΔSNR は X、Y 順に 800 km で −0.4704、−0.4696 dB、1,600 km で −0.7970、−0.8188 dB。総説が複数変調で示す絶対差 0.5 dB 未満は 2/4 点。系列長を 13,000 から 16,384 シンボルに延ばした。原報の ASE 追跡式は未確認で、共通の ASE 注入を使った。無 ASE の NMSE（36–37 行）は原報側の数値がなく比較できない。
-- **研究3 FDD-BiLSTM（6–10 行）**　5 波、400 km、ASE なし。全帯域 NMSE は全 5 電力で図3(b)の値を上回った。例えば 2 mW/波長では実測 0.00717、原報 0.00699。波長間隔を近似し、PMD を省略した。損失と予算を変更し、更新上限で停止した。
+- **研究13 KNO（`-3 dBm`、`0 dBm`、`3 dBm`、`6 dBm`）**　28 GBd、1,600 km。−3、0、+3、+6 dBm の終端電界 NMSE は 4.68、38.1、1.26×10³、6.51×10⁴。抄録の正規化 MSE < 0.0035 に入ったのは 0/4 点。単波と全段の重み共有を仮定し、分散傾斜を省略した。改良損失の式と分母は未確認。更新上限で停止した。
+- **研究9 Co-LSTM（`800 km X` など距離と偏波の 4 点）**　0 dBm、16QAM。CDC 後の ΔSNR は X、Y 順に 800 km で −0.4704、−0.4696 dB、1,600 km で −0.7970、−0.8188 dB。総説が複数変調で示す絶対差 0.5 dB 未満は 2/4 点。系列長を 13,000 から 16,384 シンボルに延ばした。原報の ASE 追跡式は未確認で、共通の ASE 注入を使った。無 ASE の NMSE（`800 km ASEなし`、`1600 km ASEなし`）は原報側の数値がなく比較できない。
+- **研究3 FDD-BiLSTM（`0.1 mW/ch` から `2 mW/ch` の 5 点）**　5 波、400 km、ASE なし。全帯域 NMSE は全 5 電力で図3(b)の値を上回った。例えば 2 mW/波長では実測 0.00717、原報 0.00699。波長間隔を近似し、PMD を省略した。損失と予算を変更し、更新上限で停止した。
+- **研究12 S-SSFM＋FNO（`800 km`、`1600 km`、`2400 km`。補正なしは `800 km 粗1段のみ` など）**　単波 64 GBd、0 dBm。各スパンを粗い SSFM 1 刻みで計算し、FNO で補正する。CDC 後の SNR 誤差は 800、1,600、2,400 km の順に 0.727、0.741、0.753 dB で、抄録の 0.1 dB 未満に入ったのは 0/3 点。補正なしの粗い 1 刻みは 0.727、0.740、0.750 dB で、補正の効果は見られなかった。変調は DP-16QAM と仮定した。原報の SNR の定義は未確認。早期停止した。
+- **研究7 DeepONet（`-3 dBm`、`0 dBm`、`3 dBm`。1 スパンは `-3 dBm 80 km` など、SNR 差は `0 dBmの差`）**　単波 28 GBd（仮定）、800 km。−3、0、+3 dBm の累積電界 NMSE は 0.0446、0.0362、0.0329。最初の 1 スパンだけでも全電力で約 0.008 あり、抄録の MSE < 0.001 に入った点はない。0 dBm の CDC 後の SNR は精密 SSFM より 4.34 dB 低く、総説の差は 0.2 dB。原報の MSE の定義は未確認。更新上限で停止した。
+
+研究 12・7 は、訓練フレームと検証フレームの誤差がほぼ等しく、どちらでも大きい。過学習の兆候はなく、学習不足の可能性が高い。その原因は分かっていない。原報の方式の限界を示す結果でもない。[診断の手順と数値](../../docs/forward/paper.md#研究12と7の結果と診断)を別掲した。
 
 「範囲内」は記載された数値条件を満たすことだけを示す。条件差のある点は「参考」とし、差の原因や原報の成否は断定しない。[個々の値、仮定と判定方法](paper/README.md)を別掲した。
 
 <a id="ledger"></a>
 ## 6. 研究別の再現度と未確認事項
 
-番号は[台帳の一覧](../../docs/forward/ledger.md)に従う。2026年12月24日の[合意](../../docs/forward/paper.md)により、論文条件での再現は全 15 研究を対象とする。研究 3・9・13 は実施済みで、残る 12 件の完了まで #78 は開いたままとする。共通欄の英字は全て派生版。表の差は各方式を共通条件へ移した際の主な変更を示す。
+番号は[台帳の一覧](../../docs/forward/ledger.md)に従う。2026年12月24日の[合意](../../docs/forward/paper.md)により、論文条件での再現は全 15 研究を対象とする。研究 3・7・9・12・13 は実施済みで、残る 10 件の完了まで #78 は開いたままとする。共通欄の英字は全て派生版。表の差は各方式を共通条件へ移した際の主な変更を示す。
 
 | 研究 | 共通（派生） | 論文条件 | 原報からの主な変更 | 未確認事項 |
 |---|---|---|---|---|
@@ -127,12 +131,12 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 | 4 Song PINO | U | 未実施 | 単偏波 NLSE と段間転移から両偏波 Manakov と重み共有へ | 基準の刻み、最適化の詳細 |
 | 5 N. Zhang OFDM Transformer | Q | 未実施 | 単偏波 CO-OFDM から両偏波単一キャリアへ | 原報の図と本文で Encoder／Decoder が不一致 |
 | 6 He FNO | K | 未実施 | 単偏波 28 GBd から両偏波 32 GBd へ | モード数、幅、教師の採取段 |
-| 7 X. Zhang DeepONet | I | 未実施 | 単波・固定距離の構成に限定 | 会議版と論文版の対応、出力結合 |
+| 7 X. Zhang DeepONet | I | 部分再現 | 単波・固定距離の構成に限定 | 会議版と論文版の対応、出力結合 |
 | 8 Shi FDD-Transformer | N | 未実施 | 21 波の系から単波へ。比較論文の構成を移植 | 波長間隔、採取段、ヘッド数 |
 | 9 Zheng Co-LSTM | P | 部分再現 | 8 から 4 サンプル/シンボルへ。電力を混合 | 局所窓と幅、ASE 追跡式 |
 | 10 Shi Seq2Seq-FDD | O | 未実施 | 多波長 140 GBd から単波へ。窓を短縮 | 転移時の余白、損失と学習量 |
 | 11 Zheng Learned SSFM | S | 未実施 | 終端教師による全段一括学習からスパン教師へ | 学習係数の共有則と近傍長 |
-| 12 T. Zhang S-SSFM＋FNO | T | 未実施 | 単波 32 GBd で粗い SSFM を補正 | 元の分割数、FNO が出力する量 |
+| 12 T. Zhang S-SSFM＋FNO | T | 部分再現 | 単波 32 GBd で粗い SSFM を補正 | 元の分割数、FNO が出力する量 |
 | 13 Yi KNO | L | 部分再現 | 28 から 32 GBd へ。共通の核と損失を使用 | 入力配置、モード数、改良損失 |
 | 14 Shi パラメータ符号化 | R | 未実施 | 多変数から電力のみの符号化へ | 統合版の条件の組合せ |
 | 15 Teng SENO | J | 未実施 | スパン教師で局所写像を学習 | 局所段長、窓の単位と出力数 |
@@ -180,7 +184,7 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 <a id="limits"></a>
 ## 8. 既知の限界と残課題
 
-- **結論の範囲**　共通条件は学習 seed 0 のみ。収束を確認できない方式があり、PINO の非収束の原因も不明。現時点で論文条件の結果があるのは先行 3 件のみ。汎化の評価は各条件 4 フレームに限る。初期値や標本を変えた場合の順位は未確認。
+- **結論の範囲**　共通条件は学習 seed 0 のみ。収束を確認できない方式があり、PINO の非収束の原因も不明。現時点で論文条件の結果があるのは研究 3・7・9・12・13 の 5 件のみで、これも学習 seed 0 だけである。汎化の評価は各条件 4 フレームに限る。初期値や標本を変えた場合の順位は未確認。
 - **雑音の対比較**　原則として同じ送信系列と同じ ASE を使う。例外は CGAN（W）。独立な潜在乱数から雑音込みの受信場を生成するため非対比較となる。受信場 NMSE は参考値。線形伝搬からの残差分布は `metrics.json` の `linear_residual_quantiles` にある。[潜在乱数](../../src/optical_comm/forward/surrogate.py)のストリーム番号 3 は直接記述され、[共通の乱数定数](../../src/optical_comm/simulation/pipeline.py)に今後加える番号との重複に注意を要する。
 - **計時**　[固定 SSFM](../../src/optical_comm/simulation/fiber/ssfm.py)は直前の長さの線形伝達関数だけを保存し、長さが変わるたびに計時中に作り直す。[Learned SSFM](../../src/optical_comm/forward/models/ssfm.py)は[計時前](../../src/optical_comm/forward/timing.py)に生成する。実測の差にはこの実装差も含まれる。
 - **物理基準の実行 ID**　[runner](../../src/optical_comm/forward/runner.py) の `metrics.json` だけからはホストの Invocation ID を復元できない。§9 の手順で実行時に記録する。実行表か物理基準 CSV が欠けると、精密 SSFM を参照する学習型も含めて全 69 行が除外される。
@@ -198,7 +202,7 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 | 論文 | `paper_summary --out "$out"` | [summary.csv、比較図、生成される README](paper/README.md) |
 | 汎化 | `generalization summarize --out "$out"` | [電力別・段別 CSV と SVG を比較](generalization/README.md) |
 
-**生成・学習・評価の記録**は main チェックアウトの `outputs/forward/` 以下にある。共通の物理基準は `d4ded33`、学習型は `616e925`、論文条件は `26ea59a`。データは [datasets](../../datasets/) の `<dataset_id>/manifest.json` で seed、配列ハッシュ、生成条件を追える。共通の受信評価には `q_dataset_id` も使う。
+**生成・学習・評価の記録**は main チェックアウトの `outputs/forward/` 以下にある。共通の物理基準は `d4ded33`、学習型は `616e925`、論文条件は研究 3・9・13 が `26ea59a`、研究 7・12 が `3c5de7a`。データは [datasets](../../datasets/) の `<dataset_id>/manifest.json` で seed、配列ハッシュ、生成条件を追える。共通の受信評価には `q_dataset_id` も使う。
 
 - **共通**　[方式別の run ID](common/README.md) と [設定](../../configs/forward/model/) を参照。物理基準は `invocation` から `common/run_log.md` の単位名を引ける。新規実行の手順を下に示す。
 - **論文**　[実行手順](../../docs/forward/paper.md)の `forward.paper --plan <run_id>` に `generate`、`train` を順に指定する。`train` は独立評価まで含む。[設定](../../configs/forward/paper/)と `paper/<run_id>/config.json` を照合する。
@@ -206,6 +210,8 @@ K・L は正しい入力での誤差が小さくても、連結すると前段�
 - **点の確認**　共通・論文の電力別記録は各 run の `p*dBm/metrics.json`。波形、非線形残差、ASE 有無別の連結誤差、受信器別 BER・Q・SNR、計時のうち各方式に該当する指標を保存した。基準のフレーム数の決定は `common/q_frames.json` に残る。
 
 **照合結果（`c278d7d`）**　保存記録から再集計し、共通 CSV の 69 行は改行コードをそろえて一致し、論文 CSV の 74 行は収録版と完全に一致した。共通図は日時・描画 ID・行末空白を正規化して一致し、論文図と論文 README も一致した。§3 の全方式の計算量・差・秒数・停止理由、§4 の NMSE と停止時点、§5 の比較点を CSV と学習記録に照合した。`CUDA_VISIBLE_DEVICES="" python -m pytest -m "not gpu"` は 806 件合格、5 件選択外。
+
+全 15 研究の比較点を並べた現在の論文 CSV は 261 行で、うち 216 行は未実施の 10 件の比較点である。保存記録から再集計した CSV・図・README は、収録版（`7a5c27a`）と完全に一致した。
 
 ### 共通条件を空の出力先から実行する場合
 
@@ -273,10 +279,10 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 <a id="github"></a>
 ## 10. GitHub への統合
 
-[親 #78](https://github.com/Motoki0705/optical-comm-lab/issues/78) と[学習モデル #82](https://github.com/Motoki0705/optical-comm-lab/issues/82) を含む #78〜#82 は全件 OPEN（2026-12-22 11:16 JST 確認）。
+[親 #78](https://github.com/Motoki0705/optical-comm-lab/issues/78) と[学習モデル #82](https://github.com/Motoki0705/optical-comm-lab/issues/82) を含む #78〜#82 は全件 OPEN（2026-12-25 確認）。
 [基盤 #79](https://github.com/Motoki0705/optical-comm-lab/issues/79) は #83、[教師 #80](https://github.com/Motoki0705/optical-comm-lab/issues/80) は #84、[評価 #81](https://github.com/Motoki0705/optical-comm-lab/issues/81) は #85、学習モデル #82 の実装は #86 で統合済み。
 
-順方向と関連運用の PR を示す。保存済みの `gh pr list` と Git のマージ履歴を照合した。日付は日本時間。
+順方向と関連運用の PR を示す。`gh pr list` と Git のマージ履歴を照合した。日付は日本時間。
 
 | PR | マージ日 | 題名 | マージ版 |
 |---|---|---|---|
@@ -304,4 +310,12 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#105](https://github.com/Motoki0705/optical-comm-lab/pull/105) | 2026-12-22 | forward: 共通条件 17 方式＋物理基準 6 方式の本学習結果（seed 0） | `50c837e` |
 | [#106](https://github.com/Motoki0705/optical-comm-lab/pull/106) | 2026-12-22 | forward: 共通 checkpoint の未学習電力・30 スパンへの汎化評価 | `f7bb3dd` |
 | [#108](https://github.com/Motoki0705/optical-comm-lab/pull/108) | 2026-12-22 | forward: 論文条件の再現結果と原報値の対応集計 | `c278d7d` |
-| 本報告 PR | 未マージ | 順方向伝搬の日本語報告と汎化結果 | — |
+| [#112](https://github.com/Motoki0705/optical-comm-lab/pull/112) | 2026-12-24 | forward: Japanese report and generalization results (#78) | `d24713a` |
+| [#114](https://github.com/Motoki0705/optical-comm-lab/pull/114) | 2026-12-24 | forward: paper-condition plans for studies 12, 7 and 15 (#78) | `66dffd4` |
+| [#115](https://github.com/Motoki0705/optical-comm-lab/pull/115) | 2026-12-24 | forward: study 11, Learned SSFM trained through the whole link (#78) | `3c5de7a` |
+| [#117](https://github.com/Motoki0705/optical-comm-lab/pull/117) | 2026-12-24 | forward: studies 10 and 14, five-channel Seq2Seq-FDD plans (#78) | `4e252be` |
+| [#122](https://github.com/Motoki0705/optical-comm-lab/pull/122) | 2026-12-25 | forward: studies 6, 2 and 4, single-polarization plans (#78) | `650ade9` |
+| [#123](https://github.com/Motoki0705/optical-comm-lab/pull/123) | 2026-12-25 | forward: study 8, FDD-Transformer on 21 WDM channels with its baselines (#78) | `de6b9c4` |
+| [#124](https://github.com/Motoki0705/optical-comm-lab/pull/124) | 2026-12-25 | Forward: paper-condition plan for study 5 (single-polarization CO-OFDM) | `deb9d62` |
+| [#125](https://github.com/Motoki0705/optical-comm-lab/pull/125) | 2026-12-25 | Forward: paper-condition plans for study 1 (OOK and PAM4 with direct detection) | `31c68a3` |
+| [#126](https://github.com/Motoki0705/optical-comm-lab/pull/126) | 未マージ | 全 15 研究の論文条件の集計と本報告の更新 | — |
