@@ -341,4 +341,4 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#128](https://github.com/Motoki0705/optical-comm-lab/pull/128) | 2026-12-25 | Forward: paper-condition results of studies 11 (Learned SSFM) and 10 (Seq2Seq-FDD) | `56add2e` |
 | [#129](https://github.com/Motoki0705/optical-comm-lab/pull/129) | 2026-12-25 | Forward: Fourier layers no longer use an untrained part of the DC matrix | `b80fdab` |
 | [#130](https://github.com/Motoki0705/optical-comm-lab/pull/130) | 2026-12-25 | Forward: paper-condition results of study 14 (Seq2Seq-FDD with coded parameters) | `5d95c9c` |
-| [#131](https://github.com/Motoki0705/optical-comm-lab/pull/131) | 未マージ | Forward: paper-condition results of study 2 (CGAN for the whole link) | — |
+| [#131](https://github.com/Motoki0705/optical-comm-lab/pull/131) | 2026-12-25 | Forward: paper-condition results of study 2 (CGAN for the whole link) | `c32983e` |
