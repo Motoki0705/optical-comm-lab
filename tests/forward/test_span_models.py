@@ -141,8 +141,11 @@ def test_spectral_weights_follow_physical_frequency_across_frames():
     x = torch.randn(1, n, 1)
     with torch.no_grad():
         actual = kernel(x, symbols)
-        w = torch.view_as_complex(kernel.weights)[:, 0, 0]
+        w = torch.view_as_complex(kernel.weights)[:, 0, 0].clone()
         assert len(w) == 12
+        # The training crop cannot train an imaginary part at DC, so no other bin may use it.
+        assert w[0].imag != 0
+        w.imag[0] = 0
         bins = torch.fft.rfftfreq(n, d=0.25)
         nearest = (bins * 20 + 0.5).long().clamp_max(11)
         spectrum = torch.fft.rfft(x[0, :, 0]) * w[nearest]
