@@ -3,7 +3,7 @@
 本報告は、共通条件の比較、未学習条件への汎化、論文条件の部分再現 11 件（[研究](#ledger) 2・3・6・7・9・10・11・12・13・14・15）をまとめた #78 の中間報告である。初版は PR #112 で、研究 2・6・7・10・11・12・14・15 は後から加えた。残る 4 件（研究 1・4・5・8）は計画と実装までを終え、掲載できる結果はまだない。
 
 <a id="spectral-fix"></a>
-> **FNO・KNO・S-SSFM＋FNO（K・L・T）は、層の不具合を修正したコードで計算し直した（2026-12-26）。** これらの方式は 640 シンボルの切り出しで学習し、評価では長いフレーム全体に適用する。初めの掲載値では、学習で一度も更新されない係数（周波数 0 の行列の虚部）が、評価のときだけ周波数 0 の近くの成分に掛かっていた（[#129](https://github.com/Motoki0705/optical-comm-lab/pull/129)）。共通条件の K・L・T と論文条件の研究 6・12・13 は修正後の値である。**[未学習条件](#generalization)の K・L・T だけは再評価が終わっておらず、修正前のコードによる値である。** 初めの値は[修正前後の値](fourier_fix.md)に残した。残る誤差の一部は、原報の方式ではなく、最も近い周波数の行列を使うという本実装の決まりから生じる（[大きさ](../../docs/forward/README.md#モデル-b-の実装条件)）。
+> **FNO・KNO・S-SSFM＋FNO（K・L・T）は、層の不具合を修正したコードで計算し直した（2026-12-26）。** これらの方式は 640 シンボルの切り出しで学習し、評価では長いフレーム全体に適用する。初めの掲載値では、学習で一度も更新されない係数（周波数 0 の行列の虚部）が、評価のときだけ周波数 0 の近くの成分に掛かっていた（[#129](https://github.com/Motoki0705/optical-comm-lab/pull/129)）。共通条件と[未学習条件](#generalization)の K・L・T、論文条件の研究 6・12・13 は、すべて修正後の値である。初めの値は[修正前後の値](fourier_fix.md)に残した。残る誤差の一部は、原報の方式ではなく、最も近い周波数の行列を使うという本実装の決まりから生じる（[大きさ](../../docs/forward/README.md#モデル-b-の実装条件)）。
 
 | 依頼書の「最終成果物」 | 掲載先 |
 |---|---|
@@ -174,7 +174,7 @@ Transformer は学習途中に発散した。論文条件では、KNO と FNO �
 <a id="generalization"></a>
 ## 7. 未学習条件への汎化
 
-[共通条件の学習](../../configs/forward/training/common.yaml)は 20 スパン、0・+3・+6 dBm に限定した。best を固定し、汎化用の 4 フレームで学習電力も測り直した。§3 の 64 フレームと混ぜない。**この節の K・L・T は、[修正前のコード](#spectral-fix)による値である。**以下は固定 DBP 後、追加雑音なしの点推定である。
+[共通条件の学習](../../configs/forward/training/common.yaml)は 20 スパン、0・+3・+6 dBm に限定した。best を固定し、汎化用の 4 フレームで学習電力も測り直した。§3 の 64 フレームと混ぜない。以下は固定 DBP 後、追加雑音なしの点推定である。
 
 ### 未学習の電力と距離での受信誤差
 
@@ -193,23 +193,25 @@ Transformer は学習途中に発散した。論文条件では、KNO と FNO �
 - **内挿**　+1.5、+4.5 dBm では、学習型 17 方式の |ΔSNR| はいずれも隣り合う学習電力での値の間にあった。4 分割より小さかったのは+1.5 dBm で O・R、+4.5 dBm で G・M・O・Q・R。8 分割を下回った方式はなかった。
 - **低電力への外挿**　0 → −3 dBm で |ΔQ| が増えたのは J・O・R。SENO（J）は 1.08 → 23.0 dB と悪化した。O・R は 0 dBm で同じ誤り数から ΔQ が 0 となり、−3 dBm では絶対差が 0.0324、0.0307 dB だった。|ΔSNR| も増えたのは J・O だけである。
 - **高電力への外挿**　+6 → +7.5 dBm で全学習型の |ΔSNR| が増えた。Seq2Seq-FDD（O）は 0.532 → 2.19 dB、電力符号付き（R）は 0.461 → 2.21 dB。4 分割より小さかったのは G・M・O・R。電力符号による一貫した優位は見られなかった。
+- **FNO（K）・KNO（L）・S-SSFM＋FNO（T）**　非線形を計算しない線形（B）と比べると、K は −3〜+6 dBm の 20 スパンと 30 スパンで基準から遠く、+7.5 dBm だけ近い（19.3 と 20.0 dB）。L は −3〜+3 dBm の 20 スパンと 30 スパンで遠く、+4.5〜+7.5 dBm で近い。L の |ΔSNR| は、隣り合う電力の間では +6 → +7.5 dBm で最も大きく増えた（13.2 → 19.5 dB）。T を補正前の 1 分割（C）と比べると、−3 dBm だけ遠く（|ΔQ| 0.296 と 0.216 dB）、ほかの条件では全て近い。
 
 ### 20 スパンから 30 スパンへの延長
 
 ![+3 dBm のスパン別連結電界 NMSE。縦軸は対数、点線は学習距離](generalization/distance.svg)
 
-+3 dBm で全区間型 V・W を除く 20 方式を比較した。図・表・本文の K・L・T は[修正前のコード](#spectral-fix)による値。**ASE ありの連結電界 NMSE は全方式で 20 段目から 30 段目まで毎段増えた。** 30 スパンで固定 4 分割より |ΔSNR| が小さい学習型は R と O だけだった。R は終端の電界で F より小さい誤差を示したが、固定 DBP 後の |ΔSNR| では F が小さかった。波形誤差と受信誤差の順位は一致しない。
++3 dBm で全区間型 V・W を除く 20 方式を比較した。**ASE ありの連結電界 NMSE は全方式で 20 段目から 30 段目まで毎段増えた。** 30 スパンで固定 4 分割より |ΔSNR| が小さい学習型は R と O だけだった。R は終端の電界で F より小さい誤差を示したが、固定 DBP 後の |ΔSNR| では F が小さかった。波形誤差と受信誤差の順位は一致しない。
 
 | 方式 | 20 段 | 25 段 | 30 段 | 20〜30 段の CSV 行 |
 |---|---:|---:|---:|---:|
 | F | 0.0003245 | 0.0004189 | 0.0005188 | 2941–2951 |
 | O | 0.000244 | 0.000354 | 0.0005595 | 3211–3221 |
 | R | 0.0001924 | 0.000279 | 0.0004102 | 3301–3311 |
-| K | 3.456 | 3.611 | 3.63 | 3091–3101 |
-| L | 4.015 | 7567 | 7.805×10⁷ | 3121–3131 |
+| K | 0.3201 | 0.4717 | 0.6427 | 3091–3101 |
+| L | 0.05493 | 0.07906 | 0.1071 | 3121–3131 |
+| T | 0.02111 | 0.0271 | 0.03336 | 3361–3371 |
 | U | 1.028 | 1.137 | 1.241 | 3391–3401 |
 
-[spans.csv](generalization/spans.csv) の `n_spans=30`、`power_dbm=3` から、各 `method` の `span` ごとの `nmse` を読んだ。表は受信誤差が小さかった F・O・R と、§4 で連結誤差が大きかった K・L・U。KNO（L）は急増し、30 段では ASE なしでも `nmse_without_ase` が 8.80×10⁷ に達した。K・L・U はいずれも 20 段より 30 段の |ΔSNR| が小さいが、30 段でも 20 dB を超える。
+[spans.csv](generalization/spans.csv) の `n_spans=30`、`power_dbm=3` から、各 `method` の `span` ごとの `nmse` を読んだ。表は受信誤差が小さかった F・O・R、計算し直した K・L・T、学習型で誤差が最大の U。20 段より 30 段の |ΔSNR| が小さいのは U だけで、30 段でも 30.5 dB ある。K・L・T の |ΔSNR| は 20 段の 11.2、9.06、4.87 dB から、30 段で 12.5、10.5、4.91 dB に増えた。初めの掲載値で L に見えた 30 段までの急増は、層の不具合によるもので、修正後の評価では起きない（[比較](fourier_fix.md#未学習条件)）。
 
 <a id="limits"></a>
 ## 8. 既知の限界と残課題
@@ -289,7 +291,7 @@ echo "$out"
 
 ### 汎化の実行記録
 
-実行版は `3314732`。20 スパンの [`fwd_generalization_20x80km-64c3d4c02869`](../../datasets/fwd_generalization_20x80km-64c3d4c02869/manifest.json) と 30 スパンの [`fwd_generalization_30x80km-b80025f9e328`](../../datasets/fwd_generalization_30x80km-b80025f9e328/manifest.json) の各 manifest に配列別の SHA-256 を収録した。評価時は HDF5 の配列を検証し、集計時は収録版と実行側の manifest を照合する。`outputs/logs/fwd78-generalization.json` の `command_seconds` は生成 333 秒、評価 7,683 秒。ともに終了コード 0。評価はホストメモリ確保のため 1 回再試行し、待ち時間は 121 秒だった。伝搬単体の計時とは区別する。
+実行版は `3314732`。FNO・KNO・S-SSFM＋FNO は、同じデータを使い、`4ff5d4f` で 2026-12-26 に評価し直した（`outputs/logs/fwd78-generalization-rerun.json`、24 条件、671 秒、終了コード 0）。このとき精密 SSFM の結果は、初めの評価のものと全て一致した。20 スパンの [`fwd_generalization_20x80km-64c3d4c02869`](../../datasets/fwd_generalization_20x80km-64c3d4c02869/manifest.json) と 30 スパンの [`fwd_generalization_30x80km-b80025f9e328`](../../datasets/fwd_generalization_30x80km-b80025f9e328/manifest.json) の各 manifest に配列別の SHA-256 を収録した。評価時は HDF5 の配列を検証し、集計時は収録版と実行側の manifest を照合する。`outputs/logs/fwd78-generalization.json` の `command_seconds` は生成 333 秒、評価 7,683 秒。ともに終了コード 0。評価はホストメモリ確保のため 1 回再試行し、待ち時間は 121 秒だった。伝搬単体の計時とは区別する。
 
 以下は main での GPU 実行時のコマンド。`lead memory` の指定はホストメモリ（生成 4 GiB、評価 5 GiB）。GPU の排他は各 CLI が共有の `outputs/.gpu.lock` で行う。評価と集計は、[重みの一覧](../../configs/forward/generalization_checkpoints.yaml)にある方式ごとの学習の版・評価の版と一致しない記録があると停止する。保存済みの結果を読む場合は最後の CPU 集計だけを使う。
 
@@ -304,7 +306,7 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 
 [CPU 集計と図の再生成](generalization/README.md)は、作業ツリーのルートで環境を設定し、`CUDA_VISIBLE_DEVICES="" "$py" -m optical_comm.forward.generalization summarize --out "$out"` で CSV・SVG・PNG を新しい一時ディレクトリに出す。`--methods` で一部だけを集計する場合は、掲載先と異なる `--out` を必ず指定する。
 
-**汎化の照合結果（`5efae81`）**　集計器の重み・検証値・実行版・受信基準・誤差エネルギーの検査を通過した。条件別 176 行（完了 174、対象外 2）とスパン別 3,400 行を実行記録と照合した。§7 の順位・内挿と外挿の比較・段ごとの増加は丸め前の値で確認した。CPU テストは 806 件合格、GPU 対象 5 件は選択外。
+**汎化の照合結果（`5efae81`）**　集計器の重み・検証値・実行版・受信基準・誤差エネルギーの検査を通過した。条件別 176 行（完了 174、対象外 2）とスパン別 3,400 行を実行記録と照合した。§7 の順位・内挿と外挿の比較・段ごとの増加は丸め前の値で確認した。CPU テストは 806 件合格、GPU 対象 5 件は選択外。3 方式を更新した現在の CSV と図も、上の手順で収録版と一致した。初めの掲載版は、[古い記録を見せるシェル](generalization/README.md#old-runs)の中で、`56add2e` のコードから同じファイルを再生成できることを確かめた。
 
 <a id="github"></a>
 ## 10. GitHub への統合
@@ -354,3 +356,4 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#129](https://github.com/Motoki0705/optical-comm-lab/pull/129) | 2026-12-25 | Forward: Fourier layers no longer use an untrained part of the DC matrix | `b80fdab` |
 | [#130](https://github.com/Motoki0705/optical-comm-lab/pull/130) | 2026-12-25 | Forward: paper-condition results of study 14 (Seq2Seq-FDD with coded parameters) | `5d95c9c` |
 | [#131](https://github.com/Motoki0705/optical-comm-lab/pull/131) | 2026-12-25 | Forward: paper-condition results of study 2 (CGAN for the whole link) | `c32983e` |
+| （番号未定） | 未マージ | Forward: FNO, KNO and S-SSFM+FNO after the fix of the Fourier layer, and paper-condition results of study 6 (FNO) | — |
