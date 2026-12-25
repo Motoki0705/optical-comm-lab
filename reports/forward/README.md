@@ -364,4 +364,4 @@ lead memory --gib 5 -- "$py" -m optical_comm.forward.generalization evaluate --d
 | [#131](https://github.com/Motoki0705/optical-comm-lab/pull/131) | 2026-12-25 | Forward: paper-condition results of study 2 (CGAN for the whole link) | `c32983e` |
 | [#132](https://github.com/Motoki0705/optical-comm-lab/pull/132) | 2026-12-26 | Forward: FNO, KNO and S-SSFM+FNO after the fix of the Fourier layer, and paper-condition results of study 6 (FNO) | `be9bc2b` |
 | [#133](https://github.com/Motoki0705/optical-comm-lab/pull/133) | 2026-12-26 | Forward: paper-condition results of study 4 (PINO per span) | `d060c0b` |
-| 番号未定 | 未マージ | Forward: paper-condition results of study 8 (FDD-Transformer against FDD-BiLSTM, 21 channels) | — |
+| [#134](https://github.com/Motoki0705/optical-comm-lab/pull/134) | 未マージ | Forward: paper-condition results of study 8 (FDD-Transformer against FDD-BiLSTM, 21 channels) | — |
