@@ -1099,6 +1099,43 @@ def test_a_finished_fibre_does_not_wait_for_the_others(new_records):
     assert "、未実施 8点 ／ <0.005（比が1以下 0/12点）" in line
 
 
+@pytest.mark.filterwarnings("ignore:Glyph .*:UserWarning")
+def test_a_mean_over_some_powers_says_so(new_records, tmp_path, monkeypatch):
+    root = new_records("param_seq2seq")
+
+    def outputs():
+        paper_summary.main(["--out", str(tmp_path / "report")])
+        texts = [(tmp_path / "report" / name).read_text() for name in ("README.md", "summary.csv")]
+        with (tmp_path / "report/summary.csv").open() as stream:
+            rows = {r["point"]: r for r in csv.DictReader(stream) if r["study_id"] == "14"}
+        return texts[0], (tmp_path / "report/comparison.svg").read_text(), rows
+
+    monkeypatch.setattr(paper_summary.summary, "_font", lambda: "DejaVu Sans")
+    readme, svg, rows = outputs()
+    assert "電力 CDC後" not in readme + svg and "2/2電力の平均" in rows["CDC後 直接Q"]["reason"]
+    # The reference has 1634 errors after CDC and 1613 after DBP at the lower power.
+    monkeypatch.setattr(paper_metrics, "MIN_BIT_ERRORS", 1620)
+
+    def scarce(record):
+        for receiver in ("dbp3", "dbp10"):
+            record["points"][0]["receivers"][receiver]["error_status"]["q"] = "too_few_errors"
+            mean = paper_metrics._mean_error(record["points"], receiver, "q")
+            record["mean_error"][receiver]["q"]["all"] = mean
+
+    altered(root, "param_seq2seq", 3.5, scarce)
+    readme, svg, rows = outputs()
+    used = "平均した電力 3段DBP後 1/2・10段DBP後 1/2"
+    line = next(x for x in readme.splitlines() if x.startswith("| 14 "))
+    assert used in line and used in svg and "19電力" not in readme + svg
+    assert "2/2電力の平均" in rows["CDC後 直接Q"]["reason"]
+    for receiver in ("3段DBP後", "10段DBP後"):
+        row = rows[f"{receiver} 直接Q"]
+        assert row["measured"] and "19電力" not in row["reason"]
+        assert row["reason"].endswith("1/2電力の平均、too_few_errors 1点を除外")
+    # No power has a noise-loaded value, so there is no mean to qualify.
+    assert not rows["CDC後 雑音負荷Q"]["measured"] and "0/2" in rows["CDC後 雑音負荷Q"]["reason"]
+
+
 def test_penalty_needs_both_runs_on_one_test(new_records):
     root = new_records("seno", "seno_p10", "seno_d120")
     altered(root, "seno_p10", 10, assign("test_symbols_sha256", value="0" * 64))

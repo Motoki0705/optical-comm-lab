@@ -426,7 +426,7 @@ RULES: dict[tuple[int | str, ...], tuple[Rule, ...]] = {
         (14, "原報", "図8–10", condition, "平均Q誤差", "dB"): tuple(
             Rule(
                 (f"{condition} {label}",),
-                "原報のQの求め方と平均の取り方が未確認。変調を仮定し、19電力の絶対値を平均",
+                "原報のQの求め方と平均の取り方が未確認。変調を仮定し、使えた電力だけで絶対値を平均",
                 f"平均{label}誤差",
                 _times,
             )
@@ -788,7 +788,16 @@ def _lost(row: Record) -> str:
     return f"{DIVERGED}（第{row['first_diverged_span']}段、{row['reason']}）"
 
 
-def _value(row: Record, key: str, note: str = "") -> tuple[float | None, str]:
+class Value(NamedTuple):
+    measured: float | None
+    note: str = ""
+    used: str = ""  # "12/19" for a mean over a part of the test powers
+
+
+type Values = dict[str, Value]  # by test point
+
+
+def _value(row: Record, key: str, note: str = "") -> Value:
     """A recorded number with its note, or no number and the recorded reason."""
     value = row[key]
     if value is None:
@@ -796,7 +805,7 @@ def _value(row: Record, key: str, note: str = "") -> tuple[float | None, str]:
         _check(bool(note), f"{key} without a reason")
     else:
         _check(type(value) in (int, float) and math.isfinite(value), key)
-    return value, note
+    return Value(value, note)
 
 
 def _nmse(rows: list[Record], spans: Sequence[int]) -> None:
@@ -979,9 +988,6 @@ def _records(path: Path, plan: PaperPlan, s: Record) -> list[Record]:
     return records
 
 
-type Values = dict[str, tuple[float | None, str]]  # point -> value and note
-
-
 class Run(NamedTuple):
     info: Record
     plan: PaperPlan
@@ -1024,7 +1030,8 @@ def _co_lstm(run: Run) -> Values:
         _check(cdc["distance_km"] == km, "CDC distance")
         for pol in "XY":
             delta = cdc["polarizations"][pol]["delta_snr_db"]
-            values[f"{km} km {pol}"] = delta, "誤差和ゼロでSNR差が未定義" if delta is None else ""
+            note = "誤差和ゼロでSNR差が未定義" if delta is None else ""
+            values[f"{km} km {pol}"] = Value(delta, note)
     return values
 
 
@@ -1048,7 +1055,9 @@ def _kno(run: Run) -> Values:
         count = r["complexity"]
         summary._complexity(count, "span", test.symbols, spans)
         for key, v in (("共有モデル", count["window"]["params"]), ("全20段", count["total"])):
-            _check(0 < v < math.inf and values.setdefault(key, (v, ""))[0] == v, "KNO complexity")
+            _check(
+                0 < v < math.inf and values.setdefault(key, Value(v)) == Value(v), "KNO complexity"
+            )
     return values
 
 
@@ -1075,7 +1084,7 @@ def _deeponet(run: Run) -> Values:
     return values
 
 
-def _full_band(r: Record, plan: PaperPlan) -> tuple[float | None, str]:
+def _full_band(r: Record, plan: PaperPlan) -> Value:
     """The accumulated error of all carriers after the last span."""
     last, full = r["chained"][-1], r["full_band_nmse"]
     _check(
@@ -1191,12 +1200,17 @@ def _coded(run: Run) -> Values:
         for metric, label in Q_METRICS.items():
             mean = means[receiver][metric]["all"]
             _check(mean == paper_metrics._mean_error(points, receiver, metric), "mean Q error")
-            used = f"{mean['n_used']}/{mean['n_points']}電力の平均"
+            share = f"{mean['n_used']}/{mean['n_points']}"
+            used = f"{share}電力の平均"
             left_out = [row["status"] for row in mean["left_out"]]
             for status in dict.fromkeys(left_out):
                 used += f"、{status} {left_out.count(status)}点を除外"
-            value, note = _value(mean, "mean_abs_db", used)
-            values[f"{condition} {label}"] = value, note if value is not None else f"{note}、{used}"
+            value = _value(mean, "mean_abs_db", used)
+            values[f"{condition} {label}"] = (
+                Value(None, f"{value.note}、{used}")
+                if value.measured is None
+                else value._replace(used=share if left_out else "")
+            )
     return values
 
 
@@ -1240,10 +1254,10 @@ def _pino(run: Run) -> Values:
             point = f"{p['power_dbm']:g} dBm {label}"
             if (symbols := p["symbol_mse_80_km"]) is None:
                 _check(bool(_lost(p)), "symbol error without a reason")
-                values[point] = None, _lost(p)
+                values[point] = Value(None, _lost(p))
                 continue
             _check(0 <= symbols[key]["share_below"] <= 1, "share of symbols")
-            values[point] = 100 * symbols[key]["share_below"], ""
+            values[point] = Value(100 * symbols[key]["share_below"])
     return values
 
 
@@ -1268,7 +1282,9 @@ def _improvement(ours: Run, baseline: Run) -> Values:
     ratio = change["nmse_improvement"]
     lost = [_lost(r["full_band_nmse"]) for r in records]
     values: Values = {
-        against: (None, max(lost) or change["nmse_skipped"]) if ratio is None else (100 * ratio, "")
+        against: Value(None, max(lost) or change["nmse_skipped"])
+        if ratio is None
+        else Value(100 * ratio)
     }
     for name, receiver in paper_metrics.CODED_RECEIVERS.items():
         for metric, label in Q_METRICS.items():
@@ -1276,7 +1292,7 @@ def _improvement(ours: Run, baseline: Run) -> Values:
             states = "、".join(f"{k}: {v}" for k, v in row.get("skipped", {}).items())
             if "diverged" in row.get("skipped", {}).values():
                 states = f"{DIVERGED}（{states}）"
-            values[f"{receiver} {label} {against}"] = row["value_db"], states
+            values[f"{receiver} {label} {against}"] = Value(row["value_db"], states)
     return values
 
 
@@ -1315,14 +1331,16 @@ def _seno(run: Run) -> Values:
     for km, row in zip(range(20, 121, 20), by_length, strict=True):
         _seno_point(row, plan, 5, km, 1)
 
-    def worst(rows: list[Record]) -> tuple[float | None, str]:
+    def worst(rows: list[Record]) -> Value:
         if lost := [row for row in rows if row["nmse_db"] is None]:
-            return None, max(map(_lost, lost)) or "NMSEがゼロの点を含む"
+            return Value(None, max(map(_lost, lost)) or "NMSEがゼロの点を含む")
         row = max(rows, key=lambda row: row["nmse_db"])
         at = row["power_dbm"], row["distance_km"]
-        return row["nmse_db"], "{:g} dBm・{:g} kmで最大".format(*at)
+        return Value(row["nmse_db"], "{:g} dBm・{:g} kmで最大".format(*at))
 
-    _check(r["distance"]["worst_beyond_80_km_nmse_db"] == worst(by_length[4:])[0], "worst NMSE")
+    _check(
+        r["distance"]["worst_beyond_80_km_nmse_db"] == worst(by_length[4:]).measured, "worst NMSE"
+    )
     return {
         **{f"{row['distance_km']:g} km": worst([row]) for row in by_length[:3]},
         "100・120 kmの最大": worst(by_length[4:]),
@@ -1346,8 +1364,8 @@ def _penalty(general: Run, base: Run) -> Values:
     point = f"{power} dBm" if spans == 5 else f"{km} km"
     for row in (fixed, trained):
         if row["nmse_db"] is None:
-            return {point: (None, _lost(row) or "NMSEがゼロ")}
-    return {point: (fixed["nmse_db"] - trained["nmse_db"], "")}
+            return {point: Value(None, _lost(row) or "NMSEがゼロ")}
+    return {point: Value(fixed["nmse_db"] - trained["nmse_db"])}
 
 
 def _ofdm_point(p: Record, plan: PaperPlan, split: SpanSplit) -> Values:
@@ -1395,10 +1413,10 @@ def _ofdm_point(p: Record, plan: PaperPlan, split: SpanSplit) -> Values:
             f"{row['distance_km']:g} km " + ("値なし" if delta is None else f"{delta:+.2f}")
         )
     note = f"モデル − 精密SSFM [dB]は{'、'.join(signed)}".replace("-", "−")
-    lost = [why for value, why in found if value is None]
+    lost = [value.note for value in found if value.measured is None]
     for label, end in (("最小", min), ("最大", max)):
-        value = None if lost else end(value for value, _ in found if value is not None)
-        values[f"{n}副搬送波 4距離の{label}"] = value, "、".join([*lost[:1], note])
+        value = None if lost else end(v.measured for v in found if v.measured is not None)
+        values[f"{n}副搬送波 4距離の{label}"] = Value(value, "、".join([*lost[:1], note]))
     return values
 
 
@@ -1466,7 +1484,7 @@ def _imdd(run: Run) -> Values:
         if lost:
             _check(detection["model"] is None, "detection of a diverged model")
             for label in ("複素場", "振幅", "スペクトル", "搬送波を除くスペクトル"):
-                values[f"{point} {label}"] = None, lost
+                values[f"{point} {label}"] = Value(None, lost)
             continue
         symbols = len(fields) * split.n_symbols
         wrong = [detection[system]["symbol_errors"] for system in ("model", "reference")]
@@ -1729,7 +1747,8 @@ def _rows(ref: Record, rule: Rule, info: Record, values: Values) -> list[Record]
     """One ledger row, or a row without a number, at every test point of a rule."""
     rows = []
     for point in rule.points or ("",):
-        measured, note = values[point] if point and info["status"] == "完了" else (None, "")
+        done = point and info["status"] == "完了"
+        measured, note, used = values[point] if done else Value(None)
         judgment, numeric, ratio = info["status"], "", None
         if measured is not None and ref["value"]:
             compared = abs(measured) if ref["metric"] == "SNR差" else measured
@@ -1750,6 +1769,7 @@ def _rows(ref: Record, rule: Rule, info: Record, values: Values) -> list[Record]
                 **info,
                 series=rule.series,
                 ratio=ratio,
+                used=used,  # for the figure and the README. In the CSV ``reason`` says it
             )
         )
     return rows
@@ -1818,9 +1838,15 @@ def _measured(group: list[Record]) -> str:
     return "、".join(text + [f"{n} {lost.count(n)}点" for n in dict.fromkeys(lost)])
 
 
+def _used(group: list[Record]) -> str:
+    """The powers behind each mean that leaves some of them out."""
+    parts = [f"{r['point'].split()[0]} {r['used']}" for r in group if r["used"]]
+    return f"平均した電力 {'・'.join(parts)}" if parts else ""
+
+
 def _lines(rows: list[Record]) -> list[tuple[str, str, list[Record]]]:
-    """Study, comparison and points of every line of the figure. A line without points
-    says in words why the study, or a part of it, has no place on the axis."""
+    """Study, comparison and points of every line of the figure. A line without points says
+    in words how many powers a mean covers, or why something has no place on the axis."""
     lines: list[tuple[str, str, list[Record]]] = []
     for name, series in _series(rows):
         title = f"{next(iter(series.values()))[0]['study_id']}  {name}"
@@ -1833,7 +1859,8 @@ def _lines(rows: list[Record]) -> list[tuple[str, str, list[Record]]]:
             state = state and f"他の比較は{state}"
         else:
             state = state or "比で示せる値なし（表とCSV）"
-        for comparison, group in placed + ([(state, [])] if state else []):
+        notes = [(name, group) for g in placed for name, group in (g, (_used(g[1]), [])) if name]
+        for comparison, group in notes + ([(state, [])] if state else []):
             lines.append((title, comparison, group))
             title = ""
     return lines
@@ -1910,7 +1937,8 @@ def _readme(rows: list[Record]) -> str:
             ratios = [r["ratio"] for r in group if r["ratio"] is not None]
             within = f"（比が1以下 {sum(v <= 1 for v in ratios)}/{len(group)}点）" if ratios else ""
             measured = _measured(group) if any(r["status"] == "完了" for r in group) else "―"
-            main.append(f"{comparison} {measured} ／ {_reported(group)}{within}")
+            used = f"。{_used(group)}" if _used(group) else ""
+            main.append(f"{comparison} {measured} ／ {_reported(group)}{within}{used}")
         cells = (
             f"{number} {name}",
             "、".join(f"`{plan}`" for plan in study.plans),
@@ -1932,6 +1960,8 @@ def _readme(rows: list[Record]) -> str:
 破線（1）より左なら誤差は原報の値以下。dB の NMSE と相対劣化は電力比に直した。
 割合・計算量・改善率は図に載せず、[CSV](summary.csv) に残した。研究9の SNR 差は
 図では絶対値、表と CSV では符号付きのモデル − 精密 SSFM。
+研究14の Q 誤差の平均は、誤りが少ない電力や目標 BER に届かない電力を除く。一部の電力
+だけの平均には、使えた電力数／試験した電力数を図と表に添え、除いた理由を CSV に残した。
 NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤差エネルギーの和を、
 精密 SSFM の電界エネルギーの和で割った値。
 
@@ -1993,8 +2023,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         stage = Path(temp)
         (stage / "README.md").write_text(_readme(rows), encoding="utf-8")
         with (stage / "summary.csv").open("w", encoding="utf-8", newline="") as stream:
-            fields = list(dict.fromkeys(k for row in rows for k in row))
-            writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
+            fields = [key for key in rows[0] if key != "used"]
+            writer = csv.DictWriter(stream, fields, extrasaction="ignore", lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
         with rc_context(
