@@ -76,6 +76,8 @@ def _power(measured: float, reported: float) -> float:
 # Largest relative difference of a reference energy that the evaluator propagated again from
 # the shared seeds. The stored fields are complex64, and studies 12 and 7 differ by 3e-10.
 REPEATED = 1e-6
+# The same after CDC, against the energies from the stored field (4e-9 in studies 12, 9 and 7).
+RECEIVED = 1e-5
 
 
 class Written(NamedTuple):
@@ -811,6 +813,43 @@ def _energy(field: np.ndarray) -> float:
     return float(np.sum(np.abs(field.astype(np.complex128)) ** 2))
 
 
+def _check_reference(r: Record, plan: PaperPlan) -> None:
+    """Receive the stored fields of the precise SSFM again. That names the power and the distance
+    of a record after CDC, even where every power launches the same symbols. A sweep stores the
+    field of one power only, so there the records of its other powers remain unbound."""
+    written, guard, power = WRITTEN[plan.study], evaluate.GUARD_SYMBOLS, r["power_dbm"]
+    for span in written.cdc or (r["n_spans"],):
+        last = span == r["n_spans"]
+        arrays = ("x_rx" if last else "x", "tx_symbols", "tx_bits")
+        split = data.load_span_split(plan.dataset_id, power, "test", arrays=arrays)
+        channel = plan.channel.with_overrides({"fiber": {"n_spans": span}})
+        link = ForwardLink.build(channel, power, split.n_symbols, "cpu")
+        symbols = [
+            evaluate.recovered_symbols(field.astype(np.complex128), sent, link, "cdc")
+            for field, sent in zip(
+                split.x_rx if last else split.x[:, span], split.tx_symbols, strict=True
+            )
+        ]
+        where = f"reference after CDC at {power:g} dBm {link.channel.link_length / 1000:g} km"
+        if written.cdc:
+            stored = evaluate.polarization_snr(split.tx_symbols, np.stack(symbols), None, guard)
+            for part in written.parts(r):
+                (point,) = (p for p in part["transmission"]["cdc"] if p["span"] == span)
+                for name, pol in point["polarizations"].items():
+                    for key in ("sum_sq_signal", "sum_sq_error"):
+                        found, expected = pol["reference"][key], stored[name]["reference"][key]
+                        _check(math.isclose(found, expected, rel_tol=RECEIVED), where)
+        else:  # no energies, but the SNR of every frame
+            (point,) = (p for p in written.parts(r) if p["power_dbm"] == power)
+            frames = point["receivers"]["cdc"]["reference"]["per_frame"]["snr_db"]
+            again = evaluate.symbol_metrics(symbols, split, guard)["per_frame"]["snr_db"]
+            limit = 10 * math.log10(1 + RECEIVED)
+            _check(
+                all(math.isclose(a, b, abs_tol=limit) for a, b in zip(frames, again, strict=True)),
+                where,
+            )
+
+
 def _check_errors(r: Record, plan: PaperPlan) -> None:
     """Everything that the evaluator of this study always writes, none of it missing."""
     written = WRITTEN[plan.study]
@@ -829,6 +868,8 @@ def _check_errors(r: Record, plan: PaperPlan) -> None:
         if written.receivers:
             _check(list(part.get("receivers", [])) == list(written.receivers), "missing receivers")
             _receivers(part)
+    if written.cdc or written.receivers:
+        _check_reference(r, plan)
     if not written.fields or not plan.dataset.splits["test"].store_spans:
         return
     # Bind the reference energies to the hash-verified test fields. Otherwise a replaced
@@ -1099,6 +1140,9 @@ def _sweep(run: Run) -> list[Record]:
         and len({p["launch_sha256"] for p in points}) == len(points),
         "test sweep",
     )
+    for name in WRITTEN[plan.study].receivers:
+        references = {canonical_json(p["receivers"][name]["reference"]) for p in points}
+        _check(len(references) == len(points), f"one reference {name} at several powers")
     if plan.study != 2:  # a map of the whole link has no spans
         _check(all(p["nmse"] == p["chained"][-1]["nmse"] for p in points), "final NMSE")
         # The first fibre only attenuates the energy of the launch, which has the same
@@ -1301,6 +1345,9 @@ def _ofdm_point(p: Record, plan: PaperPlan, split: SpanSplit) -> Values:
         _check(p["dbp"] == [], "DBP without ASE")
         return values
     data_energy = _energy(sent.tx_symbols)
+    # The files hold no field of this link. The ASE that DBP leaves grows with the distance.
+    noise = [row["polarizations"]["X"]["reference"]["sum_sq_error"] for row in p["dbp"]]
+    _check(noise == sorted(noise), "order of the distances after DBP")
     found, signed = [], []
     for row, span in zip(p["dbp"], paper_metrics.OFDM_DBP_SPANS, strict=True):
         _check(row["span"] == span, "DBP spans")

@@ -1011,6 +1011,75 @@ def test_no_new_series_may_be_missing(new_records, name, power):
     assert_nothing_may_be_missing(new_records(name), name, power, paper.load_plan(name).study)
 
 
+def swap(root, name, *places):
+    """Exchange the contents of two places, each (power, *keys), but not their labels."""
+    paths = [root / name / power_dir(power) / "metrics.json" for power, *_ in places]
+    records, found = {path: read(path) for path in paths}, []
+    for path, (_, *keys) in zip(paths, places, strict=True):
+        place = records[path]
+        for key in keys:
+            place = place[key]
+        found.append(place)
+    contents = [{k: v for k, v in p.items() if k not in ("span", "distance_km")} for p in found]
+    for place, new in zip(found, contents[::-1], strict=True):
+        place.update(new)
+    for path, record in records.items():
+        path.write_text(json.dumps(record))
+
+
+@pytest.mark.parametrize("powers", [(0, 3), (-3, 3)])
+def test_snr_records_of_two_powers(new_records, powers):
+    root = new_records("deeponet")
+    swap(root, "deeponet", *((power, *CDC_0) for power in powers))
+    first = min(powers, key=[-3, 0, 3].index)
+    assert_rejected(root, "deeponet", f"reference after CDC at {first} dBm 800 km")
+
+
+@pytest.mark.parametrize("system", [(), ("coarse_ssfm",)], ids=["model", "coarse step"])
+def test_snr_records_of_two_distances(new_records, system):
+    root = new_records("ssfm_fno")
+    swap(root, "ssfm_fno", *((0, *system, "transmission", "cdc", i) for i in (0, 2)))
+    assert_rejected(root, "ssfm_fno", "reference after CDC at 0 dBm 800 km")
+
+
+def test_snr_records_of_two_distances_per_polarization(records):
+    swap(records, "co_lstm", *((0, "transmission", "cdc", i) for i in (0, 1)))
+    assert_rejected(records, "co_lstm", "reference after CDC at 0 dBm 800 km")
+
+
+@pytest.mark.parametrize(
+    ("name", "power", "km"),
+    [("param_seq2seq", 3.5, 800), ("fno", 0, 1200), ("cgan", 0, 200), ("pino", 0, 320)],
+)
+def test_sweep_receivers_of_two_powers(new_records, name, power, km):
+    """All powers send the same symbols. The stored field names the record of its own power."""
+    root = new_records(name)
+    points = metrics(root, name, power)["points"]
+    i = [p["power_dbm"] for p in points].index(power)
+    swap(root, name, *((power, "points", k, "receivers") for k in (i, i - 1)))
+    assert_rejected(root, name, f"reference after CDC at {power} dBm {km} km")
+
+
+def test_sweep_receivers_repeated_at_another_power(new_records):
+    root = new_records("cgan")
+    copy = metrics(root, "cgan")["points"][6]["receivers"]
+    altered(root, "cgan", 0, assign("points", 7, "receivers", value=copy))
+    assert_rejected(root, "cgan", "one reference cdc at several powers")
+
+
+def test_receivers_of_another_power_in_study_8(new_records):
+    root = new_records("fdd_transformer")
+    keys = ("receivers", "cdc", "reference", "per_frame", "snr_db", 0)
+    altered(root, "fdd_transformer", 2.5, assign(*keys, value=lambda v: v + 0.01))
+    assert_rejected(root, "fdd_transformer", "reference after CDC at 2.5 dBm 1200 km")
+
+
+def test_dbp_records_of_two_distances(new_records):
+    root = new_records("ofdm_transformer")
+    swap(root, "ofdm_transformer", *((4, "points", 1, "dbp", i) for i in (0, 1)))
+    assert_rejected(root, "ofdm_transformer", "order of the distances after DBP")
+
+
 def test_record_of_another_power(new_records):
     """The reference sums of study 1 name the power of the fields behind them."""
     root = new_records("direct_bilstm")
