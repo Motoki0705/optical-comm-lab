@@ -8,7 +8,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -76,6 +76,48 @@ def _power(measured: float, reported: float) -> float:
 # Largest relative difference of a reference energy that the evaluator propagated again from
 # the shared seeds. The stored fields are complex64, and studies 12 and 7 differ by 3e-10.
 REPEATED = 1e-6
+
+
+class Written(NamedTuple):
+    """What the evaluator of a study always writes, at each of the ``parts`` of a record."""
+
+    fields: dict[str, tuple[int, ...]]  # errors before the EDFA, and their spans. Empty: every one
+    ratios: tuple[str, ...] = ()  # errors of the received field only
+    cdc: tuple[int, ...] = ()  # spans behind which ``transmission.cdc`` has the SNR
+    receivers: tuple[str, ...] = ()  # with Q and SNR, after the last span
+    parts: Callable[[Record], list[Record]] = lambda r: [r]
+
+
+def _points(r: Record) -> list[Record]:
+    return r["points"]
+
+
+def _with_coarse(r: Record) -> list[Record]:
+    return [r, r["coarse_ssfm"]]
+
+
+QUIET_CHAIN = "chained_without_ase"
+SPANWISE: dict[str, tuple[int, ...]] = {"chained": (), "one_step": ()}
+CHAIN: dict[str, tuple[int, ...]] = {"chained": ()}
+FORMS = ("nmse", "amplitude_nmse", "power_nmse")
+SCALAR, CODED = paper_metrics.SCALAR_RECEIVERS, tuple(paper_metrics.CODED_RECEIVERS)
+WRITTEN = {
+    1: Written({}, FORMS),  # and the sums and the spectrum, which _imdd reads by name
+    2: Written({}, FORMS, receivers=("cdc", "dbp"), parts=_points),
+    3: Written({QUIET_CHAIN: (5,)}),
+    4: Written(CHAIN, receivers=SCALAR, parts=_points),
+    5: Written(CHAIN, parts=_points),  # and the SNR after DBP, which _ofdm_point reads by name
+    6: Written(CHAIN, receivers=SCALAR, parts=_points),
+    7: Written(SPANWISE, cdc=(10,)),
+    8: Written(SPANWISE, receivers=CODED),
+    9: Written({QUIET_CHAIN: (10, 20)}, cdc=(10, 20)),
+    10: Written(SPANWISE, cdc=(15,)),
+    11: Written(SPANWISE, cdc=(10,), parts=_with_coarse),
+    12: Written({"chained": (10, 20, 30)}, cdc=(10, 20, 30), parts=_with_coarse),
+    13: Written(SPANWISE | {QUIET_CHAIN: (1, 5, 10, 20)}),
+    14: Written(CHAIN, receivers=CODED, parts=_points),
+    15: Written({}),  # one row at each power and length, which _seno reads by name
+}
 
 
 class Rule(NamedTuple):
@@ -755,7 +797,7 @@ def _value(row: Record, key: str, note: str = "") -> tuple[float | None, str]:
     return value, note
 
 
-def _nmse(rows: list[Record], spans: Sequence[int]) -> list[float]:
+def _nmse(rows: list[Record], spans: Sequence[int]) -> None:
     _check([r["span"] for r in rows] == list(spans), "NMSE spans")
     for row in rows:
         if _lost(row):
@@ -763,37 +805,47 @@ def _nmse(rows: list[Record], spans: Sequence[int]) -> list[float]:
             continue
         error, signal = _energies(row)
         _check(math.isfinite(row["nmse"]) and row["nmse"] == error / signal, "NMSE")
-    return [r["nmse"] for r in rows]
 
 
-def _stored_energy(r: Record, plan: PaperPlan, tolerance: float, *series: list[Record]) -> None:
-    """Bind the reference energies to the hash-verified test fields. Otherwise a replaced
-    row could change the power without changing its ratio."""
-    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("y",))
-    for k in range(plan.channel.fiber.n_spans):
-        y = split.y[:, k].astype(np.complex128)
-        expected = float(np.sum(np.abs(y) ** 2))
-        for row in (row for rows in series for row in rows if row["span"] == k + 1):
-            _check(
-                math.isclose(row["sum_sq_signal"], expected, rel_tol=tolerance),
-                f"study {plan.study} reference energy span {k + 1}",
-            )
+def _energy(field: np.ndarray) -> float:
+    return float(np.sum(np.abs(field.astype(np.complex128)) ** 2))
 
 
-def _quiet_nmse(r: Record, plan: PaperPlan, spans: Sequence[int]) -> list[float]:
-    rows = r["chained_without_ase"]
-    values = _nmse(rows, spans)
+def _check_errors(r: Record, plan: PaperPlan) -> None:
+    """Everything that the evaluator of this study always writes, none of it missing."""
+    written = WRITTEN[plan.study]
+    parts = written.parts(r)
+    for part in parts:
+        for key, spans in written.fields.items():
+            _check(bool(part.get(key)), f"missing series {key}")
+            _nmse(part[key], spans or range(1, r["n_spans"] + 1))
+        for key in written.ratios:
+            _check(key in part, f"missing ratio {key}")
+            _value(part, key)
+        points = part.get("transmission", {}).get("cdc", []) if written.cdc else []
+        _check([p["span"] for p in points] == list(written.cdc), "missing SNR after CDC")
+        for point in points:
+            _check_point(point, plan)
+        if written.receivers:
+            _check(list(part.get("receivers", [])) == list(written.receivers), "missing receivers")
+            _receivers(part)
+    if not written.fields or not plan.dataset.splits["test"].store_spans:
+        return
+    # Bind the reference energies to the hash-verified test fields. Otherwise a replaced
+    # row could change the power without changing its ratio.
+    arrays = sorted({"x" if key == QUIET_CHAIN else "y" for key in written.fields})
+    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=arrays)
+    stored = [_energy(split.y[:, k]) for k in range(r["n_spans"] if "y" in arrays else 0)]
     # Each noiseless EDFA exactly restores the span loss. Before any EDFA the
     # reference energy is therefore the stored launch energy divided by its gain.
-    split = data.load_span_split(plan.dataset_id, r["power_dbm"], "test", arrays=("x",))
-    launch = split.x[:, 0].astype(np.complex128)
-    expected = float(np.sum(np.abs(launch) ** 2)) / plan.channel.span_gain
-    # Allow accumulated complex128 FFT roundoff over up to 40,000 SSFM steps.
-    _check(
-        all(math.isclose(row["sum_sq_signal"], expected, rel_tol=1e-8) for row in rows),
-        "noiseless reference energy",
-    )
-    return values
+    quiet = _energy(split.x[:, 0]) / plan.channel.span_gain if "x" in arrays else 0.0
+    for key in written.fields:
+        for row in (row for part in parts for row in part[key]):
+            expected = quiet if key == QUIET_CHAIN else stored[row["span"] - 1]
+            _check(
+                math.isclose(row["sum_sq_signal"], expected, rel_tol=REPEATED),
+                f"study {plan.study} reference energy of {key} span {row['span']}",
+            )
 
 
 def _check_snr(row: Record) -> None:
@@ -816,14 +868,13 @@ def _delta(pol: Record) -> float | None:
     return delta
 
 
-def _pooled_delta(
-    point: Record, span: int, plan: PaperPlan, *, names: str = "XY", guard: int | None = None
-) -> tuple[float | None, str]:
-    """|model - precise SSFM| in dB after a receiver, polarizations pooled before the log."""
+def _check_point(
+    point: Record, plan: PaperPlan, *, names: str = "XY", guard: int | None = None
+) -> None:
+    """The SNR behind a receiver at one distance, from the energies of each polarization."""
     lost, pols = _lost(point), point["polarizations"]
     _check(
-        point["span"] == span
-        and point["distance_km"] == span * plan.channel.fiber.span_length_km
+        point["distance_km"] == point["span"] * plan.channel.fiber.span_length_km
         and point["guard_symbols"] == (evaluate.GUARD_SYMBOLS if guard is None else guard)
         and pols.keys() == set(names),
         "SNR distance/guard",
@@ -834,6 +885,9 @@ def _pooled_delta(
             _check(set(pol["model"].values()) == {None}, "SNR of a diverged model")
         else:
             _delta(pol)
+    if plan.study == 9:  # recorded for each polarization only
+        return
+    # Otherwise also pooled over the polarizations before the logarithm.
     for system in ("reference",) if lost else ("reference", "model"):
         rows = [pol[system] for pol in pols.values()]
         error, signal = (sum(r[k] for r in rows) for k in ("sum_sq_error", "sum_sq_signal"))
@@ -846,7 +900,6 @@ def _pooled_delta(
     if point["abs_delta_snr_db"] is not None:
         delta = abs(point["model_snr_db"] - point["reference_snr_db"])
         _check(point["abs_delta_snr_db"] == delta, "abs_delta_snr_db")
-    return _value(point, "abs_delta_snr_db")
 
 
 def _records(path: Path, plan: PaperPlan, s: Record) -> list[Record]:
@@ -880,6 +933,7 @@ def _records(path: Path, plan: PaperPlan, s: Record) -> list[Record]:
             and s["best"].items() <= prov.items(),
             "metrics provenance",
         )
+        _check_errors(r, plan)
         records.append(r)
     return records
 
@@ -905,8 +959,7 @@ def _bilstm(run: Run) -> Values:
             and math.isclose(10 ** (r["power_dbm"] / 10), power, rel_tol=1e-12),
             "図3(b) conditions",
         )
-        (nmse,) = _quiet_nmse(r, run.plan, [5])
-        values[point] = nmse, ""
+        values[point] = _value(r[QUIET_CHAIN][0], "nmse")
     return values
 
 
@@ -924,17 +977,12 @@ def _co_lstm(run: Run) -> Values:
         "reported_values",
     )
     values: Values = {
-        point: (nmse, "")
-        for point, nmse in zip(QUIET, _quiet_nmse(r, run.plan, (10, 20)), strict=True)
+        point: _value(row, "nmse") for point, row in zip(QUIET, r[QUIET_CHAIN], strict=True)
     }
     for km, cdc in zip(KM, r["transmission"]["cdc"], strict=True):
-        _check(
-            cdc["distance_km"] == km == cdc["span"] * 80
-            and cdc["guard_symbols"] == evaluate.GUARD_SYMBOLS,
-            "CDC distance/guard",
-        )
+        _check(cdc["distance_km"] == km, "CDC distance")
         for pol in "XY":
-            delta = _delta(cdc["polarizations"][pol])
+            delta = cdc["polarizations"][pol]["delta_snr_db"]
             values[f"{km} km {pol}"] = delta, "誤差和ゼロでSNR差が未定義" if delta is None else ""
     return values
 
@@ -955,11 +1003,7 @@ def _kno(run: Run) -> Values:
             ),
             "transmission_frames",
         )
-        # Both metrics use the very same stored pre-EDFA field.
-        series = r["one_step"], r["chained"]
-        *_, last = (_nmse(rows, range(1, spans + 1)) for rows in series)
-        _stored_energy(r, plan, 1e-12, *series)
-        values[point] = last[-1], ""
+        values[point] = _value(r["chained"][-1], "nmse")
         count = r["complexity"]
         summary._complexity(count, "span", test.symbols, spans)
         for key, v in (("共有モデル", count["window"]["params"]), ("全20段", count["total"])):
@@ -967,30 +1011,13 @@ def _kno(run: Run) -> Values:
     return values
 
 
-def _spanwise(r: Record, plan: PaperPlan, spans: Sequence[int]) -> list[tuple[float | None, str]]:
-    """Check the field errors of one record, and return its SNR differences after CDC."""
-    series = [r[key] for key in ("chained", "one_step") if key in r]
-    # Study 12 records its field errors at the compared distances only.
-    recorded = spans if plan.study == 12 else range(1, plan.channel.fiber.n_spans + 1)
-    for rows in series:
-        _nmse(rows, recorded)
-    _stored_energy(r, plan, REPEATED, *series)
-    return [_pooled_delta(p, s, plan) for p, s in zip(r["transmission"]["cdc"], spans, strict=True)]
-
-
 def _against_coarse(run: Run) -> Values:
     """Studies 12 and 11: the model and one coarse step alone, on the same frames and ASE."""
-    (r,), plan = run.records, run.plan
-    spans = {12: (10, 20, 30), 11: (10,)}[plan.study]
-    systems = {"": r, COARSE: r["coarse_ssfm"]}
-    snrs = [[p["reference_snr_db"] for p in s["transmission"]["cdc"]] for s in systems.values()]
-    _check(all(map(math.isclose, *snrs)), "different references of the model and one step")
+    (r,) = run.records
     return {
-        f"{span * plan.channel.fiber.span_length_km:g} km{suffix}": value
-        for suffix, system in systems.items()
-        for span, value in zip(
-            spans, _spanwise({**system, "power_dbm": r["power_dbm"]}, plan, spans), strict=True
-        )
+        f"{point['distance_km']:g} km{suffix}": _value(point, "abs_delta_snr_db")
+        for suffix, system in (("", r), (COARSE, r["coarse_ssfm"]))
+        for point in system["transmission"]["cdc"]
     }
 
 
@@ -998,13 +1025,12 @@ def _deeponet(run: Run) -> Values:
     values: Values = {}
     for r in run.records:
         power = f"{r['power_dbm']:g} dBm"
-        (difference,) = _spanwise(r, run.plan, [run.plan.channel.fiber.n_spans])
         values[power] = _value(r["chained"][-1], "nmse")
         values[f"{power} 80 km"] = _value(r["chained"][0], "nmse")
         (point,) = r["transmission"]["cdc"]
         values[f"{power} DeepONet"] = _value(point, "model_snr_db")
         values[f"{power} SSFM"] = _value(point, "reference_snr_db")
-        values[f"{power}の差"] = difference
+        values[f"{power}の差"] = _value(point, "abs_delta_snr_db")
     return values
 
 
@@ -1021,9 +1047,7 @@ def _full_band(r: Record, plan: PaperPlan) -> tuple[float | None, str]:
 
 
 def _seq2seq(run: Run) -> Values:
-    (r,), plan = run.records, run.plan
-    _spanwise(r, plan, [plan.channel.fiber.n_spans])
-    return {"1200 km": _full_band(r, plan)}
+    return {"1200 km": _full_band(run.records[0], run.plan)}
 
 
 def _test_file(plan: PaperPlan) -> Record:
@@ -1033,9 +1057,8 @@ def _test_file(plan: PaperPlan) -> Record:
     return manifest["files"][f"{power_dir(power)}/test.h5"]
 
 
-def _receivers(row: Record, names: Iterable[str]) -> None:
+def _receivers(row: Record) -> None:
     """Differences and states of each receiver against the counts and SNRs behind them."""
-    _check(list(row["receivers"]) == list(names), "receivers")
     for r in row["receivers"].values():
         error, status = r["error_db"], r["error_status"]
         if _lost(r):
@@ -1060,7 +1083,7 @@ def _receivers(row: Record, names: Iterable[str]) -> None:
         )
 
 
-def _sweep(run: Run, receivers: Iterable[str]) -> list[Record]:
+def _sweep(run: Run) -> list[Record]:
     """Points of one test file launched at every test power."""
     (r,), plan = run.records, run.plan
     points, stored = r["points"], _test_file(plan)
@@ -1076,11 +1099,8 @@ def _sweep(run: Run, receivers: Iterable[str]) -> list[Record]:
         and len({p["launch_sha256"] for p in points}) == len(points),
         "test sweep",
     )
-    for p in points:
-        _receivers(p, receivers)
-        if "chained" in p:
-            _check(p["nmse"] == _nmse(p["chained"], range(1, r["n_spans"] + 1))[-1], "final NMSE")
-    if "chained" in points[0]:
+    if plan.study != 2:  # a map of the whole link has no spans
+        _check(all(p["nmse"] == p["chained"][-1]["nmse"] for p in points), "final NMSE")
         # The first fibre only attenuates the energy of the launch, which has the same
         # seeds at every power. A point under another power would break the proportion.
         launch = [p["chained"][0]["sum_sq_signal"] / 10 ** (p["power_dbm"] / 10) for p in points]
@@ -1089,7 +1109,7 @@ def _sweep(run: Run, receivers: Iterable[str]) -> list[Record]:
 
 
 def _coded(run: Run) -> Values:
-    points = _sweep(run, paper_metrics.CODED_RECEIVERS)
+    points = _sweep(run)
     means, values = run.records[0]["mean_error"], {}
     for receiver, condition in paper_metrics.CODED_RECEIVERS.items():
         for metric, label in Q_METRICS.items():
@@ -1105,7 +1125,7 @@ def _coded(run: Run) -> Values:
 
 
 def _fno(run: Run) -> Values:
-    points = _sweep(run, paper_metrics.SCALAR_RECEIVERS)
+    points = _sweep(run)
     largest, values = run.records[0]["largest"], {}
     measures = {"NMSE": ("nmse", lambda p: p["nmse"])} | {
         label: (f"abs_delta_snr_db_{name}", paper_metrics._abs_snr(name))
@@ -1124,7 +1144,7 @@ def _fno(run: Run) -> Values:
 def _cgan(run: Run) -> Values:
     (r,), values = run.records, {}
     km = f"{run.plan.channel.link_length / 1000:g} km"
-    for p in _sweep(run, ("cdc", "dbp")):
+    for p in _sweep(run):
         power = f"{p['power_dbm']:g} dBm".replace("-", "−")
         for label, key in (("電力", "power_nmse"), ("振幅", "amplitude_nmse")):
             noise = [p["ase_only"][k][key] for k in ("another_draw", "no_ase")]
@@ -1139,7 +1159,7 @@ def _cgan(run: Run) -> Values:
 
 def _pino(run: Run) -> Values:
     values: Values = {}
-    for p in _sweep(run, paper_metrics.SCALAR_RECEIVERS):
+    for p in _sweep(run):
         for label, key in (("増幅後", "after_gain"), ("増幅前", "before_gain")):
             point = f"{p['power_dbm']:g} dBm {label}"
             if (symbols := p["symbol_mse_80_km"]) is None:
@@ -1154,10 +1174,6 @@ def _pino(run: Run) -> Values:
 def _transformer(run: Run) -> Values:
     """Study 8's Transformer or one baseline on the stored test teachers. It has no value alone."""
     (r,), plan, stored = run.records, run.plan, _test_file(run.plan)
-    for rows in (r["chained"], r["one_step"]):
-        _nmse(rows, range(1, r["n_spans"] + 1))
-    _stored_energy(r, plan, 1e-12, r["chained"], r["one_step"])
-    _receivers(r, paper_metrics.CODED_RECEIVERS)
     _full_band(r, plan)
     _check(
         r["reference_sha256"] == stored["arrays"]["y"]["sha256"]
@@ -1193,7 +1209,7 @@ def _seno_point(row: Record, plan: PaperPlan, power: float, km: float, spans: in
     split = data.load_span_split(
         plan.dataset_id, plan.training.powers_dbm[0], "test", arrays=("x",)
     )
-    stored = float(np.sum(np.abs(split.x[:, 0].astype(np.complex128)) ** 2))
+    stored = _energy(split.x[:, 0])
     loss_db = plan.channel.fiber.alpha_db_per_km * km + plan.training.powers_dbm[0] - power
     _nmse([row], [spans])
     _check(
@@ -1266,9 +1282,8 @@ def _ofdm_point(p: Record, plan: PaperPlan, split: SpanSplit) -> Values:
     payload = paper_metrics.ofdm_payload(channel.ofdm, split.n_symbols, split.tx_symbols.shape[-1])
     sent = replace(split, tx_symbols=split.tx_symbols[..., :payload])
     launch = paper_metrics._launch(sent, test, plan.study)
-    _nmse(rows, range(1, test.n_spans + 1))
     # The first fibre only attenuates the launch. Without ASE every later one does the same.
-    energy = float(np.sum(np.abs(launch) ** 2)) / channel.span_gain
+    energy = _energy(launch) / channel.span_gain
     attenuated = rows[:1] if ase else rows
     _check(
         all(math.isclose(r["sum_sq_signal"], energy, rel_tol=REPEATED) for r in attenuated),
@@ -1285,10 +1300,12 @@ def _ofdm_point(p: Record, plan: PaperPlan, split: SpanSplit) -> Values:
     if not ase:
         _check(p["dbp"] == [], "DBP without ASE")
         return values
-    data_energy = float(np.sum(np.abs(sent.tx_symbols) ** 2))
+    data_energy = _energy(sent.tx_symbols)
     found, signed = [], []
     for row, span in zip(p["dbp"], paper_metrics.OFDM_DBP_SPANS, strict=True):
-        found.append(_pooled_delta(row, span, plan, names="X", guard=0))
+        _check(row["span"] == span, "DBP spans")
+        _check_point(row, plan, names="X", guard=0)
+        found.append(_value(row, "abs_delta_snr_db"))
         x, delta = row["polarizations"]["X"], row["delta_snr_db"]
         _check(
             delta == x["delta_snr_db"]

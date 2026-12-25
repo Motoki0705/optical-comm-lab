@@ -633,7 +633,7 @@ def test_kno_reference_energy(records, source):
         if source == "both series":
             rec["one_step"][-1] = other["one_step"][-1]
     path.write_text(json.dumps(rec))
-    assert_rejected(records, "kno", "study 13 reference energy span 20")
+    assert_rejected(records, "kno", "study 13 reference energy of chained span 20")
 
 
 @pytest.mark.parametrize("run", ["fdd_bilstm", "co_lstm"])
@@ -649,7 +649,7 @@ def test_quiet_reference_energy(records, run):
             row["sum_sq_signal"] *= 2
             row["sum_sq_error"] *= 2
     path.write_text(json.dumps(rec))
-    assert_rejected(records, run, "noiseless reference energy")
+    assert_rejected(records, run, "reference energy of chained_without_ase")
 
 
 @pytest.mark.parametrize("split", ["train", "val", "test"])
@@ -684,6 +684,7 @@ def test_every_study_has_what_the_report_needs():
         for rule in rules:
             assert rule.caveat and set(rule.plans) <= set(paper_summary.STUDIES[key[0]].plans)
             series.setdefault(key[0], set()).add(rule.series)
+    assert paper_summary.WRITTEN.keys() == paper_summary.STUDIES.keys()
     for number, study in paper_summary.STUDIES.items():
         assert study.caveat and study.main and set(study.main) <= series[number]
 
@@ -887,10 +888,10 @@ RATIOS = [
 ]
 TAMPERED = [
     ("ssfm_fno", 0, assign(*CDC_0, "model_snr_db", value=bump), "pooled SNR"),
-    ("ssfm_fno", 0, scaled(("chained", 0)), "study 12 reference energy span 10"),
+    ("ssfm_fno", 0, scaled(("chained", 0)), "study 12 reference energy of chained span 10"),
     ("ssfm_fno", 0, assign("coarse_ssfm", "chained", 1, "nmse", value=bump), "NMSE"),
     ("learned_ssfm", 0, assign("coarse_ssfm", *CDC_0, "abs_delta_snr_db", value=0.1), "abs_delta"),
-    ("deeponet", 3, scaled(("chained", 9)), "study 7 reference energy span 10"),
+    ("deeponet", 3, scaled(("chained", 9)), "study 7 reference energy of chained span 10"),
     ("deeponet", 0, assign("one_step", 4, "nmse", value=bump), "NMSE"),
     ("seq2seq_fdd", 8.5, assign("full_band_nmse", "nmse", value=bump), "full_band_nmse"),
     ("param_seq2seq", 3.5, assign("mean_error", "cdc", "q", "all", "mean_abs_db", value=bump), "Q"),
@@ -956,6 +957,58 @@ def test_reject_altered_new_run(new_records, name, power, change, reason):
     assert all(r["status"] == "完了" for r in paper_summary.collect(root) if r["run_id"] == name)
     altered(root, name, power, change)
     assert_rejected(root, name, reason)
+
+
+def series_of(record, written):
+    """Every series, ratio and receiver that one part of a record must hold."""
+    keys = [(key,) for key in (*written.fields, *written.ratios)]
+    keys += [("transmission", "cdc", i) for i in range(len(written.cdc))]
+    return keys + [("receivers", name) for name in written.receivers]
+
+
+def assert_nothing_may_be_missing(root, name, power, study):
+    written = paper_summary.WRITTEN[study]
+    path = root / name / power_dir(power) / "metrics.json"
+    whole = path.read_text()
+    parts = range(len(written.parts(json.loads(whole))))
+    for keys in series_of(json.loads(whole), written):
+        # In the last part alone, and in all of them, where no part tells of the others.
+        for where in {parts[-1:], parts}:
+            record = json.loads(whole)
+            for i in where:
+                part = written.parts(record)[i]
+                for key in keys[:-1]:
+                    part = part[key]
+                del part[keys[-1]]
+            path.write_text(json.dumps(record))
+            assert_rejected(root, name, "記録不整合 missing ")
+    path.write_text(whole)
+    assert {r["status"] for r in paper_summary.collect(root) if r["run_id"] == name} == {"完了"}
+
+
+@pytest.mark.parametrize(("name", "power"), [("kno", 6), ("co_lstm", 0), ("fdd_bilstm", -10)])
+def test_no_series_may_be_missing(records, name, power):
+    assert_nothing_may_be_missing(records, name, power, paper.load_plan(name).study)
+
+
+@pytest.mark.parametrize(
+    ("name", "power"),
+    [
+        ("direct_bilstm", 15),
+        ("cgan", 0),
+        ("pino", 0),
+        ("ofdm_transformer", 4),
+        ("fno", 0),
+        ("deeponet", 3),
+        ("fdd_transformer", 2.5),
+        ("seq2seq_fdd", 8.5),
+        ("learned_ssfm", 0),
+        ("ssfm_fno", 0),
+        ("param_seq2seq", 3.5),
+    ],
+)
+def test_no_new_series_may_be_missing(new_records, name, power):
+    assert_nothing_may_be_missing(new_records(name), name, power, paper.load_plan(name).study)
 
 
 def test_record_of_another_power(new_records):
