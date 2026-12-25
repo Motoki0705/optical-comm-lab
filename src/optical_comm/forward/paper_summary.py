@@ -1678,7 +1678,7 @@ STUDIES = {
     2: Study(
         ("cgan", "cgan_1000km"),
         _cgan,
-        ("200 km 正規化MSE（電力）", "1000 km 正規化MSE（電力）"),
+        tuple(f"{km} km 正規化MSE（{label}）" for km in (200, 1000) for label in ("電力", "振幅")),
         "式(7)が電力か振幅かは未確定。モデルと基準のASEは別の実現値",
     ),
     3: Study(
@@ -2038,6 +2038,7 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 - [研究15の結果と診断](../../../docs/forward/paper.md#研究15の結果と診断)
 - [研究11と10の結果](../../../docs/forward/paper.md#研究11と10の結果)
 - [研究14の結果](../../../docs/forward/paper.md#研究14の結果)
+- [研究2の結果](../../../docs/forward/paper.md#研究2の結果)
 
 ## CSV と再生成
 
