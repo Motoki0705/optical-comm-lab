@@ -884,13 +884,14 @@ def _records(path: Path, plan: PaperPlan, s: Record) -> list[Record]:
     return records
 
 
+type Values = dict[str, tuple[float | None, str]]  # point -> value and note
+
+
 class Run(NamedTuple):
     info: Record
-    records: list[Record]  # empty unless the run is complete and its files passed the checks
     plan: PaperPlan
-
-
-type Values = dict[str, tuple[float | None, str]]  # point -> value and note
+    records: list[Record]  # these two are empty unless the run is complete and passed all checks
+    values: Values
 
 
 def _bilstm(run: Run) -> Values:
@@ -1150,25 +1151,26 @@ def _pino(run: Run) -> Values:
     return values
 
 
-def _transformer(*runs: Run) -> Values:
-    """Study 8's Transformer and one baseline on the same stored test teachers."""
-    records = []
-    for run in runs:
-        (r,), plan, stored = run.records, run.plan, _test_file(run.plan)
-        for rows in (r["chained"], r["one_step"]):
-            _nmse(rows, range(1, r["n_spans"] + 1))
-        _stored_energy(r, plan, 1e-12, r["chained"], r["one_step"])
-        _receivers(r, paper_metrics.CODED_RECEIVERS)
-        _full_band(r, plan)
-        _check(
-            r["reference_sha256"] == stored["arrays"]["y"]["sha256"]
-            and r["test_symbols_sha256"] == stored["arrays"]["tx_symbols"]["sha256"]
-            and r["test_frames"] == stored["frames"],
-            "test frames",
-        )
-        records.append(r)
-    if len(records) == 1:  # the rows without a comparison still need a sound record
-        return {}
+def _transformer(run: Run) -> Values:
+    """Study 8's Transformer or one baseline on the stored test teachers. It has no value alone."""
+    (r,), plan, stored = run.records, run.plan, _test_file(run.plan)
+    for rows in (r["chained"], r["one_step"]):
+        _nmse(rows, range(1, r["n_spans"] + 1))
+    _stored_energy(r, plan, 1e-12, r["chained"], r["one_step"])
+    _receivers(r, paper_metrics.CODED_RECEIVERS)
+    _full_band(r, plan)
+    _check(
+        r["reference_sha256"] == stored["arrays"]["y"]["sha256"]
+        and r["test_symbols_sha256"] == stored["arrays"]["tx_symbols"]["sha256"]
+        and r["test_frames"] == stored["frames"],
+        "test frames",
+    )
+    return {}
+
+
+def _improvement(ours: Run, baseline: Run) -> Values:
+    """Study 8's Transformer against one baseline."""
+    records = [*ours.records, *baseline.records]
     change = paper_metrics.transformer_improvement(*records)
     against = f"BiLSTM（{BASELINES[change['baseline']]}）比"
     ratio = change["nmse_improvement"]
@@ -1203,10 +1205,18 @@ def _seno_point(row: Record, plan: PaperPlan, power: float, km: float, spans: in
     return row
 
 
-def _seno(general: Run, base: Run | None = None) -> Values:
-    """The fixed weights over power and distance. With ``base``, Eq. (S1) at its condition."""
-    (r,), plan = general.records, general.plan
-    _check(r["plan"] == "seno" and r["role"] == "generalization", "study 15 role")
+# Launch power, fibre length and number of spans of study 15's two baselines.
+SENO_BASES = {"seno_p10": (10, 80, 5), "seno_d120": (5, 120, 1)}
+
+
+def _seno(run: Run) -> Values:
+    """Study 15: the fixed weights over power and distance, or one baseline without a value."""
+    (r,), plan, name = run.records, run.plan, run.plan.model.name
+    role = "baseline" if name in SENO_BASES else "generalization"
+    _check((r["plan"], r["role"]) == (name, role), "study 15 role")
+    if name in SENO_BASES:
+        _seno_point(r["point"], plan, *SENO_BASES[name])
+        return {}
     by_power, by_length = r["power"]["points"], r["distance"]["points"]
     for power, row in zip(range(11), by_power, strict=True):
         _seno_point(row, plan, power, 80, 5)
@@ -1220,20 +1230,20 @@ def _seno(general: Run, base: Run | None = None) -> Values:
         at = row["power_dbm"], row["distance_km"]
         return row["nmse_db"], "{:g} dBm・{:g} kmで最大".format(*at)
 
-    if base is None:
-        _check(r["distance"]["worst_beyond_80_km_nmse_db"] == worst(by_length[4:])[0], "worst NMSE")
-        return {
-            **{f"{row['distance_km']:g} km": worst([row]) for row in by_length[:3]},
-            "100・120 kmの最大": worst(by_length[4:]),
-            "0〜10 dBmの最大": worst(by_power),
-        }
-    (own,), name = base.records, base.plan.model.name
-    power, km, spans = {"seno_p10": (10, 80, 5), "seno_d120": (5, 120, 1)}[name]
-    fixed, trained = by_power[10] if spans == 5 else by_length[5], own["point"]
-    _check(own["plan"] == name and own["role"] == "baseline", "study 15 role")
-    _seno_point(trained, base.plan, power, km, spans)
-    # The penalty compares two models on one test, so its frames and reference must agree.
-    same = ("launch_sha256", "reference_steps_per_span")
+    _check(r["distance"]["worst_beyond_80_km_nmse_db"] == worst(by_length[4:])[0], "worst NMSE")
+    return {
+        **{f"{row['distance_km']:g} km": worst([row]) for row in by_length[:3]},
+        "100・120 kmの最大": worst(by_length[4:]),
+        "0〜10 dBmの最大": worst(by_power),
+    }
+
+
+def _penalty(general: Run, base: Run) -> Values:
+    """Eq. (S1): the fixed weights against the baseline that was trained at its condition."""
+    (r,), (own,) = general.records, base.records
+    power, km, spans = SENO_BASES[base.plan.model.name]
+    fixed = r["power"]["points"][10] if spans == 5 else r["distance"]["points"][5]
+    trained, same = own["point"], ("launch_sha256", "reference_steps_per_span")
     _check(
         r["test_symbols_sha256"] == own["test_symbols_sha256"]
         and r["test_frames"] == own["test_frames"]
@@ -1439,6 +1449,7 @@ def _run(root: Path, plan: PaperPlan, jobs: list[Record], damaged: list[str]) ->
         run_reason="",
     )
     records: list[Record] = []
+    values: Values = {}
     try:
         job = _queued(jobs, damaged, path)
         status = _read(path / "run_status.json")
@@ -1459,6 +1470,8 @@ def _run(root: Path, plan: PaperPlan, jobs: list[Record], damaged: list[str]) ->
             raise Unfinished("未完了", missing)
         _check_teachers(plan)
         records = _records(path, plan, s)
+        # Every check of this run comes before any comparison that needs it.
+        values = STUDIES[plan.study].measure(Run(info, plan, records, {}))
     except Unfinished as exc:
         info["status"], info["run_reason"] = exc.args
     except FileNotFoundError as exc:
@@ -1474,14 +1487,15 @@ def _run(root: Path, plan: PaperPlan, jobs: list[Record], damaged: list[str]) ->
             possibly_unconverged=s["possibly_unconverged"],
             run_reason="" if job else "キュー記録なし",
         )
-    return Run(info, records, plan)
+    return Run(info, plan, records, values)
 
 
 class Study(NamedTuple):
     plans: tuple[str, ...]
-    measure: Callable[..., Values]  # all points of the run or runs that a rule names
+    measure: Callable[[Run], Values]  # checks one run and gives all points that rest on it alone
     main: tuple[str, ...]  # series in the README
     caveat: str  # the most important one, for the README
+    compare: Callable[[Run, Run], Values] | None = None  # points of the two runs that a rule names
 
 
 # A new plan needs its study's entry here, a measure and one rule for each ledger row.
@@ -1533,6 +1547,7 @@ STUDIES = {
         _transformer,
         tuple(f"NMSE改善率（BiLSTM {label}）" for label in BASELINES.values()),
         "総説は定義・距離・比較相手の学習スパンを示さない",
+        _improvement,
     ),
     9: Study(
         ("co_lstm",),
@@ -1575,27 +1590,29 @@ STUDIES = {
         _seno,
         ("80 km超の最悪NMSE", "400 kmの最悪NMSE"),
         "変調・速度・ASEの扱いが未確認",
+        _penalty,
     ),
 }
 
 
-def _measure(measure: Callable[..., Values], runs: Sequence[Run]) -> tuple[Record, Values]:
-    """The values behind one comparison, or none with the reason of the first obstacle."""
+def _measure(runs: Sequence[Run]) -> tuple[Record, Values]:
+    """State and values of one comparison. Every run it needs has settled its own state."""
     infos = [run.info for run in runs]
-    info = dict(infos[0])
-    if len(infos) > 1:
-        info = {k: " + ".join(dict.fromkeys(str(i[k]) for i in infos)) for k in info}
-        if len({i["run_reason"] for i in infos}) > 1:
-            reasons = [f"{i['run_id']}: {i['run_reason']}" for i in infos if i["run_reason"]]
-            info["run_reason"] = "、".join(reasons)
-    failed = [i for i in infos if i["status"] != "完了"]
-    if not failed:
+    if len(runs) == 1:
+        return infos[0], runs[0].values
+    info = {k: " + ".join(dict.fromkeys(str(i[k]) for i in infos)) for k in infos[0]}
+    if len({i["run_reason"] for i in infos}) > 1:
+        reasons = [f"{i['run_id']}: {i['run_reason']}" for i in infos if i["run_reason"]]
+        info["run_reason"] = "、".join(reasons)
+    if failed := [i["status"] for i in infos if i["status"] != "完了"]:
+        info["status"] = failed[0]
+    else:
+        compare = STUDIES[runs[0].plan.study].compare
+        assert compare is not None
         try:
-            return info, measure(*runs)
-        except INVALID as exc:
+            return info, compare(*runs)
+        except INVALID as exc:  # what the two runs must share
             info.update(status="除外", run_reason=f"記録不整合 {exc}")
-    elif len(infos) > 1:
-        info["status"] = failed[0]["status"]
     info.update(dict.fromkeys(("git_commit", "updates", "stop_reason", "possibly_unconverged"), ""))
     return info, {}
 
@@ -1666,7 +1683,7 @@ def collect(root: Path) -> list[Record]:
         for source, rule in pairs:
             names = rule.plans or STUDIES[number].plans[:1]
             if names not in measured:
-                measured[names] = _measure(STUDIES[number].measure, [runs[n] for n in names])
+                measured[names] = _measure([runs[n] for n in names])
             rows += _rows(source, rule, *measured[names])
     _check(not rules, f"missing ledger rows: {list(rules)}")
     return rows

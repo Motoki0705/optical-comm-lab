@@ -994,6 +994,32 @@ def test_penalty_needs_both_runs_on_one_test(new_records):
     assert "seno: 完了" in line and "seno + seno_p10: 除外" in line
 
 
+@pytest.mark.parametrize(
+    ("name", "power", "change", "reason"),
+    [
+        ("seno", 5, assign("distance", "worst_beyond_80_km_nmse_db", value=-60.0), "worst NMSE"),
+        ("seno_p10", 10, assign("role", value="generalization"), "study 15 role"),
+        ("fdd_transformer", 2.5, assign("reference_sha256", value="0" * 64), "test frames"),
+        ("fdd_transformer", None, assign("best", "stage", value="other"), "best validation"),
+        ("fdd_transformer_bilstm", 2.5, assign("one_step", 4, "nmse", value=bump), "NMSE"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_an_excluded_run_feeds_no_comparison(new_records, name, power, change, reason):
+    study = 15 if "seno" in name else 8
+    root = new_records(*paper_summary.STUDIES[study].plans)
+    altered(root, name, power, change)
+    rows = [r for r in paper_summary.collect(root) if r["study_id"] == str(study)]
+    ours = [r for r in rows if name in r["run_id"].split(" + ")]
+    assert any(" + " in r["run_id"] for r in ours)
+    for r in ours:
+        assert r["status"] == "除外" and reason in r["run_reason"] and r["measured"] is None
+        assert " + " not in r["run_id"] or r["run_reason"].startswith(f"{name}: 記録不整合")
+    others = [r for r in rows if r not in ours and r["point"]]
+    assert (len(others) > 0) == (name not in ("seno", "fdd_transformer"))
+    assert {r["status"] for r in others} <= {"完了"}
+
+
 def test_diverged_models_have_a_reason_and_no_number(new_runs, new_records):
     root = new_records(*DIVERGED)
     broken_runs = new_runs[1].parents[2] / "broken/forward/paper"
