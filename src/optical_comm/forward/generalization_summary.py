@@ -60,9 +60,7 @@ def collect(methods: Sequence[str]) -> tuple[list[Record], list[Record]]:
     """Fail before plotting if a requested result is missing or from another run."""
     rows, spans = [], []
     sources = {name: gen.checkpoint(name) for name in methods}
-    commit = gen.evaluation_commit()
-    if commit is None:
-        raise FileNotFoundError("no generalization records")
+    commits = gen.evaluation_commits(methods)
     for plan in gen.plans():
         _check_teachers(plan)
         for power in plan.test.powers_dbm:
@@ -71,7 +69,7 @@ def collect(methods: Sequence[str]) -> tuple[list[Record], list[Record]]:
                 path = plan.path(method, power)
                 record = json.loads(path.read_text())
                 expected = gen.identity(plan, power, method, source)
-                metrics = gen.validate(record, expected, plan, commit)
+                metrics = gen.validate(record, expected, plan, commits[method])
                 for rx, t in record.get("transmission", {}).items():
                     if reference.setdefault(rx, t["reference"]) != t["reference"]:
                         raise ValueError(f"{path}: inconsistent {rx} reference")

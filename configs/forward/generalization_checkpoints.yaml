@@ -4,7 +4,12 @@
 # started <= mtime <= summary mtime < finished + 1 s and mtime < started + wall_time_s + 1 s.
 # started and finished in run_status.json are truncated to whole UTC seconds.
 # wall_time_s comes from train_summary.json and excludes the common test.
+# The two commits hold for every method that does not name its own: the code that trained
+# the weights, and the code that evaluated them. The physics methods have only the second.
+# A commit cannot name itself. New weights are therefore listed with
+# evaluation_git_commit: null, evaluated at that commit, and get its number afterwards.
 training_git_commit: "616e92523644c53fad58d194a47123c24389c6e3"
+evaluation_git_commit: "3314732cfc026a27bcb5880c19e9a948e31920f7"
 checkpoints:
   bilstm:
     sha256: "9831160ba4a9f2fdc1b0fd49a7e394719a1277dcda7ca17e48d711854c16c100"
@@ -63,21 +68,25 @@ checkpoints:
     summary_mtime: "2026-12-21T15:02:40.301824+00:00"
     finished: "2026-12-21T15:17:30+00:00"
   fno:
-    sha256: "6c2b55d6be55997d872063c005bcd56e118c581ddc73a1a7c018cf5dbb2d3a15"
+    training_git_commit: "b80fdab96712653d2fd439b4d6b0931ccf6e7ea5"
+    evaluation_git_commit: "4ff5d4fae87ee8f242d180d8ba5b38caec956d08"
+    sha256: "958e3f5ab596cd5b54dbdc47334951f46366b1cf4d6c8d97838d05adfde1c64a"
     bytes: 2902193
-    started: "2026-12-21T16:27:31+00:00"
-    wall_time_s: 392.73231831006706
-    mtime: "2026-12-21T16:33:56.039973+00:00"
-    summary_mtime: "2026-12-21T16:34:04.292233+00:00"
-    finished: "2026-12-21T16:44:51+00:00"
+    started: "2026-12-25T17:54:19+00:00"
+    wall_time_s: 584.0356514791492
+    mtime: "2026-12-25T18:03:50.731121+00:00"
+    summary_mtime: "2026-12-25T18:04:03.396741+00:00"
+    finished: "2026-12-25T18:15:52+00:00"
   kno:
-    sha256: "aa5dd15b4cce5f36f1cf24522d6fbf5e9ac062690bff3dbdfcf1296d66b87e34"
+    training_git_commit: "b80fdab96712653d2fd439b4d6b0931ccf6e7ea5"
+    evaluation_git_commit: "4ff5d4fae87ee8f242d180d8ba5b38caec956d08"
+    sha256: "33c18d522a5b849cc620eef3013c985355903da9b40ecb8ff2f871ccadd053ab"
     bytes: 2900522
-    started: "2026-12-21T16:44:54+00:00"
-    wall_time_s: 336.3910178159131
-    mtime: "2026-12-21T16:50:30.741615+00:00"
-    summary_mtime: "2026-12-21T16:50:31.110585+00:00"
-    finished: "2026-12-21T17:01:28+00:00"
+    started: "2026-12-25T18:16:08+00:00"
+    wall_time_s: 545.87972777104
+    mtime: "2026-12-25T18:25:14.220348+00:00"
+    summary_mtime: "2026-12-25T18:25:14.813061+00:00"
+    finished: "2026-12-25T18:36:38+00:00"
   learned_ssfm:
     sha256: "900e9d83f3cff8e7926d8567b03b5d2ddf00378c5b8aed64c440cec6843b2450"
     bytes: 3014
@@ -127,13 +136,15 @@ checkpoints:
     summary_mtime: "2026-12-21T15:22:57.888776+00:00"
     finished: "2026-12-21T15:34:51+00:00"
   ssfm_fno:
-    sha256: "78eb631bead6434921b43a216837a740a880dbf663eb2f32b4ac8af4077c5840"
+    training_git_commit: "b80fdab96712653d2fd439b4d6b0931ccf6e7ea5"
+    evaluation_git_commit: "4ff5d4fae87ee8f242d180d8ba5b38caec956d08"
+    sha256: "5c48b3db0a4d08a33ab588899fb4050b094edf2a15a600bed8aa7995e2ab8470"
     bytes: 2902885
-    started: "2026-12-21T16:09:37+00:00"
-    wall_time_s: 418.00061603600625
-    mtime: "2026-12-21T16:16:26.106448+00:00"
-    summary_mtime: "2026-12-21T16:16:35.371036+00:00"
-    finished: "2026-12-21T16:27:28+00:00"
+    started: "2026-12-25T18:36:51+00:00"
+    wall_time_s: 446.7488532369025
+    mtime: "2026-12-25T18:44:08.649778+00:00"
+    summary_mtime: "2026-12-25T18:44:18.621595+00:00"
+    finished: "2026-12-25T18:55:15+00:00"
   transformer:
     sha256: "572bc903f10d47f0c3e6269292efa381bbd810146189f74f57df446c802997a6"
     bytes: 1079841
