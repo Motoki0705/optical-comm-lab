@@ -1,0 +1,30 @@
+# The channel of the plan configs/forward/paper/fdd_transformer.yaml under the name that its
+# dataset gives. Only the diagnoses in configs/forward/diagnosis load it by name. The trainer
+# compares its hash with the dataset, and a test compares it with the plan.
+name: paper_fdd_transformer
+description: ""
+signal:
+  modulation_order: 16
+  symbol_rate_gbaud: 30.0
+  rolloff: 0.1
+  rrc_span_symbols: null
+  wavelength_nm: 1550.0
+  sps_sim: 70
+  sps_store: 2
+  precompensation_fraction: 0.0
+  n_channels: 21
+  channel_spacing_ghz: 50.0
+fiber:
+  n_spans: 15
+  span_length_km: 80.0
+  alpha_db_per_km: 0.2
+  dispersion_ps_per_nm_km: 17.0
+  beta3_ps3_per_km: 0.0
+  gamma_per_w_km: 1.3
+amplifier:
+  noise_figure_db: 5.0
+  ase: true
+ssfm:
+  max_nonlinear_phase_deg: 0.05
+  max_step_km: 0.0064
+  precision: complex128

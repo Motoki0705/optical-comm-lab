@@ -1,0 +1,5 @@
+# Width check of study 8: the network of the plan fdd_transformer with twice the width.
+name: width160
+model: transformer
+config: {fdd: true, layers: 3, width: 160, ffn: 640, heads: 4, norm_first: false}
+windows: [45, 93]
