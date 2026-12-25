@@ -1717,7 +1717,8 @@ STUDIES = {
         ("fdd_transformer", *BASELINES),
         _transformer,
         tuple(f"NMSE改善率（BiLSTM {label}）" for label in BASELINES.values()),
-        "総説は定義・距離・比較相手の学習スパンを示さない",
+        "総説は定義・距離・比較相手の学習スパンを示さない。負の値は悪化。層の幅80は5波用の値で仮定。"
+        "BiLSTMの2件は学習の途中で検証値が急増し、その前の重みで評価",
         _improvement,
     ),
     9: Study(
@@ -2037,6 +2038,7 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 - [研究12と7の結果と診断](../../../docs/forward/paper.md#研究12と7の結果と診断)
 - [研究6と13の結果と診断](../../../docs/forward/paper.md#研究6と13の結果と診断)
 - [研究4の結果と診断](../../../docs/forward/paper.md#研究4の結果と診断)
+- [研究8の結果と診断](../../../docs/forward/paper.md#研究8の結果と診断)
 - [研究15の結果と診断](../../../docs/forward/paper.md#研究15の結果と診断)
 - [研究11と10の結果](../../../docs/forward/paper.md#研究11と10の結果)
 - [研究14の結果](../../../docs/forward/paper.md#研究14の結果)
