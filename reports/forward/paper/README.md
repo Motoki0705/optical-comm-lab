@@ -1,5 +1,9 @@
 # 論文条件での順方向伝搬（部分再現）
 
+> **研究12・13の値は、不具合のあったコードによる。** 学習で更新されない係数が、フレーム全体の
+> 評価で周波数0の近くの成分に掛かっていた。コードは修正した。再学習と再評価はこれから行う
+> （[総合報告の注記](../README.md#spectral-fix)）。
+
 | 研究 | run ID | 状態 | 主な測定値 ／ 原報・総説の値 | 主な制約 |
 | --- | --- | --- | --- | --- |
 | 1 Wang 2020 BiLSTM | `direct_bilstm`、`direct_bilstm_ook_20km`、`direct_bilstm_ook_d32`、`direct_bilstm_pam4`、`direct_bilstm_pam4_20km`、`direct_bilstm_pam4_d32` | 未実施（run・キュー記録なし） | OOK 振幅nMSE ― ／ <0.008<br>PAM4 振幅nMSE ― ／ <0.005 | 原報は未入手。nMSEの定義・電力・パルス形状が未確認 |

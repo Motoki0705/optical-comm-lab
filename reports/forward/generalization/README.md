@@ -2,6 +2,8 @@
 
 **+6 から +7.5 dBm に上げると、学習型 17 方式の全てで固定 DBP 後の |ΔSNR| が増えた。** 低電力側では SENO の悪化が大きい。+3 dBm で距離を延ばすと、連結した全方式で 20 段目以降も誤差が積み上がった。[総合報告 §7](../README.md#generalization)に固定 SSFM との比較を示す。
 
+> **FNO・KNO・S-SSFM＋FNO（K・L・T）の値は、不具合のあったコードによる。** 学習で更新されない係数が、フレーム全体の評価で周波数 0 の近くの成分に掛かっていた。コードは修正した。再学習と再評価はこれから行う（[総合報告の注記](../README.md#spectral-fix)）。
+
 ## 何を固定し、何を変えたか
 
 [共通伝送路](../../../configs/channel/sc_dp16qam_32gbd_20x80km.yaml)は 80 km × 20 スパン。[学習電力](../../../configs/forward/training/common.yaml)は 0・+3・+6 dBm だけだった。[事前規約 §2](../../../docs/forward/README.md)に従い、未学習電力を 20 スパンで、未学習距離を +3 dBm で評価した。学習 seed は 0。学習型は [共通の best](../../../configs/forward/generalization_checkpoints.yaml) のハッシュと validation の再計算値を照合した。追加学習や test による選び直しはしていない。
