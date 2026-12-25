@@ -33,7 +33,6 @@ from optical_comm.forward.surrogate import LinkMap, surrogate_factory
 from optical_comm.simulation.config import ChannelConfig, load_channel_config
 
 TRACK = "generalization"
-TRAIN_COMMIT = "616e92523644c53fad58d194a47123c24389c6e3"
 ROOT_SEED = 20261222
 POWERS = (-3.0, 0.0, 1.5, 3.0, 4.5, 6.0, 7.5)
 METHODS = tuple(name for name in summary.METHOD_NAMES if name != "precise")
@@ -101,15 +100,23 @@ def generate(device: str) -> None:
         print(dataset_id, flush=True)
 
 
-def checkpoint_pins() -> Record:
-    """Use the versioned input list, never a digest inferred from the current run."""
+def checkpoint_pins() -> dict[str, Record]:
+    """Use the versioned input list, never a digest or commit inferred from the current run.
+
+    Every method has its commits here, its own or those of the whole list. An evaluation
+    commit of None marks weights that wait for their evaluation.
+    """
     path = repo_root() / "configs/forward/generalization_checkpoints.yaml"
-    pins, _ = load_config_mapping(path, "forward")
-    if pins["training_git_commit"] != TRAIN_COMMIT or set(pins["checkpoints"]) != (
-        set(METHODS) - set(summary.PHYSICS)
+    listed, _ = load_config_mapping(path, "forward")
+    weights = listed.pop("checkpoints")
+    pins = {name: {**listed, **weights.get(name, {})} for name in METHODS}
+    if set(weights) != set(METHODS) - set(summary.PHYSICS) or not all(
+        re.fullmatch("[0-9a-f]{40}", str(commit))
+        for pin in pins.values()
+        for commit in (pin["training_git_commit"], pin["evaluation_git_commit"] or "0" * 40)
     ):
         raise ValueError("invalid common checkpoint list")
-    return pins["checkpoints"]
+    return pins
 
 
 def _verified_bytes(path: Path, size: int, digest: str) -> bytes:
@@ -137,7 +144,7 @@ def checkpoint(method: str) -> Record:
         and status["run"] == run["run"] == method
         and run["track"] == "common"
         and run["dataset_id"] == summary.WAVE
-        and run["git_commit"] == TRAIN_COMMIT
+        and run["git_commit"] == pin["training_git_commit"]
         and run["git_dirty_src"] is False
         and run["exception"] is None
         and run["reload_check"]["matched"] is True
@@ -197,14 +204,26 @@ def _clean_commit(provenance: Record) -> str:
     return commit
 
 
-def evaluation_commit(current: str | None = None) -> str | None:
-    """Even --methods subsets share one evaluation version. Reports may run at a later HEAD."""
-    for path in (runner.outputs_root() / TRACK).glob("*/*/metrics.json"):
+def evaluation_commits(methods: Sequence[str], current: str | None = None) -> dict[str, str]:
+    """The one evaluation version of each method, after a look at every stored record.
+
+    An evaluation passes its own commit: a method with a listed one belongs to that alone.
+    Reports may run at a later HEAD, but only with listed commits.
+    """
+    commits = {name: pin["evaluation_git_commit"] for name, pin in checkpoint_pins().items()}
+    for name in methods:
+        if current is None and commits[name] is None:
+            raise ValueError(f"{name}: the list of checkpoints has no evaluation commit")
+        if current is not None and commits[name] not in (None, current):
+            raise ValueError(f"{name}: evaluation commit mismatch with the list of checkpoints")
+    # Records of other methods are checked too: a subset cannot hide them.
+    for path in sorted((runner.outputs_root() / TRACK).glob("*/*/metrics.json")):
+        name = path.parents[1].name
         commit = _clean_commit(json.loads(path.read_text())["provenance"])
-        if current is not None and current != commit:
+        commits[name] = commits[name] or current or commit
+        if commit != commits[name]:
             raise ValueError(f"{path}: evaluation commit mismatch")
-        current = commit
-    return current
+    return commits
 
 
 def _check_nmse(nmse: float, error: float, signal: float) -> None:
@@ -338,7 +357,7 @@ def _condition(
 
 def evaluate(methods: Sequence[str], device: str) -> None:
     commit = _clean_commit(runner._git())
-    evaluation_commit(commit)
+    evaluation_commits(methods, commit)
     sources = {name: checkpoint(name) for name in methods}
     jobs = []
     pending_models = set()

@@ -4,7 +4,12 @@
 # started <= mtime <= summary mtime < finished + 1 s and mtime < started + wall_time_s + 1 s.
 # started and finished in run_status.json are truncated to whole UTC seconds.
 # wall_time_s comes from train_summary.json and excludes the common test.
+# The two commits hold for every method that does not name its own: the code that trained
+# the weights, and the code that evaluated them. The physics methods have only the second.
+# A commit cannot name itself. New weights are therefore listed with
+# evaluation_git_commit: null, evaluated at that commit, and get its number afterwards.
 training_git_commit: "616e92523644c53fad58d194a47123c24389c6e3"
+evaluation_git_commit: "3314732cfc026a27bcb5880c19e9a948e31920f7"
 checkpoints:
   bilstm:
     sha256: "9831160ba4a9f2fdc1b0fd49a7e394719a1277dcda7ca17e48d711854c16c100"

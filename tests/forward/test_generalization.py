@@ -8,9 +8,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import torch
+import yaml
 from matplotlib.figure import Figure
 from matplotlib.text import Text
 
+from optical_comm.data.storage import repo_root
 from optical_comm.forward import data, runner, summary, train
 from optical_comm.forward import generalization as gen
 from optical_comm.forward.evaluate import GUARD_SYMBOLS, fixed_dbp
@@ -81,7 +83,8 @@ def test_preregistered_conditions():
     assert short.test.powers_dbm == (-3, 0, 1.5, 3, 4.5, 6, 7.5)
     assert long.test.powers_dbm == (3,)
     assert len(gen.METHODS) == 22
-    assert len(gen.checkpoint_pins()) == 17
+    pins = gen.checkpoint_pins()
+    assert tuple(pins) == gen.METHODS and sum("sha256" in pin for pin in pins.values()) == 17
     assert set(summary.PHYSICS) - set(gen.METHODS) == {"precise"}
     assert long.channel.fiber.n_spans == 30
     assert (
@@ -100,6 +103,58 @@ def test_preregistered_conditions():
         dbp = fixed_dbp(plan.channel, 3)
         assert (dbp.xi, dbp.sps, dbp.steps_per_span) == (1, 4, 95)
     assert short.dataset.root_seed == long.dataset.root_seed
+
+
+def test_published_rows_belong_to_the_listed_commits_and_weights():
+    """The report names the same runs as the versioned list, without any stored record."""
+    pins = gen.checkpoint_pins()
+    for name in ("summary.csv", "spans.csv"):
+        with (repo_root() / "reports/forward/generalization" / name).open() as stream:
+            rows = list(csv.DictReader(stream))
+        assert {row["method"] for row in rows} >= set(gen.METHODS) - set(summary.LINK)
+        for row in rows:
+            pin = pins[row["method"]]
+            if pin["evaluation_git_commit"] is None:
+                continue  # its new values are not published yet
+            assert row["git_commit"] == pin["evaluation_git_commit"]
+            assert row["checkpoint_sha256"] == pin.get("sha256", "")
+            learned = "sha256" in pin
+            assert row["training_git_commit"] == (pin["training_git_commit"] if learned else "")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda v: v.update(training_git_commit="616e925"),
+        lambda v: v["checkpoints"]["fno"].update(evaluation_git_commit="3314732"),
+        lambda v: v["checkpoints"].pop("fno"),
+        lambda v: v["checkpoints"].update(linear={}),
+    ],
+)
+def test_checkpoint_list_refuses_short_commits_and_other_methods(tmp_path, monkeypatch, change):
+    file = "configs/forward/generalization_checkpoints.yaml"
+    values = yaml.safe_load((repo_root() / file).read_text())
+    own = values["checkpoints"]["fno"]
+    own.update(training_git_commit="b" * 40, evaluation_git_commit=None)
+    path = tmp_path / file
+    path.parent.mkdir(parents=True)
+    monkeypatch.setattr(gen, "repo_root", lambda: tmp_path)
+    path.write_text(yaml.safe_dump(values))
+    before, pins = values["training_git_commit"], gen.checkpoint_pins()
+    assert (pins["fno"]["training_git_commit"], pins["fno"]["evaluation_git_commit"]) == (
+        "b" * 40,
+        None,
+    )
+    assert pins["kno"]["training_git_commit"] == before
+    change(values)
+    path.write_text(yaml.safe_dump(values))
+    with pytest.raises(ValueError, match="invalid common checkpoint list"):
+        gen.checkpoint_pins()
+
+
+def waiting(commit):
+    """Commits of every method before its evaluation."""
+    return {m: dict(training_git_commit=commit, evaluation_git_commit=None) for m in gen.METHODS}
 
 
 @pytest.fixture
@@ -158,12 +213,11 @@ def common(tiny, monkeypatch):
     monkeypatch.setattr(train, "load_model_spec", specs.__getitem__)
     monkeypatch.setattr(train, "load_training_config", lambda: cfg)
     monkeypatch.setattr(summary, "WAVE", wave)
-    monkeypatch.setattr(gen, "TRAIN_COMMIT", "a" * 40)
-    pins = {}
+    pins = waiting("a" * 40)
     for name, spec in specs.items():
         train.run_training(spec, cfg, wave, device="cpu")
         payload = (runner.outputs_root() / "common" / name / "best.pt").read_bytes()
-        pins[name] = dict(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+        pins[name].update(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
     monkeypatch.setattr(gen, "checkpoint_pins", lambda: pins)
     return pins
 
@@ -296,7 +350,7 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny, common):
     assert source["checkpoint_sha256"] == hashlib.sha256(checkpoint.read_bytes()).hexdigest()
     assert source["validation_replay"] == source["best"]["validation"]
     assert source["scale"] == train.load_training_config().scale
-    assert source["training_git_commit"] == gen.TRAIN_COMMIT
+    assert source["training_git_commit"] == "a" * 40
     assert source["git_commit"] == "a" * 40 and source["dataset_id"] == long.dataset_id
     for key in ("chained", "chained_without_ase"):
         assert [point["span"] for point in r[key]] == list(range(1, 31))
@@ -313,6 +367,13 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny, common):
     # With a single teacher step the one-step SSFM reproduces the full 30-span chain.
     exact = json.loads(long.path("ssfm1", 3).read_text())
     assert exact["chained"][-1]["nmse"] < 1e-10
+
+    # Results are published only after the list names the commit that evaluated them.
+    with pytest.raises(ValueError, match="linear: the list of checkpoints has no evaluation"):
+        gen.main(["summarize", "--methods", *methods, "--out", str(tmp_path / "early")])
+    assert not (tmp_path / "early").exists()
+    for pin in common.values():
+        pin["evaluation_git_commit"] = "a" * 40
 
     # Inspect the rendered text even on CI hosts without a Japanese font.
     monkeypatch.setattr(summary, "_font", lambda: "DejaVu Sans")
@@ -409,7 +470,93 @@ def test_frozen_cli(tmp_path, monkeypatch, tiny, common):
     assert json.loads(path.read_text()) == r
 
 
-def test_missing_checkpoint_refused_before_physics(tiny):
+def test_commits_per_method(tiny, common, monkeypatch):
+    """New weights of one method join the old records of another, each with its own commits."""
+    name, methods = "param_seq2seq", ["linear", "param_seq2seq"]
+    root = runner.outputs_root()
+    gen.generate("cpu")
+    gen.evaluate(methods, "cpu")
+    for pin in common.values():
+        pin["evaluation_git_commit"] = "a" * 40
+    old, _ = collect(methods)
+    assert {(r["training_git_commit"], r["git_commit"]) for r in old if r["checkpoint"]} == {
+        ("a" * 40, "a" * 40)
+    }
+
+    def at(commit):
+        monkeypatch.setattr(runner, "_git", lambda: dict(git_commit=commit, git_dirty_src=False))
+
+    # Another version trains it again. The old records and weights move away.
+    for track in ("common", gen.TRACK):
+        (root / "superseded" / track).mkdir(parents=True)
+        (root / track / name).rename(root / "superseded" / track / name)
+    at("b" * 40)
+    cfg = replace(train.load_training_config(), max_updates=3)
+    monkeypatch.setattr(train, "load_training_config", lambda: cfg)
+    train.run_training(train.load_model_spec(name), cfg, summary.WAVE, device="cpu")
+    payload = (root / "common" / name / "best.pt").read_bytes()
+    common[name].update(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+    with pytest.raises(ValueError, match=f"{name}: inconsistent common training record"):
+        gen.checkpoint(name)  # the list still names the old training commit
+    common[name].update(training_git_commit="b" * 40)
+
+    # A third version evaluates it. The listed commits of the others admit no other version.
+    at("c" * 40)
+    before = _snapshot(root / gen.TRACK)
+    for wrong in ([name], ["linear"], methods):
+        with pytest.raises(ValueError, match="evaluation commit mismatch with the list"):
+            gen.evaluate(wrong, "cpu")
+    common[name].update(evaluation_git_commit=None)
+    gen.evaluate([name], "cpu")
+    after = _snapshot(root / gen.TRACK)
+    assert before.items() < after.items()
+    path = tiny[1].path(name, 3)
+    at("d" * 40)  # a second version cannot continue what the third began
+    path.unlink()
+    with pytest.raises(ValueError, match="evaluation commit mismatch"):
+        gen.evaluate([name], "cpu")
+    at("c" * 40)
+    gen.evaluate([name], "cpu")
+
+    # The report may come from any later version, but only with the listed commits.
+    at("d" * 40)
+    with pytest.raises(ValueError, match=f"{name}: the list of checkpoints has no evaluation"):
+        collect(methods)
+    assert {r["git_commit"] for r in collect(["linear"])[0]} == {"a" * 40}
+    common[name].update(evaluation_git_commit="b" * 40)
+    with pytest.raises(ValueError, match="evaluation commit mismatch"):
+        collect(methods)
+    common[name].update(evaluation_git_commit="c" * 40)
+    rows, _ = collect(methods)
+    assert {(r["method"], r["training_git_commit"], r["git_commit"]) for r in rows} == {
+        ("linear", None, "a" * 40),
+        (name, "b" * 40, "c" * 40),
+    }
+    assert [r for r in rows if r["method"] == "linear"] == [
+        r for r in old if r["method"] == "linear"
+    ]
+
+    # The old records do not fit the new weights, even with their commit.
+    record = json.loads(path.read_text())
+    stale = json.loads(
+        (
+            root / "superseded" / gen.TRACK / name / path.relative_to(root / gen.TRACK / name)
+        ).read_text()
+    )
+    stale["provenance"]["git_commit"] = "c" * 40
+    path.write_text(json.dumps(stale))
+    with pytest.raises(ValueError, match="provenance mismatch"):
+        collect(methods)
+    path.write_text(json.dumps(record))
+    common[name].update(training_git_commit="a" * 40)
+    with pytest.raises(ValueError, match="inconsistent common training record"):
+        collect(methods)
+
+
+def test_missing_checkpoint_refused_before_physics(tiny, monkeypatch):
+    pins = {**waiting("a" * 40), "param_seq2seq": gen.checkpoint_pins()["param_seq2seq"]}
+    pins["param_seq2seq"]["evaluation_git_commit"] = None
+    monkeypatch.setattr(gen, "checkpoint_pins", lambda: pins)
     with pytest.raises(FileNotFoundError, match="best.pt"):
         gen.main(["evaluate", "--device", "cpu", "--methods", "linear", "param_seq2seq"])
     assert not runner.outputs_root().exists()

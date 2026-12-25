@@ -273,7 +273,7 @@ echo "$out"
 
 実行版は `3314732`。20 スパンの [`fwd_generalization_20x80km-64c3d4c02869`](../../datasets/fwd_generalization_20x80km-64c3d4c02869/manifest.json) と 30 スパンの [`fwd_generalization_30x80km-b80025f9e328`](../../datasets/fwd_generalization_30x80km-b80025f9e328/manifest.json) の各 manifest に配列別の SHA-256 を収録した。評価時は HDF5 の配列を検証し、集計時は収録版と実行側の manifest を照合する。`outputs/logs/fwd78-generalization.json` の `command_seconds` は生成 333 秒、評価 7,683 秒。ともに終了コード 0。評価はホストメモリ確保のため 1 回再試行し、待ち時間は 121 秒だった。伝搬単体の計時とは区別する。
 
-以下は main での GPU 実行時のコマンド。`lead memory` の指定はホストメモリ（生成 4 GiB、評価 5 GiB）。GPU の排他は各 CLI が共有の `outputs/.gpu.lock` で行う。評価は記録の版が混在すると停止する。保存済みの結果を読む場合は最後の CPU 集計だけを使う。
+以下は main での GPU 実行時のコマンド。`lead memory` の指定はホストメモリ（生成 4 GiB、評価 5 GiB）。GPU の排他は各 CLI が共有の `outputs/.gpu.lock` で行う。評価と集計は、[重みの一覧](../../configs/forward/generalization_checkpoints.yaml)にある方式ごとの学習の版・評価の版と一致しない記録があると停止する。保存済みの結果を読む場合は最後の CPU 集計だけを使う。
 
 ```bash
 M=/home/kamimura/projects/optical-comm-lab
