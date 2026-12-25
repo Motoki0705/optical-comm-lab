@@ -697,7 +697,7 @@ def _replay(s: Record, directory: Path, plan: PaperPlan, planned: list[Planned])
     for event in main:
         _check_score(event["validation"], plan)
     # From before the first stage until after the last. A stage's own time starts a little later.
-    elapsed: float = s.get("main_wall_time_s", s["wall_time_s"])
+    elapsed = s["main_wall_time_s"] if "main_wall_time_s" in s else s["wall_time_s"]
     spent, lowest = 0.0, math.inf
     _check(
         [stage["stage"] for stage in stages] == [p.stage for p in planned]
