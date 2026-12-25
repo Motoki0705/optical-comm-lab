@@ -127,6 +127,8 @@ def test_published_rows_belong_to_the_listed_commits_and_weights():
     [
         lambda v: v.update(training_git_commit="616e925"),
         lambda v: v["checkpoints"]["fno"].update(evaluation_git_commit="3314732"),
+        lambda v: v["checkpoints"]["fno"].update(evaluation_git_commit=""),
+        lambda v: v["checkpoints"]["fno"].update(training_git_commit=None),
         lambda v: v["checkpoints"].pop("fno"),
         lambda v: v["checkpoints"].update(linear={}),
     ],

@@ -110,10 +110,10 @@ def checkpoint_pins() -> dict[str, Record]:
     listed, _ = load_config_mapping(path, "forward")
     weights = listed.pop("checkpoints")
     pins = {name: {**listed, **weights.get(name, {})} for name in METHODS}
+    commits = [pin["training_git_commit"] for pin in pins.values()]
+    commits += [c for pin in pins.values() if (c := pin["evaluation_git_commit"]) is not None]
     if set(weights) != set(METHODS) - set(summary.PHYSICS) or not all(
-        re.fullmatch("[0-9a-f]{40}", str(commit))
-        for pin in pins.values()
-        for commit in (pin["training_git_commit"], pin["evaluation_git_commit"] or "0" * 40)
+        re.fullmatch("[0-9a-f]{40}", str(commit)) for commit in commits
     ):
         raise ValueError("invalid common checkpoint list")
     return pins
@@ -220,7 +220,8 @@ def evaluation_commits(methods: Sequence[str], current: str | None = None) -> di
     for path in sorted((runner.outputs_root() / TRACK).glob("*/*/metrics.json")):
         name = path.parents[1].name
         commit = _clean_commit(json.loads(path.read_text())["provenance"])
-        commits[name] = commits[name] or current or commit
+        if commits[name] is None:
+            commits[name] = commit if current is None else current
         if commit != commits[name]:
             raise ValueError(f"{path}: evaluation commit mismatch")
     return commits
