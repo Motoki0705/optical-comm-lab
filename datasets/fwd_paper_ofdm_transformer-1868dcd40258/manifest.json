@@ -1,0 +1,1135 @@
+{
+  "dataset_id": "fwd_paper_ofdm_transformer-1868dcd40258",
+  "schema_version": 1,
+  "kind": "forward_span_teacher",
+  "config": {
+    "name": "fwd_paper_ofdm_transformer",
+    "channel": "paper_ofdm_transformer",
+    "root_seed": 780005,
+    "test_root_seed": 780505,
+    "splits": {
+      "test": {
+        "frames": 2,
+        "symbols": 64000,
+        "powers_dbm": [
+          4.0
+        ],
+        "store_spans": false
+      },
+      "train": {
+        "frames": 60,
+        "symbols": 64000,
+        "powers_dbm": [
+          4.0
+        ],
+        "store_spans": [
+          1,
+          3,
+          5,
+          7,
+          9
+        ]
+      },
+      "val": {
+        "frames": 1,
+        "symbols": 64000,
+        "powers_dbm": [
+          4.0
+        ],
+        "store_spans": true
+      }
+    }
+  },
+  "channel": {
+    "name": "paper_ofdm_transformer",
+    "description": "",
+    "ofdm": {
+      "modulation_order": 16,
+      "sample_rate_gsps": 30.0,
+      "fft_size": 256,
+      "guard_subcarriers_low": 0,
+      "guard_subcarriers_high": 0,
+      "pilot_subcarriers": 1,
+      "cyclic_prefix": 64,
+      "training_symbols": 2,
+      "estimate_half_width": 0,
+      "wavelength_nm": 1550.0,
+      "oversampling_sim": 4,
+      "oversampling_store": 2,
+      "n_channels": 1,
+      "channel_spacing_ghz": 50.0
+    },
+    "fiber": {
+      "n_spans": 10,
+      "span_length_km": 80.0,
+      "alpha_db_per_km": 0.2,
+      "dispersion_ps_per_nm_km": 17.0,
+      "beta3_ps3_per_km": 0.0,
+      "gamma_per_w_km": 1.4625000000000001
+    },
+    "amplifier": {
+      "noise_figure_db": 5.0,
+      "ase": false
+    },
+    "ssfm": {
+      "max_nonlinear_phase_deg": 0.05,
+      "max_step_km": 1.0,
+      "precision": "complex128"
+    },
+    "single_polarization": {
+      "gamma_sp_per_w_km": 1.3,
+      "launch_osnr_db": null,
+      "conversion": "fiber.gamma_per_w_km = 9/8 gamma_sp_per_w_km. With Y = 0 the shared Manakov term (8/9) gamma (|X|^2 + |Y|^2) is then gamma_sp |X|^2"
+    }
+  },
+  "channel_hash": "db41ad432a650fca8cbac25e8d85a556bf02bc178fbb943f0c93f60263be056d",
+  "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000; test only uses test_root_seed and P=0",
+  "teacher": "precise SSFM of forward.link.ForwardLink (single polarization, so not compared with simulate_frame: tests/forward/test_single_polarization.py checks it against an independent scalar split step); y_k is the span output before its EDFA, without new ASE",
+  "regenerate": "python -m optical_comm.forward.paper --plan configs/forward/paper/ofdm_transformer.yaml generate --device cuda",
+  "files": {
+    "p+4.0dBm/train.h5": {
+      "split": "train",
+      "power_dbm": 4.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "7cf7d4c879d76adbf502c779bce97926ce9a667b445e526e50aaee167f3affd7",
+          "dtype": "|u1",
+          "shape": [
+            60,
+            1,
+            50490,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "1e09fd5284cbd975cebb85a4bca6fe71023e515cfcd66e69e69708f2e76b5eb8",
+          "dtype": "<c16",
+          "shape": [
+            60,
+            1,
+            50490
+          ]
+        },
+        "x": {
+          "sha256": "145b4fdf0d7d5ba87ebc61594772bf349db40da87dcb6ba21dad8a52ea064035",
+          "dtype": "<c8",
+          "shape": [
+            60,
+            5,
+            2,
+            256000
+          ]
+        },
+        "x_rx": {
+          "sha256": "18b01d632bcceb31cd74b8094942b64ad8289c216c56393727bbb3b6f8403432",
+          "dtype": "<c8",
+          "shape": [
+            60,
+            2,
+            256000
+          ]
+        },
+        "y": {
+          "sha256": "1f3fda533b54c03aff7e4c6389d269f0812567bd5468edc394aedf1bc4fe4cc9",
+          "dtype": "<c8",
+          "shape": [
+            60,
+            5,
+            2,
+            256000
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              3
+            ]
+          }
+        },
+        {
+          "frame": 4,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              4
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              5
+            ]
+          }
+        },
+        {
+          "frame": 6,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              6
+            ]
+          }
+        },
+        {
+          "frame": 7,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              7
+            ]
+          }
+        },
+        {
+          "frame": 8,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              8
+            ]
+          }
+        },
+        {
+          "frame": 9,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              9
+            ]
+          }
+        },
+        {
+          "frame": 10,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              10
+            ]
+          }
+        },
+        {
+          "frame": 11,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              11
+            ]
+          }
+        },
+        {
+          "frame": 12,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              12
+            ]
+          }
+        },
+        {
+          "frame": 13,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              13
+            ]
+          }
+        },
+        {
+          "frame": 14,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              14
+            ]
+          }
+        },
+        {
+          "frame": 15,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              15
+            ]
+          }
+        },
+        {
+          "frame": 16,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              16
+            ]
+          }
+        },
+        {
+          "frame": 17,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              17
+            ]
+          }
+        },
+        {
+          "frame": 18,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              18
+            ]
+          }
+        },
+        {
+          "frame": 19,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              19
+            ]
+          }
+        },
+        {
+          "frame": 20,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              20
+            ]
+          }
+        },
+        {
+          "frame": 21,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              21
+            ]
+          }
+        },
+        {
+          "frame": 22,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              22
+            ]
+          }
+        },
+        {
+          "frame": 23,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              23
+            ]
+          }
+        },
+        {
+          "frame": 24,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              24
+            ]
+          }
+        },
+        {
+          "frame": 25,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              25
+            ]
+          }
+        },
+        {
+          "frame": 26,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              26
+            ]
+          }
+        },
+        {
+          "frame": 27,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              27
+            ]
+          }
+        },
+        {
+          "frame": 28,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              28
+            ]
+          }
+        },
+        {
+          "frame": 29,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              29
+            ]
+          }
+        },
+        {
+          "frame": 30,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              30
+            ]
+          }
+        },
+        {
+          "frame": 31,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              31
+            ]
+          }
+        },
+        {
+          "frame": 32,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              32
+            ]
+          }
+        },
+        {
+          "frame": 33,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              33
+            ]
+          }
+        },
+        {
+          "frame": 34,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              34
+            ]
+          }
+        },
+        {
+          "frame": 35,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              35
+            ]
+          }
+        },
+        {
+          "frame": 36,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              36
+            ]
+          }
+        },
+        {
+          "frame": 37,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              37
+            ]
+          }
+        },
+        {
+          "frame": 38,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              38
+            ]
+          }
+        },
+        {
+          "frame": 39,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              39
+            ]
+          }
+        },
+        {
+          "frame": 40,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              40
+            ]
+          }
+        },
+        {
+          "frame": 41,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              41
+            ]
+          }
+        },
+        {
+          "frame": 42,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              42
+            ]
+          }
+        },
+        {
+          "frame": 43,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              43
+            ]
+          }
+        },
+        {
+          "frame": 44,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              44
+            ]
+          }
+        },
+        {
+          "frame": 45,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              45
+            ]
+          }
+        },
+        {
+          "frame": 46,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              46
+            ]
+          }
+        },
+        {
+          "frame": 47,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              47
+            ]
+          }
+        },
+        {
+          "frame": 48,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              48
+            ]
+          }
+        },
+        {
+          "frame": 49,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              49
+            ]
+          }
+        },
+        {
+          "frame": 50,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              50
+            ]
+          }
+        },
+        {
+          "frame": 51,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              51
+            ]
+          }
+        },
+        {
+          "frame": 52,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              52
+            ]
+          }
+        },
+        {
+          "frame": 53,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              53
+            ]
+          }
+        },
+        {
+          "frame": 54,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              54
+            ]
+          }
+        },
+        {
+          "frame": 55,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              55
+            ]
+          }
+        },
+        {
+          "frame": 56,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              56
+            ]
+          }
+        },
+        {
+          "frame": 57,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              57
+            ]
+          }
+        },
+        {
+          "frame": 58,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              58
+            ]
+          }
+        },
+        {
+          "frame": 59,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              0,
+              1004000,
+              59
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 111,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 82.7155164189171,
+      "generated_at": "2026-12-25T22:25:53+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+4.0dBm/val.h5": {
+      "split": "val",
+      "power_dbm": 4.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "b1bb7878cf988eaed804036bf776a99b519d0c339611ad6f27e59a381b39d729",
+          "dtype": "|u1",
+          "shape": [
+            1,
+            1,
+            50490,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "0cd8e7ea8e78633868b4964ca3666dc7e584c585ef045d3a8f61569adb577f9b",
+          "dtype": "<c16",
+          "shape": [
+            1,
+            1,
+            50490
+          ]
+        },
+        "x": {
+          "sha256": "954571960ea3050e60c20b93a73b3e232a9330efbdc8974965ed907b56c1c409",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            10,
+            2,
+            256000
+          ]
+        },
+        "x_rx": {
+          "sha256": "c279e4c3aafddfa5bf256987b6072f4e1d483024f523082ec2fe011c4aab654f",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            2,
+            256000
+          ]
+        },
+        "y": {
+          "sha256": "90fe756ed3013b5c68e817fd2ff9e8cbca92b8dfa8cd96dc04145a3f6e236629",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            10,
+            2,
+            256000
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780005",
+            "spawn_key": [
+              1,
+              1004000,
+              0
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 111,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 1.5460914000868797,
+      "generated_at": "2026-12-25T22:25:55+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+4.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 4.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "2c41bba3f71bd3282c83d17b4811a9760f911998b28cc71f56621ada66f53167",
+          "dtype": "|u1",
+          "shape": [
+            2,
+            1,
+            50490,
+            4
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "f3af3623a29205e85565a28fa32e11f444321bee440e36aab6000dd946788be1",
+          "dtype": "<c16",
+          "shape": [
+            2,
+            1,
+            50490
+          ]
+        },
+        "x_rx": {
+          "sha256": "be4ac97d3f997d3599dfda9103cb69ae5b28d0228fceb55c720c81d2b3f874cb",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            2,
+            256000
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780505",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780505",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 111,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 1.9696011450141668,
+      "generated_at": "2026-12-25T22:25:57+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    }
+  },
+  "step_check": {
+    "study_id": 5,
+    "channel_hash": "db41ad432a650fca8cbac25e8d85a556bf02bc178fbb943f0c93f60263be056d",
+    "n_symbols": 20480,
+    "launch_seed": {
+      "entropy": "780005",
+      "spawn_key": [
+        0,
+        1004000,
+        0
+      ]
+    },
+    "powers_dbm": [
+      4.0
+    ],
+    "fine_step_km": 0.01,
+    "max_nmse": 4.2436e-06,
+    "basis": "1/100 of the relative squared error behind the reported EVM of 2.06 % without ASE, against the paper's fixed step of 0.01 km, over the 1600 km of the evaluation with its smallest and its largest number of subcarriers",
+    "max_snr_db": null,
+    "receivers": [],
+    "channels": [
+      {
+        "ofdm": {
+          "fft_size": 256,
+          "cyclic_prefix": 64
+        },
+        "fiber": {
+          "n_spans": 20
+        },
+        "amplifier": {
+          "ase": false
+        }
+      },
+      {
+        "ofdm": {
+          "fft_size": 2048,
+          "cyclic_prefix": 512
+        },
+        "fiber": {
+          "n_spans": 20
+        },
+        "amplifier": {
+          "ase": false
+        }
+      }
+    ],
+    "longest_step_km": 8.155787013799621,
+    "points": [
+      {
+        "power_dbm": 4.0,
+        "channel": {
+          "ofdm": {
+            "fft_size": 256,
+            "cyclic_prefix": 64
+          },
+          "fiber": {
+            "n_spans": 20
+          },
+          "amplifier": {
+            "ase": false
+          }
+        },
+        "teacher_steps_per_span": 111,
+        "teacher_max_step_km": 1.0,
+        "fine_steps_per_span": 8000,
+        "nmse_by_span": [
+          3.022024934501112e-11,
+          5.968115794573807e-11,
+          9.116683051628265e-11,
+          1.2797906111689295e-10,
+          1.67015281729747e-10,
+          2.0684187318443098e-10,
+          2.4933433292792227e-10,
+          2.963806176405832e-10,
+          3.4694085824574405e-10,
+          4.007898536196641e-10,
+          4.565916777164595e-10,
+          5.179559323769495e-10,
+          5.819399755942688e-10,
+          6.44081566514927e-10,
+          7.148612943229081e-10,
+          7.827151146553538e-10,
+          8.577832531089899e-10,
+          9.40039133832456e-10,
+          1.0280590552812667e-09,
+          1.1200254994094808e-09
+        ],
+        "nmse_one_span": 3.022024934501112e-11,
+        "nmse_link": 1.1200254994094808e-09,
+        "delta_snr_db": {},
+        "passed": true,
+        "runtime_s": 57.238949951017275
+      },
+      {
+        "power_dbm": 4.0,
+        "channel": {
+          "ofdm": {
+            "fft_size": 2048,
+            "cyclic_prefix": 512
+          },
+          "fiber": {
+            "n_spans": 20
+          },
+          "amplifier": {
+            "ase": false
+          }
+        },
+        "teacher_steps_per_span": 111,
+        "teacher_max_step_km": 1.0,
+        "fine_steps_per_span": 8000,
+        "nmse_by_span": [
+          3.1274511266670504e-11,
+          5.985277831580455e-11,
+          9.03109428310851e-11,
+          1.2655642515509892e-10,
+          1.6426113176987473e-10,
+          2.0557797798379676e-10,
+          2.4785632524942264e-10,
+          2.946317973422716e-10,
+          3.437719613249383e-10,
+          3.983764318366394e-10,
+          4.5482609505878286e-10,
+          5.127988177596641e-10,
+          5.762763433495565e-10,
+          6.459489702585922e-10,
+          7.150918904541504e-10,
+          7.869429334467195e-10,
+          8.629244225132609e-10,
+          9.352775110258797e-10,
+          1.0202212479622348e-09,
+          1.1084355994034681e-09
+        ],
+        "nmse_one_span": 3.1274511266670504e-11,
+        "nmse_link": 1.1084355994034681e-09,
+        "delta_snr_db": {},
+        "passed": true,
+        "runtime_s": 56.212577539961785
+      }
+    ],
+    "passed": true,
+    "device": "cuda",
+    "runtime_s": 113.45152749097906
+  }
+}
