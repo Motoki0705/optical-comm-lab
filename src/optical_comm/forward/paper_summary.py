@@ -1699,7 +1699,7 @@ STUDIES = {
         _ofdm,
         tuple(f"1600 km EVM（{ase}）" for ase in ASE.values()),
         "EVMを測る帯域と観測点、SNR差の副搬送波数と受信処理が未記録。"
-        "原報と同じくASEなしの教師で学習し、高い周波数のASEを伝えない（検証フレーム）",
+        "本実装の網は、約40 GHzより外のASEを伝えない（検証フレーム）。教師は原報と同じくASEなし",
     ),
     6: Study(
         ("fno",),
