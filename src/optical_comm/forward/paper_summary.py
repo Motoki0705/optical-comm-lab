@@ -1698,7 +1698,8 @@ STUDIES = {
         ("ofdm_transformer",),
         _ofdm,
         tuple(f"1600 km EVM（{ase}）" for ase in ASE.values()),
-        "EVMの観測点、SNR差の副搬送波数と受信処理が未記録",
+        "EVMを測る帯域と観測点、SNR差の副搬送波数と受信処理が未記録。"
+        "本実装の網は、約40 GHzより外のASEを伝えない（検証フレーム）。教師は原報と同じくASEなし",
     ),
     6: Study(
         ("fno",),
@@ -2039,6 +2040,7 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 - [研究6と13の結果と診断](../../../docs/forward/paper.md#研究6と13の結果と診断)
 - [研究4の結果と診断](../../../docs/forward/paper.md#研究4の結果と診断)
 - [研究8の結果と診断](../../../docs/forward/paper.md#研究8の結果と診断)
+- [研究5の結果と診断](../../../docs/forward/paper.md#研究5の結果と診断)
 - [研究15の結果と診断](../../../docs/forward/paper.md#研究15の結果と診断)
 - [研究11と10の結果](../../../docs/forward/paper.md#研究11と10の結果)
 - [研究14の結果](../../../docs/forward/paper.md#研究14の結果)
