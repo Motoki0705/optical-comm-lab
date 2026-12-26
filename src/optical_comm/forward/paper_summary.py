@@ -1673,7 +1673,8 @@ STUDIES = {
         tuple(FIBRES),
         _imdd,
         tuple(f"{name} 振幅nMSE" for name in FORMATS.values()),
-        "原報は未入手。nMSEの定義・電力・パルス形状が未確認",
+        "原報は未入手。nMSEの定義・電力・パルス形状が未確認。"
+        "線形伝搬だけでも、多くの条件で上限を下回る（検証フレーム）",
     ),
     2: Study(
         ("cgan", "cgan_1000km"),
@@ -2041,6 +2042,7 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 - [研究4の結果と診断](../../../docs/forward/paper.md#研究4の結果と診断)
 - [研究8の結果と診断](../../../docs/forward/paper.md#研究8の結果と診断)
 - [研究5の結果と診断](../../../docs/forward/paper.md#研究5の結果と診断)
+- [研究1の結果と診断](../../../docs/forward/paper.md#研究1の結果と診断)
 - [研究15の結果と診断](../../../docs/forward/paper.md#研究15の結果と診断)
 - [研究11と10の結果](../../../docs/forward/paper.md#研究11と10の結果)
 - [研究14の結果](../../../docs/forward/paper.md#研究14の結果)
