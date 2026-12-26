@@ -1,0 +1,21 @@
+# Diagnosis of study 8, not a plan of the paper report. Rules of reading, fixed before the
+# run: docs/forward/paper.md, 研究8の結果と診断, 幅の確認.
+# The training of configs/forward/paper/fdd_transformer.yaml with two differences: only the
+# learning rate that the plan selected, and a main training as long as a candidate. The main
+# training repeats the better candidate, because the trainer keeps no weights of candidates.
+seed: 0
+powers_dbm: [2.5]
+scale_powers_mw: [37.34386761081738]
+batch_positions: 512
+learning_rates: [3.0e-3]
+candidate_updates: 2000
+max_updates: 2000
+time_limit_s: 5400
+validation_interval: 1000
+patience: 8
+grad_clip: 1.0
+warmup_fraction: 0.05
+initial_block: 16
+transfer_fraction: 0.045
+transfer_min_updates: 500
+transfer_lr_ratio: 0.1

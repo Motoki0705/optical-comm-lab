@@ -1,0 +1,5 @@
+# Control of the width check of study 8: the network of the plan fdd_transformer.
+name: width80
+model: transformer
+config: {fdd: true, layers: 3, width: 80, ffn: 320, heads: 4, norm_first: false}
+windows: [45, 93]
