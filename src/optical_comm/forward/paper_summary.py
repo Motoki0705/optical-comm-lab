@@ -1673,7 +1673,10 @@ STUDIES = {
         tuple(FIBRES),
         _imdd,
         tuple(f"{name} 振幅nMSE" for name in FORMATS.values()),
-        "原報は未入手。nMSEの定義・電力・パルス形状が未確認",
+        "原報は未入手。nMSEの定義・電力・パルス形状が未確認。"
+        "分散と損失だけの線形伝搬でも、24条件中19条件で上限を下回る。OOKの歪みは、電力ごとの"
+        "線形フィルタでもほぼ再現できる（検証フレーム）。「収束未確認」は更新の上限で止まった計画に"
+        "付く印で、誤差が最も大きいのは早期停止した direct_bilstm と direct_bilstm_pam4_d32",
     ),
     2: Study(
         ("cgan", "cgan_1000km"),
@@ -2041,6 +2044,7 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 - [研究4の結果と診断](../../../docs/forward/paper.md#研究4の結果と診断)
 - [研究8の結果と診断](../../../docs/forward/paper.md#研究8の結果と診断)
 - [研究5の結果と診断](../../../docs/forward/paper.md#研究5の結果と診断)
+- [研究1の結果と診断](../../../docs/forward/paper.md#研究1の結果と診断)
 - [研究15の結果と診断](../../../docs/forward/paper.md#研究15の結果と診断)
 - [研究11と10の結果](../../../docs/forward/paper.md#研究11と10の結果)
 - [研究14の結果](../../../docs/forward/paper.md#研究14の結果)

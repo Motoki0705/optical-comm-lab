@@ -5,7 +5,7 @@
 
 | 研究 | run ID | 状態 | 主な測定値 ／ 原報・総説の値 | 主な制約 |
 | --- | --- | --- | --- | --- |
-| 1 Wang 2020 BiLSTM | `direct_bilstm`、`direct_bilstm_ook_20km`、`direct_bilstm_ook_d32`、`direct_bilstm_pam4`、`direct_bilstm_pam4_20km`、`direct_bilstm_pam4_d32` | 未実施（run・キュー記録なし） | OOK 振幅nMSE ― ／ <0.008<br>PAM4 振幅nMSE ― ／ <0.005 | 原報は未入手。nMSEの定義・電力・パルス形状が未確認 |
+| 1 Wang 2020 BiLSTM | `direct_bilstm`、`direct_bilstm_ook_20km`、`direct_bilstm_ook_d32`、`direct_bilstm_pam4`、`direct_bilstm_pam4_20km`、`direct_bilstm_pam4_d32` | direct_bilstm、direct_bilstm_pam4_d32: 完了<br>direct_bilstm_ook_20km、direct_bilstm_ook_d32、direct_bilstm_pam4、direct_bilstm_pam4_20km: 完了。学習は収束未確認 | OOK 振幅nMSE 5.94e−08〜0.000159 ／ <0.008（比が1以下 12/12点）<br>PAM4 振幅nMSE 1.65e−07〜1.55e−05 ／ <0.005（比が1以下 12/12点） | 原報は未入手。nMSEの定義・電力・パルス形状が未確認。分散と損失だけの線形伝搬でも、24条件中19条件で上限を下回る。OOKの歪みは、電力ごとの線形フィルタでもほぼ再現できる（検証フレーム）。「収束未確認」は更新の上限で止まった計画に付く印で、誤差が最も大きいのは早期停止した direct_bilstm と direct_bilstm_pam4_d32 |
 | 2 Yang 2021 CGAN | `cgan`、`cgan_1000km` | 完了。学習は収束未確認 | 200 km 正規化MSE（電力） 0.00227〜0.00617 ／ 0.0009〜0.0021（比が1以下 0/8点）<br>200 km 正規化MSE（振幅） 0.00102〜0.00259 ／ 0.0009〜0.0021（比が1以下 0/8点）<br>1000 km 正規化MSE（電力） 0.0114 ／ 0.00925（比が1以下 0/1点）<br>1000 km 正規化MSE（振幅） 0.00551 ／ 0.00925（比が1以下 1/1点） | 式(7)が電力か振幅かは未確定。モデルと基準のASEは別の実現値 |
 | 3 Yang 2022 FDD-BiLSTM | `fdd_bilstm` | 完了。学習は収束未確認 | 400 km 全帯域NMSE 0.000567〜0.00717 ／ 0.000132〜0.00699（比が1以下 0/5点） | ASEなし。波長間隔を近似、PMDを省略、損失と学習量を変更 |
 | 4 Song 2022 PINO | `pino` | 完了。学習は収束未確認 | 5×10⁻⁴未満の割合（増幅後） 0.0122〜0.0580 % ／ >95 %<br>5×10⁻⁴未満の割合（増幅前） 95.6〜99.9 % ／ >95 % | シンボル誤差の正規化とスパン損失の扱いが未確認。増幅前の基準は、線形伝搬だけでも−3・0 dBmで満たす（検証フレーム） |
@@ -46,6 +46,7 @@ NMSE は全フレーム・両偏波（単一偏波の研究は X だけ）の誤
 - [研究4の結果と診断](../../../docs/forward/paper.md#研究4の結果と診断)
 - [研究8の結果と診断](../../../docs/forward/paper.md#研究8の結果と診断)
 - [研究5の結果と診断](../../../docs/forward/paper.md#研究5の結果と診断)
+- [研究1の結果と診断](../../../docs/forward/paper.md#研究1の結果と診断)
 - [研究15の結果と診断](../../../docs/forward/paper.md#研究15の結果と診断)
 - [研究11と10の結果](../../../docs/forward/paper.md#研究11と10の結果)
 - [研究14の結果](../../../docs/forward/paper.md#研究14の結果)

@@ -1,0 +1,1128 @@
+{
+  "dataset_id": "fwd_paper_direct_bilstm-1db69fde376e",
+  "schema_version": 1,
+  "kind": "forward_span_teacher",
+  "config": {
+    "name": "fwd_paper_direct_bilstm",
+    "channel": "paper_direct_bilstm",
+    "root_seed": 780001,
+    "test_root_seed": 780601,
+    "splits": {
+      "test": {
+        "frames": 2,
+        "symbols": 16384,
+        "powers_dbm": [
+          0.0,
+          5.0,
+          10.0,
+          15.0
+        ],
+        "store_spans": false
+      },
+      "train": {
+        "frames": 4,
+        "symbols": 16384,
+        "powers_dbm": [
+          0.0,
+          5.0,
+          10.0,
+          15.0
+        ],
+        "store_spans": false
+      },
+      "val": {
+        "frames": 1,
+        "symbols": 16384,
+        "powers_dbm": [
+          0.0,
+          5.0,
+          10.0,
+          15.0
+        ],
+        "store_spans": false
+      }
+    }
+  },
+  "channel": {
+    "name": "paper_direct_bilstm",
+    "description": "",
+    "signal": {
+      "modulation_order": 16,
+      "symbol_rate_gbaud": 10.0,
+      "rolloff": 1.0,
+      "rrc_span_symbols": null,
+      "wavelength_nm": 1550.0,
+      "sps_sim": 8,
+      "sps_store": 2,
+      "precompensation_fraction": 0.0,
+      "n_channels": 1,
+      "channel_spacing_ghz": 50.0
+    },
+    "fiber": {
+      "n_spans": 1,
+      "span_length_km": 20.0,
+      "alpha_db_per_km": 0.2,
+      "dispersion_ps_per_nm_km": 17.0,
+      "beta3_ps3_per_km": 0.0,
+      "gamma_per_w_km": 1.4625000000000001
+    },
+    "amplifier": {
+      "noise_figure_db": 5.0,
+      "ase": false
+    },
+    "ssfm": {
+      "max_nonlinear_phase_deg": 0.05,
+      "max_step_km": 1.0,
+      "precision": "complex128"
+    },
+    "single_polarization": {
+      "gamma_sp_per_w_km": 1.3,
+      "launch_osnr_db": null,
+      "intensity_levels": 4,
+      "conversion": "fiber.gamma_per_w_km = 9/8 gamma_sp_per_w_km. With Y = 0 the shared Manakov term (8/9) gamma (|X|^2 + |Y|^2) is then gamma_sp |X|^2",
+      "transmitter": "Equally spaced intensities, NRZ drive through a Gaussian low-pass (3 dB at 0.75 symbol rates), field sin(pi v/2) of a chirp-free modulator. signal.modulation_order, rolloff and rrc_span_symbols do not enter the waveform"
+    }
+  },
+  "channel_hash": "bafc319f4c429fe9e47c8cb39af9625da0f438cdf6416b50fcc06adabf696701",
+  "seed_rule": "SeedSequence(root_seed, spawn_key=(split_code, power_code, frame)); split_code train=0 val=1 test=2; power_code=round(1000 P)+1000000; test only uses test_root_seed and P=0",
+  "teacher": "precise SSFM of forward.link.ForwardLink (single polarization, so not compared with simulate_frame: tests/forward/test_single_polarization.py checks it against an independent scalar split step); y_k is the span output before its EDFA, without new ASE",
+  "regenerate": "python -m optical_comm.forward.paper --plan configs/forward/paper/direct_bilstm_pam4_20km.yaml generate --device cuda",
+  "files": {
+    "p+0.0dBm/train.h5": {
+      "split": "train",
+      "power_dbm": 0.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "0c45768aa182ac4d4e4c4c695759f6bfcd52fc18089dfcaf45b3edc016bed660",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "bab43f5ff0b862d14b94ca3d295f151fa587d345ae47341bd3400784957f8ff6",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "1ea48ab6d73dc50e09026a0a4de4b4b15ee722ef2469b9d5bf81508c22d4e451",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1000000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1000000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1000000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 22,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.15681917895562947,
+      "generated_at": "2026-12-26T00:16:01+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+5.0dBm/train.h5": {
+      "split": "train",
+      "power_dbm": 5.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "c42a68d1197cdc9d1483b929cc461d7593b1c571efed8288821b7880ccf1fdd1",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "4cd6160bea7188c6dc1bde9b1e2836741cc818dd782502b59366749e4dce6037",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "a73a752a98aea999f6d90f3f7b0427eac6b0c8030ab4897a0159d2262d15d6dc",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1005000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1005000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1005000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1005000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 62,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.27020730590447783,
+      "generated_at": "2026-12-26T00:16:01+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+10.0dBm/train.h5": {
+      "split": "train",
+      "power_dbm": 10.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "9d587676c399aab32d85adf2e79a8281ca9ed7cec5149feb9eb4f9cfc2f40ab8",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "bdf139ab9ea3e93455066b084c99b3e4e7eb4bcfbc3f42941ffb22ae13ac5e01",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "d7cfe1aa1b119a67cf9690a8b148f667957517b44818e473c489939c10a431c4",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1010000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1010000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1010000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1010000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 195,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.5487358821555972,
+      "generated_at": "2026-12-26T00:16:02+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+15.0dBm/train.h5": {
+      "split": "train",
+      "power_dbm": 15.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "e13498800f91cd3fcc9873eb738a4de309354963ec220d5b5828ac2dc95b4c19",
+          "dtype": "|u1",
+          "shape": [
+            4,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "12a9acc19c9817f80f30cfe9fba4e2b2b16cc7fd774dbf2e12a64a0b09c2a545",
+          "dtype": "<c16",
+          "shape": [
+            4,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "e02014bd164fef5259f989ca4a3354b17c966677314a9336369bd590231bc40d",
+          "dtype": "<c8",
+          "shape": [
+            4,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1015000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1015000,
+              1
+            ]
+          }
+        },
+        {
+          "frame": 2,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1015000,
+              2
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              0,
+              1015000,
+              3
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 616,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 1.3496707419399172,
+      "generated_at": "2026-12-26T00:16:03+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+0.0dBm/val.h5": {
+      "split": "val",
+      "power_dbm": 0.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "5374a4e1f8bef5d8103023858b4fc98afa5c6fdeef4bac3330b705db46c103a1",
+          "dtype": "|u1",
+          "shape": [
+            1,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "e5e3cf2ddbb4e040a107d492439f557e3eff7cbd9270dd201dce12ee6c0ab347",
+          "dtype": "<c16",
+          "shape": [
+            1,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "46ca771cb114dcc1a0a48b591aeeb287a700ec4e0646c31d03adc80a65a9ab51",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              1,
+              1000000,
+              0
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 22,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.04469786793924868,
+      "generated_at": "2026-12-26T00:16:04+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+5.0dBm/val.h5": {
+      "split": "val",
+      "power_dbm": 5.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "64e55328f9bc70e02d86f6bba3d9e40741d92cc3e87c08f1f8681d7fb47b1ab3",
+          "dtype": "|u1",
+          "shape": [
+            1,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "9252bef022c2a0226b8cdbc5153272c88bf1e4301317c935c2d6cc20ea8ed2e3",
+          "dtype": "<c16",
+          "shape": [
+            1,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "460c287c733294a5dfe70bde8d6c245709b0f7ac2617076ed5e316fbd9016650",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              1,
+              1005000,
+              0
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 62,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.06813714909367263,
+      "generated_at": "2026-12-26T00:16:04+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+10.0dBm/val.h5": {
+      "split": "val",
+      "power_dbm": 10.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "4465241e91c50ef20947acf208eddb69686b03f289dcfc93a053ddd55c5c3e55",
+          "dtype": "|u1",
+          "shape": [
+            1,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "0e36989eb8b63cc70a6aae023efa2c78b5249b7fcb5a6ac5f2694389f37fec5a",
+          "dtype": "<c16",
+          "shape": [
+            1,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "0e44277a595f55c2e30124ec2b82ee8989e4b2872a997aa394db75dcb1229056",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              1,
+              1010000,
+              0
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 195,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.13035346707329154,
+      "generated_at": "2026-12-26T00:16:04+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+15.0dBm/val.h5": {
+      "split": "val",
+      "power_dbm": 15.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "69564f39f344aac285d59220cee63d30395c66a6e6884e7a76b09bf2235e5b6f",
+          "dtype": "|u1",
+          "shape": [
+            1,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "6dd5ab012f94583f6abe8526964b6ce20e24ecd2e727f466e5e9d368f27af7e4",
+          "dtype": "<c16",
+          "shape": [
+            1,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "bfe2a10891f164a4c2a9df78cf07c50a61ee485ba8a081c6da92f268851e31de",
+          "dtype": "<c8",
+          "shape": [
+            1,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780001",
+            "spawn_key": [
+              1,
+              1015000,
+              0
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 616,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.33454824006184936,
+      "generated_at": "2026-12-26T00:16:04+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+0.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 0.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "957c456e9276901312467e4b556cdaef774c46d08a800a4c24af23d0c462ebf4",
+          "dtype": "|u1",
+          "shape": [
+            2,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "231d597457dfca3fe4d30ecc672a5e91f5a1c9212d77aa35ff14b28b2497a8a7",
+          "dtype": "<c16",
+          "shape": [
+            2,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "1613b86770f2e295ebc8a26ab6973a0feaf81464116d1b315c27d18295d7218c",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 22,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.07961659412831068,
+      "generated_at": "2026-12-26T00:16:04+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+5.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 5.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "957c456e9276901312467e4b556cdaef774c46d08a800a4c24af23d0c462ebf4",
+          "dtype": "|u1",
+          "shape": [
+            2,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "231d597457dfca3fe4d30ecc672a5e91f5a1c9212d77aa35ff14b28b2497a8a7",
+          "dtype": "<c16",
+          "shape": [
+            2,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "b661ef11641ab4fb81a8d19bc594f8fa839a4a8b3b9f36caabaf85fb07de4532",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 62,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.1542977630160749,
+      "generated_at": "2026-12-26T00:16:04+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+10.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 10.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "957c456e9276901312467e4b556cdaef774c46d08a800a4c24af23d0c462ebf4",
+          "dtype": "|u1",
+          "shape": [
+            2,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "231d597457dfca3fe4d30ecc672a5e91f5a1c9212d77aa35ff14b28b2497a8a7",
+          "dtype": "<c16",
+          "shape": [
+            2,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "47ab7035aa27a40183ec799b4b39ab452552f179bedc3624581076dc3c76804c",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 195,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.2440253288950771,
+      "generated_at": "2026-12-26T00:16:05+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    },
+    "p+15.0dBm/test.h5": {
+      "split": "test",
+      "power_dbm": 15.0,
+      "arrays": {
+        "tx_bits": {
+          "sha256": "957c456e9276901312467e4b556cdaef774c46d08a800a4c24af23d0c462ebf4",
+          "dtype": "|u1",
+          "shape": [
+            2,
+            1,
+            16384,
+            2
+          ]
+        },
+        "tx_symbols": {
+          "sha256": "231d597457dfca3fe4d30ecc672a5e91f5a1c9212d77aa35ff14b28b2497a8a7",
+          "dtype": "<c16",
+          "shape": [
+            2,
+            1,
+            16384
+          ]
+        },
+        "x_rx": {
+          "sha256": "1533fc34f9824d5a2d43c75630476dc737d281f1476436599caa3fdb1e58bf8a",
+          "dtype": "<c8",
+          "shape": [
+            2,
+            2,
+            131072
+          ]
+        }
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              0
+            ]
+          }
+        },
+        {
+          "frame": 1,
+          "seed": {
+            "entropy": "780601",
+            "spawn_key": [
+              2,
+              1000000,
+              1
+            ]
+          }
+        }
+      ],
+      "steps_per_span": 616,
+      "simulate_frame_check": {
+        "skipped": "simulate_frame launches both polarizations",
+        "y_is_zero": true,
+        "note": "tests/forward/test_single_polarization.py compares the scalar link with an independent split step"
+      },
+      "runtime_s": 0.6864784120116383,
+      "generated_at": "2026-12-26T00:16:05+00:00",
+      "generator": {
+        "package_version": "0.2.0",
+        "git_commit": "7aaa424c25997b4bf857797a44671e61b0a490f9",
+        "git_dirty_src": false,
+        "python": "3.12.3",
+        "numpy": "2.5.4",
+        "torch": "2.7.1+cu128",
+        "h5py": "3.16.0",
+        "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+        "device": "cuda",
+        "device_name": "NVIDIA GeForce RTX 5060 Ti"
+      }
+    }
+  },
+  "step_check": {
+    "study_id": 1,
+    "channel_hash": "bafc319f4c429fe9e47c8cb39af9625da0f438cdf6416b50fcc06adabf696701",
+    "n_symbols": 16384,
+    "launch_seed": {
+      "entropy": "780001",
+      "spawn_key": [
+        0,
+        1015000,
+        0
+      ]
+    },
+    "powers_dbm": [
+      0.0,
+      15.0
+    ],
+    "fine_step_km": 0.01,
+    "max_nmse": 5e-05,
+    "basis": "1/100 of the smallest reported nMSE 0.005, for the field. The paper's step is unknown. At 15 dBm the 0.05 degree rule already takes steps far below 0.1 km, so the reference needs 0.01 km",
+    "max_snr_db": null,
+    "receivers": [],
+    "longest_step_km": 18.35052078104915,
+    "points": [
+      {
+        "power_dbm": 0.0,
+        "teacher_steps_per_span": 22,
+        "teacher_max_step_km": 1.0,
+        "fine_steps_per_span": 2000,
+        "nmse_by_span": [
+          5.721107629498776e-13
+        ],
+        "nmse_one_span": 5.721107629498776e-13,
+        "nmse_link": 5.721107629498776e-13,
+        "delta_snr_db": {},
+        "passed": true,
+        "runtime_s": 2.023057013982907
+      },
+      {
+        "power_dbm": 15.0,
+        "teacher_steps_per_span": 616,
+        "teacher_max_step_km": 0.05316501335174634,
+        "fine_steps_per_span": 2000,
+        "nmse_by_span": [
+          3.7529633430342726e-15
+        ],
+        "nmse_one_span": 3.7529633430342726e-15,
+        "nmse_link": 3.7529633430342726e-15,
+        "delta_snr_db": {},
+        "passed": true,
+        "runtime_s": 1.207555735949427
+      }
+    ],
+    "passed": true,
+    "device": "cuda",
+    "runtime_s": 3.230612749932334
+  }
+}
