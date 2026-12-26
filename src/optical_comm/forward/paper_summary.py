@@ -1721,7 +1721,8 @@ STUDIES = {
         ("fdd_transformer", *BASELINES),
         _transformer,
         tuple(f"NMSE改善率（BiLSTM {label}）" for label in BASELINES.values()),
-        "総説は定義・距離・比較相手の学習スパンを示さない。負の値は悪化。層の幅80は5波用の値で仮定。"
+        "総説は定義・距離・比較相手の学習スパンを示さない。負の値は悪化。"
+        "層の幅80は5波用の値で仮定し、Transformerの1スパンの誤差の主な理由（検証フレーム、幅160で確認）。"
         "BiLSTMの2件は学習の途中で検証値が急増し、その前の重みで評価",
         _improvement,
     ),
